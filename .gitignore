@@ -1,2 +1,24 @@
 Yemeni_Highland_Village_AI_Ready_Startup_Guide.md
 .DS_Store
+
+# Node, Vite, and package-manager output
+node_modules/
+dist/
+npm-debug.log*
+
+# Local secrets and environment overrides
+.env
+.env.*
+!.env.example
+
+# Deployment and browser tooling output
+.vercel/
+playwright-report/
+test-results/
+
+# Unreviewed art experiments
+art-workbench/*
+!art-workbench/README.md
+
+# Local Antigravity configuration may contain credentials
+.agents/mcp_config.json

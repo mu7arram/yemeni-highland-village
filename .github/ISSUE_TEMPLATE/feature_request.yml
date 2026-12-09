@@ -1,0 +1,24 @@
+name: Feature request
+description: Suggest a focused improvement for the game.
+title: "feature: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Player need
+      description: What player problem or goal would this address?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Suggested change
+      description: Describe the smallest useful version.
+    validations:
+      required: true
+  - type: textarea
+    id: impact
+    attributes:
+      label: Player impact and open questions
+      description: Note accessibility, regional research, asset licensing, or performance questions if relevant.
