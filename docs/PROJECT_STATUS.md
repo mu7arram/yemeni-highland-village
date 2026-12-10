@@ -1,9 +1,9 @@
 # Project status
 
-- **Current milestone:** Foundation (complete) — preparing First playable village planning
-- **Current work:** First-playable milestone planning (awaiting user selection)
+- **Current milestone:** First playable village (Cycle 1)
+- **Current work:** [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) (under review on `cycle-1-test-foundation`)
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
-- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1) and [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3) — both complete
+- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1) and [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3) complete; [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) under review; [isometric map foundation (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) queued next
 
 ## Completed
 
@@ -12,21 +12,23 @@
 - Foundation documentation and configuration review ([issue #3](https://github.com/mu7arram/yemeni-highland-village/issues/3), [PR #4](https://github.com/mu7arram/yemeni-highland-village/pull/4)) merged to `main` (`4952cae`): root `AGENTS.md` GitHub task/PR writing rules, `GEMINI.md`/rules/skills deduplication and Definition of Done, `asset-art-director` alignment, hardened secret/MCP `.gitignore` patterns, `art-workbench/README.md`, Vercel/Vite and Antigravity automation guidance, UI/UX and performance documentation refinements, and status/guide updates.
 - Cycle 0 and foundation review tasks tracked on the GitHub project board.
 
+- First-playable planning decisions approved; Cycle 1 unit-test foundation ([issue #7](https://github.com/mu7arram/yemeni-highland-village/issues/7)) and isometric map foundation ([issue #8](https://github.com/mu7arram/yemeni-highland-village/issues/8)) scoped.
+
 ## In progress
 
-- None (foundation milestone is complete; awaiting first-playable milestone planning).
+- [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) on branch `cycle-1-test-foundation` (under review, not yet merged).
 
 ## Blocked
 
-- None blocking planning. Starting Cycle 1 waits on user selection of the first playable milestone tasks and resolution of open conventions in `docs/DECISIONS.md` (isometric grid/projection conventions before map work; image-generation provider/workflow before concept art); Vercel previews wait on user approval to connect Vercel.
+- None blocking Cycle 1. Image-generation provider/workflow decisions in `docs/DECISIONS.md` remain open before concept/production art; Vercel previews wait on user approval to connect Vercel.
 
 ## Not implemented
 
-- Playable village, simulation model, production art/audio, save/load, automated tests, mobile app, Vercel deployment, and game-facing generative AI.
+- Playable village, isometric map, simulation model, production art/audio, save/load, gameplay/simulation test suites, mobile app, Vercel deployment, and game-facing generative AI.
 
 ## Next approved work
 
-First-playable milestone planning: break the first playable village into focused, user-selected cycles and resolve initial isometric grid/projection conventions before Cycle 1 implementation.
+Complete review of [issue #7](https://github.com/mu7arram/yemeni-highland-village/issues/7), then begin [issue #8](https://github.com/mu7arram/yemeni-highland-village/issues/8) (the isometric map foundation).
 
 ## Foundation verification
 
@@ -42,4 +44,7 @@ First-playable milestone planning: break the first playable village into focused
 
 - Remote GitHub Actions `Project checks` workflow: [passed on PR #4](https://github.com/mu7arram/yemeni-highland-village/actions/runs/48524958464).
 - No local tests or builds were rerun for PR #4 (documentation and configuration review only).
-- No automated test suite is configured yet.
+
+### Cycle 1 unit-test foundation (issue #7, pending review)
+
+- Added `vitest` (`5.1.2`) as a development-only dependency, `npm test` (`vitest run`), a pure TypeScript smoke test (`src/smoke.test.ts`), and the `npm test` step in `.github/workflows/ci.yml`.

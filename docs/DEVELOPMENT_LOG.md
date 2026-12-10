@@ -24,3 +24,10 @@
 - Added GitHub issue/board-task and PR writing guidelines to root `AGENTS.md`, deduplicated `GEMINI.md`, rules, and skills, added an explicit Definition of Done (`40-quality.md`) and consolidated human approval gates (`00-project-cycle.md`), and aligned `asset-art-director` description and doc references with its `read_file`-only toolset.
 - Hardened `.gitignore` for additional secret/MCP paths, added `art-workbench/README.md`, documented Vercel/Vite static build and PR preview workflow, updated `docs/AUTOMATION.md` for Antigravity hooks/skills/`run_workflow` semantics, added explicit WCAG AA / touch-target thresholds and performance measurement targets, updated `docs/PROJECT_STATUS.md` and `docs/ROADMAP.md`, marked unavailable sections in `docs/PLAYER_GUIDE.md`, and expanded `README.md` documentation links.
 - **Status:** Foundation documentation and configuration review (issue `#3`, PR `#4`) merged to `main` (`4952cae`); foundation work is complete and the project is ready for first-playable milestone planning.
+
+## 2026-12-10 — Cycle 1 unit-test foundation (issue #7)
+
+- Added `vitest` (`5.1.2`) as a development-only dependency with `package-lock.json` updated.
+- Added the `npm test` script (`vitest run`) and a pure TypeScript smoke test in `src/smoke.test.ts`.
+- Added `npm test` to `.github/workflows/ci.yml` and documented `npm test` in `README.md`, `docs/AUTOMATION.md`, and `docs/PROJECT_STATUS.md`.
+- **Status:** Ready for review.
