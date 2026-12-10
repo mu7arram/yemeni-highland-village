@@ -2,7 +2,7 @@
 
 ## Current status
 
-- GitHub Actions CI (`.github/workflows/ci.yml`) installs locked dependencies (`npm ci`) and runs real `package.json` scripts (`typecheck`, `lint`, `build`) with `permissions: contents: read`.
+- GitHub Actions CI (`.github/workflows/ci.yml`) installs locked dependencies (`npm ci`) and runs real `package.json` scripts (`typecheck`, `lint`, `test`, `build`) with `permissions: contents: read`.
 - Antigravity workspace hooks (`.agents/hooks.json`) are not enabled.
 - No image generation, auto-push, auto-merge, or production deployment automation is configured.
 
@@ -15,7 +15,7 @@
 ## Rollout order
 
 1. Keep deterministic `package.json` scripts as the source of repeatable checks.
-2. Rely on GitHub Actions for `typecheck`, `lint`, and `build` (and tests once configured).
+2. Rely on GitHub Actions for `typecheck`, `lint`, `test`, and `build`.
 3. Consider one fast, read-only `SessionStart` hook in `.agents/hooks.json` only after verifying event behavior in the active Antigravity surface.
 4. Add a narrowly scoped `PostToolUse` hook (e.g., matching `edit_file|write_file`) only after a real changed-file check is ready; ESLint is installed (`npm run lint`), while a standalone formatter and a changed-file hook check are not configured yet.
 5. Use a read-only `run_workflow` review script only when multi-angle review saves repeated effort.
