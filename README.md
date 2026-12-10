@@ -4,7 +4,7 @@ A browser-first village-building simulation inspired by the landscapes, architec
 
 ## Project status
 
-The project is in its foundation phase. No gameplay is available yet.
+The technical foundation is complete and first-playable milestone planning is next. No gameplay is available yet, and planned features must not be described as implemented.
 
 ## Technology stack
 
