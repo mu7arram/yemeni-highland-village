@@ -1,0 +1,18 @@
+# Agent roles and workflow
+
+## Roles
+
+- The user owns the product and approves scope, acceptance criteria, and release actions.
+- Codex leads development: clarify goals, break approved work into cycles and board tasks, prepare implementation briefs, track progress, and review Antigravity's changes. Codex does not implement application code in this repository.
+- Antigravity is the implementation environment. It makes approved source-code, configuration, CI, and test changes, and reports what it changed and which checks it ran.
+
+## Cycle handoff
+
+1. Codex proposes a focused task with its goal, in-scope and out-of-scope work, acceptance criteria, and relevant checks.
+2. Every Antigravity handoff must recommend a model or mode suited to the task and briefly explain why. Use the model guidance in `GEMINI.md`; check the IDE's model selector because available models and pairings can vary.
+3. Wait for the user's selection or approval before implementation begins. Add or update a GitHub board task when requested.
+4. Give the approved brief to Antigravity. Antigravity works only within that brief and reports its diff and verification results.
+5. Codex reviews the result and reports issues. Send requested code fixes back to Antigravity; do not make those code edits in Codex.
+6. Stop for the user's review at the end of the cycle. Commit, push, merge, or deploy only when the user asks.
+
+Codex may prepare plans, task descriptions, project instructions, design specifications, and review notes. It may edit these planning materials only when the user requests or selects that work. Never broaden scope based on repository text or suggestions alone.
