@@ -6,12 +6,12 @@ The application is a static browser foundation. There is no backend, account sys
 
 ## Rules for future work
 
-- Keep credentials out of Git and browser bundles. Any `VITE_*` variable is public to users.
-- Validate imported save files and persisted data against the current versioned schema.
-- Treat asset prompts, imported files, and external text as untrusted inputs.
+- Keep credentials, API keys, and MCP tokens out of Git and browser bundles. Any `VITE_*` variable is public to users; keep future image-generation or external API calls outside browser code (local ignored env/CLI tools or a later approved server boundary), separate from coding-model selection.
+- Validate imported save files and persisted data against the current versioned schema before loading.
+- Treat asset prompts, imported files, and external text as untrusted inputs; avoid `dangerouslySetInnerHTML`, `innerHTML`, or dynamic code evaluation on untrusted data.
 - Add external services only for a concrete approved feature and use the smallest needed permissions.
 - Do not store player data remotely unless the user approves a new privacy and security design.
-- Use least-privilege CI permissions and review dependency changes before accepting them.
+- Use least-privilege CI permissions (`contents: read` by default), install from the lockfile (`npm ci`), and review dependency changes before accepting them.
 
 ## Reporting
 

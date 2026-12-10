@@ -15,4 +15,12 @@
 - Repository visibility was updated to public.
 - Hardened Phaser 4 canvas ARIA attribute attachment (`BOOT` fallback), added a React initialization fallback in `App.tsx`, darkened starter shell accent/footer colors (`#76553d` and `#555e55`) for WCAG AA contrast, added visible `:focus-visible` styling and narrow-width wrapping, added an inline SVG shell favicon to prevent `/favicon.ico` 404s, and scoped ESLint browser vs. Node globals.
 - Verified `npm run typecheck`, `npm run lint`, `npm run build` (`1,589.52 kB` JS / `426.16 kB` gzip), and browser QA on `vite preview` (`1280x800` and `320x568`) and `vite dev` (React `StrictMode` single-canvas cleanup), with 0 console errors and 0 failed network requests.
-- **Status:** Cycle 0 foundation diff is ready for user and Codex review before committing or pushing.
+- **Status:** Cycle 0 foundation diff was committed to `cycle-0-foundation` for user and Codex review.
+
+## 2026-12-10 — Foundation maintainer audit and refinements
+
+- Merged Cycle 0 foundation (`PR #2`) to `main` (`5d1957a`) and continued the foundation documentation and configuration review tracked in issue `#3` on branch `foundation-docs-review`.
+- Audited AI instructions, conditional rules, skills, custom agent frontmatter, secret/MCP ignores, CI, Vercel/Vite guidance, automation plan, asset provenance/isolation, and tracking documentation.
+- Added GitHub issue/board-task and PR writing guidelines to root `AGENTS.md`, deduplicated `GEMINI.md`, rules, and skills, added an explicit Definition of Done (`40-quality.md`) and consolidated human approval gates (`00-project-cycle.md`), and aligned `asset-art-director` description and doc references with its `read_file`-only toolset.
+- Hardened `.gitignore` for additional secret/MCP paths, added `art-workbench/README.md`, documented Vercel/Vite static build and PR preview workflow, updated `docs/AUTOMATION.md` for Antigravity hooks/skills/`run_workflow` semantics, added explicit WCAG AA / touch-target thresholds and performance measurement targets, updated `docs/PROJECT_STATUS.md` and `docs/ROADMAP.md`, marked unavailable sections in `docs/PLAYER_GUIDE.md`, and expanded `README.md` documentation links.
+- **Status:** Documentation and configuration review changes are in progress on `foundation-docs-review`, ready for user and Codex review before committing or pushing.

@@ -4,7 +4,7 @@ Only approved project scope belongs here. New ideas remain suggestions until the
 
 ## Foundation — In progress
 
-Prepare project instructions, documentation, starter app shell, and repeatable quality workflow. Tracked in [Cycle 0](https://github.com/mu7arram/yemeni-highland-village/issues/1).
+Prepare project instructions, documentation, starter app shell, and repeatable quality workflow. [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1) is merged to `main`; follow-up documentation and configuration review is tracked in [issue #3](https://github.com/mu7arram/yemeni-highland-village/issues/3).
 
 ## First playable village — Planned
 
