@@ -29,4 +29,10 @@ The game will be local-first. Save data should use a versioned schema and migrat
 
 ## Deployment
 
-The planned web host is Vercel. Each preview URL has separate browser storage from the production URL. Native packaging with Capacitor is a later decision after the web version is stable.
+Vercel is planned (not connected yet) for static web hosting and pull-request previews:
+
+- **Build settings:** Vite framework preset, Node.js `24` (matching `.nvmrc`), locked install (`npm ci`), build command `npm run build`, static output directory `dist`.
+- **PR workflow:** Short-lived feature-branch PRs may generate Vercel Preview URLs for visual and browser QA; production deploys only from `main` after review and passing GitHub Actions checks.
+- **Storage and secrets:** The app is a static browser bundle with no server functions yet. Any `VITE_*` variable is public to users, and each preview URL has a separate browser origin from production so local IndexedDB saves do not carry across origins.
+
+Native packaging with Capacitor is a later decision after the web version is stable.

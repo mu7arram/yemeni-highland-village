@@ -6,11 +6,11 @@ A browser-first village-building simulation inspired by the landscapes, architec
 
 The project is in its foundation phase. No gameplay is available yet.
 
-## Planned technology
+## Technology stack
 
-- TypeScript, React, Vite, and Phaser 4
-- Local-first browser saves when the game state is ready
-- GitHub for source control; Vercel is planned for web previews and hosting
+- TypeScript, React, Vite, and Phaser 4 (current starter shell)
+- Local-first browser saves (planned, IndexedDB once the save model exists)
+- GitHub for source control; Vercel is planned for Vite (`dist/`) web previews and hosting
 - Capacitor may be considered after the browser game is stable
 
 ## Local setup
@@ -33,11 +33,20 @@ npm run build
 ## Project documents
 
 - [Game design](docs/GAME_DESIGN.md)
+- [Decisions](docs/DECISIONS.md)
 - [Player guide](docs/PLAYER_GUIDE.md)
 - [Roadmap](docs/ROADMAP.md)
 - [Project status](docs/PROJECT_STATUS.md)
 - [Development log](docs/DEVELOPMENT_LOG.md)
 - [Architecture](docs/ARCHITECTURE.md)
+- [Visual style guide](docs/VISUAL_STYLE_GUIDE.md)
+- [Asset design spec](docs/ASSET_DESIGN_SPEC.md)
+- [Asset pipeline](docs/ASSET_PIPELINE.md)
+- [Asset credits](docs/ASSET_CREDITS.md)
+- [UI and UX guidelines](docs/UI_UX_GUIDELINES.md)
+- [Performance budgets](docs/PERFORMANCE_BUDGETS.md)
+- [Security model](docs/SECURITY_MODEL.md)
+- [Automation plan](docs/AUTOMATION.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security policy](SECURITY.md)
 

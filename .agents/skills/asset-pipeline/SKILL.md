@@ -5,9 +5,8 @@ description: Processes, validates, catalogs, and integrates approved runtime art
 
 # Asset pipeline workflow
 
-1. Read docs/ASSET_PIPELINE.md, the asset design spec, and the manifest format.
-2. Confirm the source is approved for use and redistribution; preserve provenance and attribution.
-3. Keep source artwork separate from optimized runtime exports.
-4. Validate format, dimensions, transparency, file size, naming, and anchor metadata.
-5. Never promote candidates from art-workbench/ without user review.
-6. Update the manifest and credits with every approved asset change.
+1. Read `docs/ASSET_PIPELINE.md`, `docs/ASSET_DESIGN_SPEC.md`, `docs/ASSET_MANIFEST.md`, and `docs/ASSET_CREDITS.md`.
+2. Verify explicit user approval, permitted redistribution rights, and required attribution before moving any candidate out of ignored `art-workbench/`.
+3. Keep master source artwork separate from optimized runtime exports, and never import `art-workbench/` from application code.
+4. Validate format, dimensions, transparency, file size, naming, and anchor/footprint metadata.
+5. Record the entry in `docs/ASSET_MANIFEST.md` and provenance/license terms in `docs/ASSET_CREDITS.md` in the same change as runtime integration.

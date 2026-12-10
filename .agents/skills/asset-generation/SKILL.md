@@ -5,9 +5,9 @@ description: Plans image-generation requests, reference inputs, prompt variants,
 
 # Asset generation workflow
 
-1. Read the art direction, asset design spec, and provenance requirements.
-2. Define the asset's gameplay role, projection, scale, anchor, silhouette, lighting, and output needs.
-3. Check that references are permitted for the intended use and identify uncertain regional details.
-4. Draft one focused prompt and a small review checklist; keep experiments out of production assets.
-5. Do not call an image API or generate batches without the user's explicit approval.
-6. Require human visual and cultural review before promotion to runtime assets.
+1. Read `docs/VISUAL_STYLE_GUIDE.md`, `docs/ASSET_DESIGN_SPEC.md`, `docs/ASSET_GENERATION_PROMPTS.md`, and `docs/ASSET_CREDITS.md`.
+2. Define the asset's gameplay role, isometric projection, scale, anchor, silhouette, lighting, and output specs.
+3. Verify reference usage rights and flag uncertain western-highland cultural details for research rather than guessing.
+4. Draft one focused prompt record and review checklist; keep image-generation model/provider choices separate from coding-model selection and keep API keys out of Git and browser code.
+5. Wait for explicit user approval before running any image API call or batch generation, and save candidates only in ignored `art-workbench/`.
+6. Require human visual and cultural review before handing off to `asset-pipeline`.

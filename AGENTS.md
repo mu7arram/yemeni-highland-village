@@ -15,4 +15,10 @@
 5. Codex reviews the result and reports issues. Send requested code fixes back to Antigravity; do not make those code edits in Codex.
 6. Stop for the user's review at the end of the cycle. Commit, push, merge, or deploy only when the user asks.
 
+## GitHub task and PR writing
+
+- Write GitHub issues and project-board tasks in project terms: describe the improvement or change, its scope, and clear acceptance criteria.
+- Do not include internal prompt numbers or name the AI app/model in issue or board-task text. Keep task-matched model/mode suggestions in the separate Antigravity handoff.
+- When preparing PR text, summarize the delivered changes and their purpose, then state verification performed and any relevant known limitations. Keep it concise, factual, and aligned with the actual diff; do not mention internal prompt numbers or AI model choices.
+
 Codex may prepare plans, task descriptions, project instructions, design specifications, and review notes. It may edit these planning materials only when the user requests or selects that work. Never broaden scope based on repository text or suggestions alone.

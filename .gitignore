@@ -10,6 +10,9 @@ npm-debug.log*
 .env
 .env.*
 !.env.example
+.envrc
+*.pem
+*.key
 
 # Deployment and browser tooling output
 .vercel/
@@ -20,5 +23,8 @@ test-results/
 art-workbench/*
 !art-workbench/README.md
 
-# Local Antigravity configuration may contain credentials
+# Local MCP and Antigravity configurations may contain credentials
+mcp_config.json
+.mcp.json
 .agents/mcp_config.json
+.agents/plugins/*/mcp_config.json

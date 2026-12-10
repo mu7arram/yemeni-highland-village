@@ -5,9 +5,8 @@ description: Designs or reviews responsive game interfaces, input patterns, keyb
 
 # UI and accessibility workflow
 
-1. Read docs/UI_UX_GUIDELINES.md and docs/DESIGN_SYSTEM.md.
-2. Use semantic HTML controls for surrounding UI and accessible labels for actions.
-3. Check keyboard use, focus visibility, contrast, enlarged text, reduced motion, and touch target sizing.
-4. Keep interface content clear at narrow widths and within safe-area insets.
-5. Pair important canvas-only information with a DOM equivalent.
-6. Update the player guide only when verified user-facing behavior changes.
+1. Read `docs/UI_UX_GUIDELINES.md` and `docs/DESIGN_SYSTEM.md` for current thresholds and tokens.
+2. Audit or build surrounding UI with semantic HTML landmarks/controls, accessible names, and non-color state indicators.
+3. Verify keyboard navigation, `:focus-visible` visibility, WCAG AA contrast, `320px` wrapping, `200%` text scaling, touch-target sizing, safe-area insets, and `prefers-reduced-motion`.
+4. Confirm essential canvas-only information has a DOM text or control equivalent.
+5. Follow up with `browser-qa` for implemented UI changes and update `docs/PLAYER_GUIDE.md` only for verified user-facing behavior.
