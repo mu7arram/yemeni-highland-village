@@ -2,13 +2,13 @@
 
 Only approved project scope belongs here. New ideas remain suggestions until the user selects them.
 
-## Foundation — In progress
+## Foundation — Complete
 
-Prepare project instructions, documentation, starter app shell, and repeatable quality workflow. [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1) is merged to `main`; follow-up documentation and configuration review is tracked in [issue #3](https://github.com/mu7arram/yemeni-highland-village/issues/3).
+Prepare project instructions, documentation, starter app shell, and repeatable quality workflow. [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1) (PR #2, `5d1957a`) and [foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3) (PR #4, `4952cae`) are merged to `main`.
 
 ## First playable village — Planned
 
-Build a compact isometric highland scene with researched sample art, a small villager group, a few resource tasks, building placement, and local save/load. Break this into user-selected cycles after the foundation is reviewed.
+Build a compact isometric highland scene with researched sample art, a small villager group, a few resource tasks, building placement, and local save/load. Next step: break this milestone into user-selected cycles.
 
 ## Browser polish and release — Planned
 

@@ -2,7 +2,7 @@
 
 ## Project contract
 
-Build a cozy, browser-first isometric village-management game inspired by researched Yemeni western-highland references. The current phase is project foundation; do not describe planned gameplay as available.
+Build a cozy, browser-first isometric village-management game inspired by researched Yemeni western-highland references. The technical foundation is complete and first-playable planning is next; no gameplay is available yet, and do not describe planned features as implemented.
 
 - Follow the roles, approval gates, and cycle handoff in `AGENTS.md` and `.agents/rules/00-project-cycle.md`.
 - Include a task-matched model/mode recommendation in every Antigravity handoff. Default to Orchestrator (Gemini 4 Neon planner + Gemini 4 Hydrogen executor) for a normal feature cycle; use Neon for planning, exploration, or review, Hydrogen directly for small isolated implementation tasks, and reserve Carbon for unusually difficult architecture, simulation/pathfinding, debugging, or high-impact trade-offs. Keep image generation separate from coding-model selection; verify available model names and pairings in the IDE selector.

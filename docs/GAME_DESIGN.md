@@ -10,7 +10,7 @@ Create a cozy isometric village-building and management game inspired by researc
 - Camera: 2D isometric.
 - Art: soft illustrated / hand-painted / storybook-inspired, not pixel art.
 - First release target: browser, single-player, local-first.
-- The project is in its technical foundation phase; there is no playable game yet.
+- The technical foundation is complete and first-playable planning is next; no gameplay is available yet, and planned features must not be described as implemented.
 
 ## Intended player experience
 
