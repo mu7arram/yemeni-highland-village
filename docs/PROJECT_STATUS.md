@@ -1,7 +1,7 @@
 # Project status
 
-- **Current milestone:** First playable village (Issue #12 villager movement prototype ready for review)
-- **Current work:** Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12)) implemented locally and awaiting review
+- **Current milestone:** First playable village (Issue #12 implementation open for review in [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14))
+- **Current work:** Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)) awaiting requested review
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
 - **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), and [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) complete
 
@@ -19,11 +19,11 @@
 
 ## In progress
 
-- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12)): pure fixed-tick simulation and route validation (`src/sim/villagerMovement.ts`), 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`), and ground-contact geometric placeholder rendering in `IsometricMapScene` (`src/game/isometricMapScene.ts`), awaiting review.
+- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)): pure fixed-tick simulation, route validation, tests, and Phaser placeholder rendering; awaiting PR review.
 
 ## Blocked
 
-- None blocking Cycle 1. Image-generation provider/workflow decisions in `docs/DECISIONS.md` remain open before concept/production art; Vercel previews wait on user approval to connect Vercel.
+- None blocking Cycle 1. Manual concept/candidate exploration is approved under `D-009` using Nano Banana through Gemini (`docs/DECISIONS.md`), while a paid/API image-generation workflow remains an open decision; production art still requires separate visual/cultural approval and provenance, and Vercel previews wait on user approval to connect Vercel.
 
 ## Not implemented
 
@@ -31,7 +31,7 @@
 
 ## Next step
 
-Complete review and approval of [issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), then await user selection of the next first-playable cycle task.
+Await review of [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); after merge, await user selection of the next first-playable cycle task.
 
 ## Foundation verification
 
@@ -61,7 +61,7 @@ Complete review and approval of [issue #12](https://github.com/mu7arram/yemeni-h
 - `npm run build`: passed after `3743749` (`dist/index.html` 0.94 kB / gzip 0.56 kB, CSS 5.89 kB / gzip 1.87 kB, JS 1,612.60 kB / gzip 432.49 kB; pre-existing Vite >500 KB chunk size warning).
 - Browser QA (`vite preview` prior to `3743749` at `1280x800`, resized `900x700`, and `320x568` mobile emulation): passed checked desktop and `320px` layout items with 0 console errors, 0 failed network requests, container-responsive single `<canvas>` without stretching (`868x480` at `1280x800`, `808x468` at `900x700`, `263x200` at `320x568`), desktop pointer click selection and hover readout, DOM pan/zoom/tile-step buttons with bounded zoom (`45%`–`160%`), selected-cell `aria-live="polite"` status separated from visible hover readout, off-canvas drag release guard, keyboard navigation (`Arrow` keys, `W`/`D`, `+`/`-`, `0`) with visible `:focus-visible` outline, and `>= 44px` control buttons wrapping cleanly at `320px`. Unverified in this browser environment: touch-specific tap-to-select (the `320px` check used a DevTools click on the already-selected `(7, 7)` tile rather than a confirmed touch event), continuous touch pan, two-finger pinch zoom, continuous in-canvas pointer drag pan / wheel zoom, and `200%` text scaling.
 
-### Deterministic villager movement prototype (issue #12, pending review)
+### Deterministic villager movement prototype (issue #12 / PR #14, pending review)
 
 - `npm test` (`vitest run`): passed (5 test files, 22 tests passed, including 5 tests in `src/sim/villagerMovement.test.ts`).
 - `npm run typecheck`: passed.

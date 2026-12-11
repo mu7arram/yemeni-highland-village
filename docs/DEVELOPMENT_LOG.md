@@ -52,4 +52,4 @@
 - Added 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`) verifying deterministic replay across identical tick sequences, cardinal direction facing and zero-drift looping, bounded elapsed-time accumulation, and rejection of out-of-bounds, blocked, or non-adjacent routes.
 - Rendered one ground-contact geometric placeholder villager in `IsometricMapScene` (`src/game/isometricMapScene.ts`) synced to `gridToWorld(villager.position)` with anchor-based painter's depth sorting (`getDepthKey(worldPos, 2)`), and updated the preview caption in `src/App.tsx`.
 - Verified `npm test` (5 test files, 22 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,616.89 kB` JS / `433.83 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568`) with 0 console errors and 0 failed network requests.
-- **Status:** Ready for Codex review and user approval; not committed.
+- **Status:** Open for review in [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); issue #12 closes on merge.
