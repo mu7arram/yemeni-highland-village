@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest';
+import {
+  completePointerInteraction,
+  type ActivePointerState,
+  type DragState,
+  type PinchState,
+} from './pointerInput';
+
+describe('pointer interaction completion and cancellation', () => {
+  it('allows tile selection for an uncanceled, un-dragged pointer inside the canvas', () => {
+    const activePointers = new Map<number, ActivePointerState>([
+      [1, { x: 200, y: 150 }],
+    ]);
+    const dragState: DragState = {
+      pointerId: 1,
+      startX: 200,
+      startY: 150,
+      lastX: 200,
+      lastY: 150,
+      dragged: false,
+    };
+
+    const result = completePointerInteraction(
+      { activePointers, dragState, pinchState: null },
+      { pointerId: 1, x: 202, y: 152, isOutside: false, wasCanceled: false },
+    );
+
+    expect(result.shouldSelect).toBe(true);
+    expect(result.dragState).toBeNull();
+    expect(result.pinchState).toBeNull();
+    expect(activePointers.size).toBe(0);
+  });
+
+  it('never selects a tile when the pointer was canceled and clears pointer/drag state', () => {
+    const activePointers = new Map<number, ActivePointerState>([
+      [1, { x: 200, y: 150 }],
+    ]);
+    const dragState: DragState = {
+      pointerId: 1,
+      startX: 200,
+      startY: 150,
+      lastX: 200,
+      lastY: 150,
+      dragged: false,
+    };
+
+    const result = completePointerInteraction(
+      { activePointers, dragState, pinchState: null },
+      { pointerId: 1, x: 200, y: 150, isOutside: false, wasCanceled: true },
+    );
+
+    expect(result.shouldSelect).toBe(false);
+    expect(result.dragState).toBeNull();
+    expect(result.pinchState).toBeNull();
+    expect(activePointers.has(1)).toBe(false);
+  });
+
+  it('clears pinch and active pointer state when a pointer is canceled during multi-touch', () => {
+    const activePointers = new Map<number, ActivePointerState>([
+      [1, { x: 100, y: 120 }],
+      [2, { x: 220, y: 180 }],
+    ]);
+    const pinchState: PinchState = {
+      distance: 134.16,
+      midX: 160,
+      midY: 150,
+    };
+
+    const result = completePointerInteraction(
+      { activePointers, dragState: null, pinchState },
+      { pointerId: 2, x: 220, y: 180, isOutside: true, wasCanceled: true },
+    );
+
+    expect(result.shouldSelect).toBe(false);
+    expect(result.dragState).toBeNull();
+    expect(result.pinchState).toBeNull();
+    expect(activePointers.has(2)).toBe(false);
+    expect(activePointers.has(1)).toBe(true);
+  });
+
+  it('does not select when pointer ends outside the canvas or exceeds the drag threshold', () => {
+    const activeOutside = new Map<number, ActivePointerState>([[1, { x: 100, y: 100 }]]);
+    const outsideDrag: DragState = {
+      pointerId: 1,
+      startX: 100,
+      startY: 100,
+      lastX: 100,
+      lastY: 100,
+      dragged: false,
+    };
+
+    const outsideResult = completePointerInteraction(
+      { activePointers: activeOutside, dragState: outsideDrag, pinchState: null },
+      { pointerId: 1, x: 100, y: 100, isOutside: true, wasCanceled: false },
+    );
+
+    expect(outsideResult.shouldSelect).toBe(false);
+    expect(outsideResult.dragState).toBeNull();
+    expect(activeOutside.size).toBe(0);
+
+    const activeMoved = new Map<number, ActivePointerState>([[1, { x: 112, y: 100 }]]);
+    const movedDrag: DragState = {
+      pointerId: 1,
+      startX: 100,
+      startY: 100,
+      lastX: 112,
+      lastY: 100,
+      dragged: false,
+    };
+
+    const movedResult = completePointerInteraction(
+      { activePointers: activeMoved, dragState: movedDrag, pinchState: null },
+      { pointerId: 1, x: 112, y: 100, isOutside: false, wasCanceled: false },
+    );
+
+    expect(movedResult.shouldSelect).toBe(false);
+    expect(movedResult.dragState).toBeNull();
+    expect(activeMoved.size).toBe(0);
+  });
+});
+

@@ -1,0 +1,879 @@
+import * as Phaser from 'phaser';
+import {
+  MAX_ZOOM,
+  MIN_ZOOM,
+  ZOOM_STEP,
+  clampCameraCenter,
+  clampCell,
+  clampZoom,
+  getDepthKey,
+  getFootprintAnchorWorld,
+  getMapWorldBounds,
+  getTileDiamond,
+  gridToWorld,
+  isInBounds,
+  screenToCell,
+  screenToWorld,
+  stepCell,
+  type CameraTransform,
+  type CardinalDirection,
+  type Footprint,
+  type GridCell,
+  type WorldBounds,
+  type WorldPoint,
+} from '../world/iso';
+import {
+  DEFAULT_SELECTED_CELL,
+  getPropAtCell,
+  type MapCell,
+  type MapProp,
+  type SampleMap,
+  type TerrainKind,
+} from '../world/sampleMap';
+import type { MapSnapshot, PanDirection } from './mapBridge';
+import {
+  DRAG_THRESHOLD_PX,
+  completePointerInteraction,
+  type ActivePointerState,
+  type DragState,
+  type PinchState,
+} from './pointerInput';
+
+const TERRAIN_FILLS: Record<TerrainKind, number> = {
+  'highland-soil': 0xd8ccb0,
+  'terrace-soil': 0xc8bd98,
+  clearing: 0xe3d9c0,
+  path: 0xc9c0ac,
+  'terrace-wall': 0xb7aa8f,
+};
+
+const TERRAIN_STROKES: Record<TerrainKind, number> = {
+  'highland-soil': 0xc2b496,
+  'terrace-soil': 0xb3a783,
+  clearing: 0xcdc1a5,
+  path: 0xa69c86,
+  'terrace-wall': 0x998c72,
+};
+
+function cellsEqual(a: GridCell | null, b: GridCell | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.col === b.col && a.row === b.row;
+}
+
+/** Phaser 4 scene that renders and controls the 16x16 isometric sample map. */
+export class IsometricMapScene extends Phaser.Scene {
+  private readonly map: SampleMap;
+  private readonly mapBounds: WorldBounds;
+  private readonly onSnapshot: (snapshot: MapSnapshot) => void;
+
+  private selectedCell: GridCell = DEFAULT_SELECTED_CELL;
+  private hoveredCell: GridCell | null = null;
+  private cameraCenter: WorldPoint;
+  private overlayGraphics: Phaser.GameObjects.Graphics | null = null;
+
+  private readonly activePointers = new Map<number, ActivePointerState>();
+  private dragState: DragState | null = null;
+  private pinchState: PinchState | null = null;
+  private sceneReady = false;
+
+  constructor(map: SampleMap, onSnapshot: (snapshot: MapSnapshot) => void) {
+    super('isometric-map');
+    this.map = map;
+    this.mapBounds = getMapWorldBounds(map.size);
+    this.onSnapshot = onSnapshot;
+    this.cameraCenter = {
+      x: this.mapBounds.centerX,
+      y: this.mapBounds.centerY,
+    };
+  }
+
+  create(): void {
+    this.sceneReady = true;
+    this.input.addPointer(1);
+
+    this.drawGroundLayer();
+    this.drawTerraceWalls();
+    this.drawPlaceholderProps();
+
+    this.overlayGraphics = this.add.graphics();
+    this.overlayGraphics.setDepth(3000);
+
+    this.resetView();
+    this.redrawOverlay();
+    this.registerInputHandlers();
+
+    this.scale.on(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
+    this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
+    this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+  }
+
+  panDirection(direction: PanDirection): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    const stepWorld = 140 / Math.max(MIN_ZOOM, cam.zoom);
+    const delta = {
+      up: { x: 0, y: -stepWorld },
+      down: { x: 0, y: stepWorld },
+      left: { x: -stepWorld, y: 0 },
+      right: { x: stepWorld, y: 0 },
+    }[direction];
+
+    this.applyCameraState(
+      {
+        x: this.cameraCenter.x + delta.x,
+        y: this.cameraCenter.y + delta.y,
+      },
+      cam.zoom,
+    );
+  }
+
+  zoomIn(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    this.applyCameraState(this.cameraCenter, cam.zoom + ZOOM_STEP);
+  }
+
+  zoomOut(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    this.applyCameraState(this.cameraCenter, cam.zoom - ZOOM_STEP);
+  }
+
+  resetView(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    const defaultZoom = this.getDefaultZoom(cam.width);
+    this.applyCameraState(
+      { x: this.mapBounds.centerX, y: this.mapBounds.centerY },
+      defaultZoom,
+    );
+  }
+
+  selectCell(cell: GridCell): void {
+    const next = clampCell(cell, this.map.size);
+    if (!isInBounds(next, this.map.size)) return;
+    if (cellsEqual(this.selectedCell, next)) return;
+    this.selectedCell = next;
+    this.redrawOverlay();
+    this.emitSnapshot();
+  }
+
+  moveSelection(direction: CardinalDirection): void {
+    const next = clampCell(stepCell(this.selectedCell, direction), this.map.size);
+    this.selectedCell = next;
+    this.redrawOverlay();
+    this.ensureSelectedVisible();
+    this.emitSnapshot();
+  }
+
+  focusSelected(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    const targetWorld = gridToWorld(this.selectedCell);
+    this.applyCameraState(targetWorld, cam.zoom);
+  }
+
+  private cleanup(): void {
+    this.sceneReady = false;
+    this.scale.off(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
+    this.activePointers.clear();
+    this.dragState = null;
+    this.pinchState = null;
+  }
+
+  private getDefaultZoom(viewportWidth: number): number {
+    if (viewportWidth < 460) {
+      return clampZoom(0.5);
+    }
+    if (viewportWidth < 720) {
+      return clampZoom(0.6);
+    }
+    return clampZoom(0.75);
+  }
+
+  private getCameraTransform(): CameraTransform {
+    const cam = this.cameras.main;
+    return {
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+      zoom: cam.zoom,
+      viewportWidth: cam.width,
+      viewportHeight: cam.height,
+    };
+  }
+
+  private applyCameraState(targetCenter: WorldPoint, targetZoom: number): void {
+    const cam = this.cameras.main;
+    const zoom = clampZoom(targetZoom, MIN_ZOOM, MAX_ZOOM);
+    const clampedCenter = clampCameraCenter(
+      targetCenter,
+      this.mapBounds,
+      cam.width,
+      cam.height,
+      zoom,
+    );
+
+    cam.setZoom(zoom);
+    cam.centerOn(clampedCenter.x, clampedCenter.y);
+    this.cameraCenter = clampedCenter;
+    this.emitSnapshot();
+  }
+
+  private ensureSelectedVisible(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    const world = gridToWorld(this.selectedCell);
+    const halfViewW = cam.width / (2 * cam.zoom);
+    const halfViewH = cam.height / (2 * cam.zoom);
+    const marginX = Math.min(96, halfViewW * 0.45);
+    const marginY = Math.min(64, halfViewH * 0.45);
+
+    let nextX = this.cameraCenter.x;
+    let nextY = this.cameraCenter.y;
+
+    if (world.x < this.cameraCenter.x - (halfViewW - marginX)) {
+      nextX = world.x + (halfViewW - marginX);
+    } else if (world.x > this.cameraCenter.x + (halfViewW - marginX)) {
+      nextX = world.x - (halfViewW - marginX);
+    }
+
+    if (world.y < this.cameraCenter.y - (halfViewH - marginY)) {
+      nextY = world.y + (halfViewH - marginY);
+    } else if (world.y > this.cameraCenter.y + (halfViewH - marginY)) {
+      nextY = world.y - (halfViewH - marginY);
+    }
+
+    if (nextX !== this.cameraCenter.x || nextY !== this.cameraCenter.y) {
+      this.applyCameraState({ x: nextX, y: nextY }, cam.zoom);
+    }
+  }
+
+  private handleScaleResize(gameSize: Phaser.Structs.Size): void {
+    if (!this.sceneReady) return;
+    const width = Math.max(1, Math.round(gameSize.width));
+    const height = Math.max(1, Math.round(gameSize.height));
+    const cam = this.cameras.main;
+    cam.setSize(width, height);
+    this.applyCameraState(this.cameraCenter, cam.zoom);
+  }
+
+  private emitSnapshot(): void {
+    if (!this.sceneReady) return;
+    const cam = this.cameras.main;
+    this.onSnapshot({
+      selectedCell: this.selectedCell,
+      hoveredCell: this.hoveredCell,
+      zoom: cam.zoom,
+      minZoom: MIN_ZOOM,
+      maxZoom: MAX_ZOOM,
+      viewportWidth: cam.width,
+      viewportHeight: cam.height,
+    });
+  }
+
+  private registerInputHandlers(): void {
+    this.input.on(Phaser.Input.Events.POINTER_DOWN, (pointer: Phaser.Input.Pointer) => {
+      this.activePointers.set(pointer.id, { x: pointer.x, y: pointer.y });
+
+      if (this.activePointers.size === 1) {
+        this.pinchState = null;
+        this.dragState = {
+          pointerId: pointer.id,
+          startX: pointer.x,
+          startY: pointer.y,
+          lastX: pointer.x,
+          lastY: pointer.y,
+          dragged: false,
+        };
+      } else if (this.activePointers.size >= 2) {
+        this.dragState = null;
+        this.pinchState = this.measurePinch();
+      }
+    });
+
+    this.input.on(Phaser.Input.Events.POINTER_MOVE, (pointer: Phaser.Input.Pointer) => {
+      if (this.activePointers.has(pointer.id)) {
+        this.activePointers.set(pointer.id, { x: pointer.x, y: pointer.y });
+      }
+
+      if (this.activePointers.size >= 2 && this.pinchState) {
+        const nextPinch = this.measurePinch();
+        if (nextPinch) {
+          this.handlePinchMove(this.pinchState, nextPinch);
+          this.pinchState = nextPinch;
+        }
+        return;
+      }
+
+      if (this.dragState && pointer.id === this.dragState.pointerId && pointer.isDown) {
+        const totalMove = Math.hypot(
+          pointer.x - this.dragState.startX,
+          pointer.y - this.dragState.startY,
+        );
+        if (totalMove > DRAG_THRESHOLD_PX) {
+          this.dragState.dragged = true;
+        }
+
+        if (this.dragState.dragged) {
+          const cam = this.cameras.main;
+          const dxWorld = (this.dragState.lastX - pointer.x) / cam.zoom;
+          const dyWorld = (this.dragState.lastY - pointer.y) / cam.zoom;
+          this.applyCameraState(
+            {
+              x: this.cameraCenter.x + dxWorld,
+              y: this.cameraCenter.y + dyWorld,
+            },
+            cam.zoom,
+          );
+        }
+
+        this.dragState.lastX = pointer.x;
+        this.dragState.lastY = pointer.y;
+        return;
+      }
+
+      if (!pointer.isDown && !pointer.wasTouch) {
+        const candidate = screenToCell(
+          { x: pointer.x, y: pointer.y },
+          this.getCameraTransform(),
+        );
+        const nextHovered = isInBounds(candidate, this.map.size) ? candidate : null;
+        if (!cellsEqual(this.hoveredCell, nextHovered)) {
+          this.hoveredCell = nextHovered;
+          this.redrawOverlay();
+          this.emitSnapshot();
+        }
+      }
+    });
+
+    const handlePointerEnd = (pointer: Phaser.Input.Pointer, isOutside: boolean) => {
+      const result = completePointerInteraction(
+        {
+          activePointers: this.activePointers,
+          dragState: this.dragState,
+          pinchState: this.pinchState,
+        },
+        {
+          pointerId: pointer.id,
+          x: pointer.x,
+          y: pointer.y,
+          isOutside,
+          wasCanceled: pointer.wasCanceled,
+        },
+      );
+
+      this.dragState = result.dragState;
+      this.pinchState = result.pinchState;
+
+      if (result.shouldSelect) {
+        const picked = screenToCell(
+          { x: pointer.x, y: pointer.y },
+          this.getCameraTransform(),
+        );
+        if (isInBounds(picked, this.map.size)) {
+          this.selectedCell = picked;
+          this.redrawOverlay();
+          this.emitSnapshot();
+        }
+      }
+    };
+
+    this.input.on(Phaser.Input.Events.POINTER_UP, (pointer: Phaser.Input.Pointer) => {
+      handlePointerEnd(pointer, false);
+    });
+    this.input.on(
+      Phaser.Input.Events.POINTER_UP_OUTSIDE,
+      (pointer: Phaser.Input.Pointer) => {
+        handlePointerEnd(pointer, true);
+      },
+    );
+
+    this.input.on(Phaser.Input.Events.GAME_OUT, () => {
+      if (this.hoveredCell !== null) {
+        this.hoveredCell = null;
+        this.redrawOverlay();
+        this.emitSnapshot();
+      }
+    });
+
+    this.input.on(
+      Phaser.Input.Events.POINTER_WHEEL,
+      (
+        pointer: Phaser.Input.Pointer,
+        _currentlyOver: Phaser.GameObjects.GameObject[],
+        _deltaX: number,
+        deltaY: number,
+      ) => {
+        if (deltaY === 0) return;
+        const cam = this.cameras.main;
+        const zoomStep = deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
+        const nextZoom = clampZoom(cam.zoom + zoomStep, MIN_ZOOM, MAX_ZOOM);
+        if (nextZoom === cam.zoom) return;
+
+        const worldBefore = screenToWorld(
+          { x: pointer.x, y: pointer.y },
+          this.getCameraTransform(),
+        );
+
+        const nextCenter: WorldPoint = {
+          x: worldBefore.x - (pointer.x - cam.width / 2) / nextZoom,
+          y: worldBefore.y - (pointer.y - cam.height / 2) / nextZoom,
+        };
+
+        this.applyCameraState(nextCenter, nextZoom);
+      },
+    );
+  }
+
+  private measurePinch(): PinchState | null {
+    const entries = Array.from(this.activePointers.values());
+    if (entries.length < 2) return null;
+    const first = entries[0];
+    const second = entries[1];
+    return {
+      distance: Math.hypot(second.x - first.x, second.y - first.y),
+      midX: (first.x + second.x) / 2,
+      midY: (first.y + second.y) / 2,
+    };
+  }
+
+  private handlePinchMove(prev: PinchState, next: PinchState): void {
+    const cam = this.cameras.main;
+    let nextZoom = cam.zoom;
+    if (prev.distance > 0 && next.distance > 0) {
+      nextZoom = clampZoom(cam.zoom * (next.distance / prev.distance), MIN_ZOOM, MAX_ZOOM);
+    }
+
+    const dxWorld = (prev.midX - next.midX) / cam.zoom;
+    const dyWorld = (prev.midY - next.midY) / cam.zoom;
+
+    this.applyCameraState(
+      {
+        x: this.cameraCenter.x + dxWorld,
+        y: this.cameraCenter.y + dyWorld,
+      },
+      nextZoom,
+    );
+  }
+
+  private drawGroundLayer(): void {
+    const graphics = this.add.graphics();
+    graphics.setDepth(10);
+
+    for (const cell of this.map.cells) {
+      this.drawGroundCell(graphics, cell);
+    }
+
+    // Subtle outer border around the 16x16 village diamond
+    const northCorner = gridToWorld({ col: -0.5, row: -0.5 });
+    const eastCorner = gridToWorld({
+      col: this.map.size.cols - 0.5,
+      row: -0.5,
+    });
+    const southCorner = gridToWorld({
+      col: this.map.size.cols - 0.5,
+      row: this.map.size.rows - 0.5,
+    });
+    const westCorner = gridToWorld({
+      col: -0.5,
+      row: this.map.size.rows - 0.5,
+    });
+
+    graphics.lineStyle(2, 0x76553d, 0.55);
+    graphics.beginPath();
+    graphics.moveTo(northCorner.x, northCorner.y);
+    graphics.lineTo(eastCorner.x, eastCorner.y);
+    graphics.lineTo(southCorner.x, southCorner.y);
+    graphics.lineTo(westCorner.x, westCorner.y);
+    graphics.closePath();
+    graphics.strokePath();
+  }
+
+  private drawGroundCell(graphics: Phaser.GameObjects.Graphics, cell: MapCell): void {
+    const [top, right, bottom, left] = getTileDiamond(cell);
+    const center = gridToWorld(cell);
+
+    graphics.fillStyle(TERRAIN_FILLS[cell.terrain], 1);
+    graphics.lineStyle(1, TERRAIN_STROKES[cell.terrain], 0.9);
+    graphics.beginPath();
+    graphics.moveTo(top.x, top.y);
+    graphics.lineTo(right.x, right.y);
+    graphics.lineTo(bottom.x, bottom.y);
+    graphics.lineTo(left.x, left.y);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Non-color surface cues to distinguish terrain bands and paths clearly
+    if (cell.terrain === 'terrace-soil') {
+      graphics.lineStyle(1, 0x8f8364, 0.55);
+      graphics.beginPath();
+      graphics.moveTo(center.x - 28, center.y - 4);
+      graphics.lineTo(center.x + 28, center.y + 4);
+      graphics.moveTo(center.x - 18, center.y + 10);
+      graphics.lineTo(center.x + 20, center.y + 14);
+      graphics.strokePath();
+    } else if (cell.terrain === 'path') {
+      graphics.fillStyle(0xb5aa94, 0.95);
+      graphics.fillEllipse(center.x - 12, center.y - 4, 16, 8);
+      graphics.fillEllipse(center.x + 14, center.y + 5, 14, 7);
+    } else if (cell.terrain === 'clearing') {
+      graphics.lineStyle(1, 0xb8aa8e, 0.55);
+      graphics.strokeCircle(center.x, center.y, 4);
+    }
+  }
+
+  private drawTerraceWalls(): void {
+    const wallHeight = 16;
+
+    for (const cell of this.map.cells) {
+      if (cell.terrain !== 'terrace-wall') continue;
+
+      const anchor = gridToWorld(cell);
+      const [top, right, bottom, left] = getTileDiamond(cell);
+      const graphics = this.add.graphics();
+      graphics.setDepth(getDepthKey(anchor, 0));
+
+      // South-west face
+      graphics.fillStyle(0x9a8d75, 1);
+      graphics.beginPath();
+      graphics.moveTo(left.x, left.y);
+      graphics.lineTo(bottom.x, bottom.y);
+      graphics.lineTo(bottom.x, bottom.y - wallHeight);
+      graphics.lineTo(left.x, left.y - wallHeight);
+      graphics.closePath();
+      graphics.fillPath();
+
+      // South-east face
+      graphics.fillStyle(0x82755f, 1);
+      graphics.beginPath();
+      graphics.moveTo(bottom.x, bottom.y);
+      graphics.lineTo(right.x, right.y);
+      graphics.lineTo(right.x, right.y - wallHeight);
+      graphics.lineTo(bottom.x, bottom.y - wallHeight);
+      graphics.closePath();
+      graphics.fillPath();
+
+      // Top stone cap
+      graphics.fillStyle(0xbcb096, 1);
+      graphics.lineStyle(1.5, 0x625744, 0.95);
+      graphics.beginPath();
+      graphics.moveTo(top.x, top.y - wallHeight);
+      graphics.lineTo(right.x, right.y - wallHeight);
+      graphics.lineTo(bottom.x, bottom.y - wallHeight);
+      graphics.lineTo(left.x, left.y - wallHeight);
+      graphics.closePath();
+      graphics.fillPath();
+      graphics.strokePath();
+
+      // Subtle masonry line on the front faces
+      graphics.lineStyle(1, 0x625744, 0.55);
+      graphics.beginPath();
+      graphics.moveTo(left.x + 8, left.y - wallHeight * 0.45 + 4);
+      graphics.lineTo(bottom.x, bottom.y - wallHeight * 0.45);
+      graphics.lineTo(right.x - 8, right.y - wallHeight * 0.45 + 4);
+      graphics.strokePath();
+    }
+  }
+
+  private drawPlaceholderProps(): void {
+    for (const prop of this.map.props) {
+      const anchorWorld = getFootprintAnchorWorld(prop.footprint);
+      const graphics = this.add.graphics();
+      graphics.setDepth(getDepthKey(anchorWorld, 1));
+
+      this.drawFootprintOutline(graphics, prop.footprint, 0x76553d, 0.35, 1.5);
+
+      switch (prop.kind) {
+        case 'stone-house':
+          this.drawStoneHousePlaceholder(graphics, prop);
+          break;
+        case 'granary':
+          this.drawGranaryPlaceholder(graphics, prop, anchorWorld);
+          break;
+        case 'well':
+          this.drawWellPlaceholder(graphics, anchorWorld);
+          break;
+        case 'terrace-tree':
+          this.drawTreePlaceholder(graphics, prop, anchorWorld);
+          break;
+        case 'boulder':
+          this.drawBoulderPlaceholder(graphics, anchorWorld);
+          break;
+      }
+    }
+  }
+
+  private getFootprintCorners(
+    footprint: Footprint,
+  ): readonly [WorldPoint, WorldPoint, WorldPoint, WorldPoint] {
+    const minCol = footprint.col - 0.42;
+    const maxCol = footprint.col + footprint.cols - 0.58;
+    const minRow = footprint.row - 0.42;
+    const maxRow = footprint.row + footprint.rows - 0.58;
+
+    return [
+      gridToWorld({ col: minCol, row: minRow }),
+      gridToWorld({ col: maxCol, row: minRow }),
+      gridToWorld({ col: maxCol, row: maxRow }),
+      gridToWorld({ col: minCol, row: maxRow }),
+    ];
+  }
+
+  private drawFootprintOutline(
+    graphics: Phaser.GameObjects.Graphics,
+    footprint: Footprint,
+    color: number,
+    alpha: number,
+    lineWidth: number,
+  ): void {
+    const [north, east, south, west] = this.getFootprintCorners(footprint);
+    graphics.lineStyle(lineWidth, color, alpha);
+    graphics.beginPath();
+    graphics.moveTo(north.x, north.y);
+    graphics.lineTo(east.x, east.y);
+    graphics.lineTo(south.x, south.y);
+    graphics.lineTo(west.x, west.y);
+    graphics.closePath();
+    graphics.strokePath();
+  }
+
+  private drawStoneHousePlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    prop: MapProp,
+  ): void {
+    const [north, east, south, west] = this.getFootprintCorners(prop.footprint);
+    const height = prop.visualHeight;
+
+    // South-west stone facade
+    graphics.fillStyle(0xd2c3a7, 1);
+    graphics.beginPath();
+    graphics.moveTo(west.x, west.y);
+    graphics.lineTo(south.x, south.y);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.lineTo(west.x, west.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+
+    // South-east shaded facade
+    graphics.fillStyle(0xb7a688, 1);
+    graphics.beginPath();
+    graphics.moveTo(south.x, south.y);
+    graphics.lineTo(east.x, east.y);
+    graphics.lineTo(east.x, east.y - height);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+
+    // Whitewashed highland upper frieze band
+    const friezeTop = height;
+    const friezeBottom = height - 10;
+    graphics.fillStyle(0xf2ece0, 0.95);
+    graphics.beginPath();
+    graphics.moveTo(west.x, west.y - friezeBottom);
+    graphics.lineTo(south.x, south.y - friezeBottom);
+    graphics.lineTo(south.x, south.y - friezeTop);
+    graphics.lineTo(west.x, west.y - friezeTop);
+    graphics.closePath();
+    graphics.fillPath();
+
+    graphics.fillStyle(0xe2d9c8, 0.95);
+    graphics.beginPath();
+    graphics.moveTo(south.x, south.y - friezeBottom);
+    graphics.lineTo(east.x, east.y - friezeBottom);
+    graphics.lineTo(east.x, east.y - friezeTop);
+    graphics.lineTo(south.x, south.y - friezeTop);
+    graphics.closePath();
+    graphics.fillPath();
+
+    // Flat terrace roof
+    graphics.fillStyle(0xdfd3bc, 1);
+    graphics.lineStyle(1.5, 0x5c4f3d, 0.9);
+    graphics.beginPath();
+    graphics.moveTo(north.x, north.y - height);
+    graphics.lineTo(east.x, east.y - height);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.lineTo(west.x, west.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Simple window/door cutouts on the south-west wall
+    const midSwX = (west.x + south.x) / 2;
+    const midSwY = (west.y + south.y) / 2;
+    graphics.fillStyle(0x3f362b, 0.9);
+    graphics.fillRect(midSwX - 7, midSwY - 20, 14, 18);
+    graphics.fillRect(midSwX - 18, midSwY - 38, 10, 10);
+    graphics.fillRect(midSwX + 8, midSwY - 34, 10, 10);
+  }
+
+  private drawGranaryPlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    prop: MapProp,
+    anchor: WorldPoint,
+  ): void {
+    const height = prop.visualHeight;
+    const halfW = 28;
+    const halfH = 14;
+
+    graphics.fillStyle(0xc6b391, 1);
+    graphics.beginPath();
+    graphics.moveTo(anchor.x - halfW, anchor.y);
+    graphics.lineTo(anchor.x, anchor.y + halfH);
+    graphics.lineTo(anchor.x, anchor.y + halfH - height);
+    graphics.lineTo(anchor.x - halfW, anchor.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+
+    graphics.fillStyle(0xa99675, 1);
+    graphics.beginPath();
+    graphics.moveTo(anchor.x, anchor.y + halfH);
+    graphics.lineTo(anchor.x + halfW, anchor.y);
+    graphics.lineTo(anchor.x + halfW, anchor.y - height);
+    graphics.lineTo(anchor.x, anchor.y + halfH - height);
+    graphics.closePath();
+    graphics.fillPath();
+
+    graphics.fillStyle(0xe1d6bf, 1);
+    graphics.lineStyle(1.5, 0x5c4f3d, 0.9);
+    graphics.beginPath();
+    graphics.moveTo(anchor.x, anchor.y - halfH - height);
+    graphics.lineTo(anchor.x + halfW, anchor.y - height);
+    graphics.lineTo(anchor.x, anchor.y + halfH - height);
+    graphics.lineTo(anchor.x - halfW, anchor.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+  }
+
+  private drawWellPlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    anchor: WorldPoint,
+  ): void {
+    // Low stone cylinder rim anchored at ground contact
+    graphics.fillStyle(0x9a8f7a, 1);
+    graphics.lineStyle(1.5, 0x554d40, 0.95);
+    graphics.fillEllipse(anchor.x, anchor.y + 3, 44, 24);
+    graphics.strokeEllipse(anchor.x, anchor.y + 3, 44, 24);
+
+    graphics.fillStyle(0xb9ad96, 1);
+    graphics.fillEllipse(anchor.x, anchor.y - 6, 44, 22);
+    graphics.strokeEllipse(anchor.x, anchor.y - 6, 44, 22);
+
+    graphics.fillStyle(0x3a5d53, 1);
+    graphics.fillEllipse(anchor.x, anchor.y - 6, 26, 12);
+  }
+
+  private drawTreePlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    prop: MapProp,
+    anchor: WorldPoint,
+  ): void {
+    // Ground shadow
+    graphics.fillStyle(0x554d40, 0.22);
+    graphics.fillEllipse(anchor.x, anchor.y + 2, 42, 20);
+
+    // Trunk
+    graphics.fillStyle(0x6e5139, 1);
+    graphics.fillRect(anchor.x - 4, anchor.y - 18, 8, 20);
+
+    // Layered geometric canopy
+    const crownY = anchor.y - prop.visualHeight + 10;
+    graphics.fillStyle(0x4c6850, 1);
+    graphics.fillCircle(anchor.x - 11, crownY + 8, 14);
+    graphics.fillCircle(anchor.x + 12, crownY + 8, 13);
+    graphics.fillStyle(0x5e7c61, 1);
+    graphics.fillCircle(anchor.x, crownY, 17);
+    graphics.fillStyle(0x739374, 0.85);
+    graphics.fillCircle(anchor.x - 4, crownY - 5, 10);
+  }
+
+  private drawBoulderPlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    anchor: WorldPoint,
+  ): void {
+    graphics.fillStyle(0x554d40, 0.2);
+    graphics.fillEllipse(anchor.x, anchor.y + 3, 36, 16);
+
+    graphics.fillStyle(0xa79d89, 1);
+    graphics.lineStyle(1.5, 0x5c5344, 0.9);
+    graphics.beginPath();
+    graphics.moveTo(anchor.x - 16, anchor.y + 2);
+    graphics.lineTo(anchor.x - 10, anchor.y - 12);
+    graphics.lineTo(anchor.x + 4, anchor.y - 15);
+    graphics.lineTo(anchor.x + 17, anchor.y - 2);
+    graphics.lineTo(anchor.x + 6, anchor.y + 7);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+  }
+
+  private redrawOverlay(): void {
+    const graphics = this.overlayGraphics;
+    if (!graphics) return;
+    graphics.clear();
+
+    if (this.hoveredCell && !cellsEqual(this.hoveredCell, this.selectedCell)) {
+      const [top, right, bottom, left] = getTileDiamond(this.hoveredCell);
+      graphics.fillStyle(0xfbf9f3, 0.22);
+      graphics.lineStyle(2, 0x3d5547, 0.8);
+      graphics.beginPath();
+      graphics.moveTo(top.x, top.y + 2);
+      graphics.lineTo(right.x - 4, right.y);
+      graphics.lineTo(bottom.x, bottom.y - 2);
+      graphics.lineTo(left.x + 4, left.y);
+      graphics.closePath();
+      graphics.fillPath();
+      graphics.strokePath();
+    }
+
+    const selectedProp = getPropAtCell(this.map, this.selectedCell);
+    if (
+      selectedProp &&
+      (selectedProp.footprint.cols > 1 || selectedProp.footprint.rows > 1)
+    ) {
+      this.drawFootprintOutline(graphics, selectedProp.footprint, 0x76553d, 0.9, 2.5);
+    }
+
+    // Selected tile: high-contrast double outline + corner ticks + center reticle (non-color cues)
+    const [top, right, bottom, left] = getTileDiamond(this.selectedCell);
+    const center = gridToWorld(this.selectedCell);
+
+    graphics.lineStyle(3.5, 0x263a31, 1);
+    graphics.beginPath();
+    graphics.moveTo(top.x, top.y);
+    graphics.lineTo(right.x, right.y);
+    graphics.lineTo(bottom.x, bottom.y);
+    graphics.lineTo(left.x, left.y);
+    graphics.closePath();
+    graphics.strokePath();
+
+    graphics.lineStyle(2, 0xfbf9f3, 0.95);
+    graphics.beginPath();
+    graphics.moveTo(top.x, top.y + 4);
+    graphics.lineTo(right.x - 8, right.y);
+    graphics.lineTo(bottom.x, bottom.y - 4);
+    graphics.lineTo(left.x + 8, left.y);
+    graphics.closePath();
+    graphics.strokePath();
+
+    // Corner ticks and center diamond reticle
+    graphics.lineStyle(2, 0x263a31, 1);
+    graphics.strokeCircle(top.x, top.y, 3);
+    graphics.strokeCircle(right.x, right.y, 3);
+    graphics.strokeCircle(bottom.x, bottom.y, 3);
+    graphics.strokeCircle(left.x, left.y, 3);
+
+    graphics.fillStyle(0xfbf9f3, 0.9);
+    graphics.lineStyle(2, 0x263a31, 1);
+    graphics.beginPath();
+    graphics.moveTo(center.x, center.y - 7);
+    graphics.lineTo(center.x + 12, center.y);
+    graphics.lineTo(center.x, center.y + 7);
+    graphics.lineTo(center.x - 12, center.y);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+  }
+}
