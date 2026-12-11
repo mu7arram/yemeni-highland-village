@@ -2,7 +2,7 @@
 
 ## Current status
 
-There is no production asset pipeline or generation API configured.
+There is no production asset pipeline or generation API configured. Under `D-009` (`docs/DECISIONS.md`), only manual candidate exploration through the Gemini app using text-only prompts and an age- and region-eligible Nano Banana model ([Gemini image help](https://support.google.com/gemini/answer/14286560?hl=en)) is approved. The Gemini API is not eligible for this project's current under-18 user and audience because [Gemini API Additional Terms](https://ai.google.dev/gemini-api/terms) require users to be 18+ and restrict API Clients directed toward or likely to be accessed by under-18s (see `D-009` for cost, credential, and revisit criteria).
 
 ## Isolation and credential rules
 
