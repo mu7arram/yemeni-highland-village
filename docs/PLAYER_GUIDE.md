@@ -4,7 +4,7 @@ A complete playable game is not implemented yet. This document describes only ve
 
 ## Current preview
 
-The page displays an interactive `16×16` isometric highland village map preview built with code-drawn geometric placeholders (upper, middle, and lower visual terraces, stone retaining walls, a footpath, a village clearing, stone houses, a granary, a well, trees, and limestone boulders).
+The page displays an interactive `16×16` isometric highland village map preview built with code-drawn geometric placeholders (upper, middle, and lower visual terraces, stone retaining walls, a footpath, a village clearing, stone houses, a granary, a well, trees, limestone boulders, and one placeholder villager walking a fixed-tick loop around the central footpath and clearing).
 
 ## Controls and camera (interactive map preview)
 
@@ -26,7 +26,7 @@ The page displays an interactive `16×16` isometric highland village map preview
 ## Unavailable sections (not implemented yet)
 
 - **Playable loop:** Not implemented yet.
-- **Villagers and tasks:** Not implemented yet.
+- **Villager selection and tasks:** Not implemented yet (the preview includes one non-interactive placeholder villager walking a fixed route).
 - **Resources and construction:** Not implemented yet.
 - **Local save and load:** Not implemented yet.
 - **Production art, audio, and settings:** Not implemented yet.

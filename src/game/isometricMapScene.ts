@@ -30,6 +30,11 @@ import {
   type SampleMap,
   type TerrainKind,
 } from '../world/sampleMap';
+import {
+  advanceSimulationElapsed,
+  createVillagerState,
+  type VillagerState,
+} from '../sim/villagerMovement';
 import type { MapSnapshot, PanDirection } from './mapBridge';
 import {
   DRAG_THRESHOLD_PX,
@@ -55,6 +60,13 @@ const TERRAIN_STROKES: Record<TerrainKind, number> = {
   'terrace-wall': 0x998c72,
 };
 
+const VILLAGER_FACING_OFFSETS: Record<CardinalDirection, WorldPoint> = {
+  north: { x: 1, y: -0.5 },
+  east: { x: 1, y: 0.5 },
+  south: { x: -1, y: 0.5 },
+  west: { x: -1, y: -0.5 },
+};
+
 function cellsEqual(a: GridCell | null, b: GridCell | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -71,6 +83,10 @@ export class IsometricMapScene extends Phaser.Scene {
   private hoveredCell: GridCell | null = null;
   private cameraCenter: WorldPoint;
   private overlayGraphics: Phaser.GameObjects.Graphics | null = null;
+  private villager: VillagerState;
+  private tickAccumulatorMs = 0;
+  private villagerGraphics: Phaser.GameObjects.Graphics | null = null;
+  private renderedVillagerFacing: CardinalDirection | null = null;
 
   private readonly activePointers = new Map<number, ActivePointerState>();
   private dragState: DragState | null = null;
@@ -82,6 +98,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.map = map;
     this.mapBounds = getMapWorldBounds(map.size);
     this.onSnapshot = onSnapshot;
+    this.villager = createVillagerState(map);
     this.cameraCenter = {
       x: this.mapBounds.centerX,
       y: this.mapBounds.centerY,
@@ -90,11 +107,15 @@ export class IsometricMapScene extends Phaser.Scene {
 
   create(): void {
     this.sceneReady = true;
+    this.villager = createVillagerState(this.map);
+    this.tickAccumulatorMs = 0;
+    this.renderedVillagerFacing = null;
     this.input.addPointer(1);
 
     this.drawGroundLayer();
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
+    this.createVillagerVisual();
 
     this.overlayGraphics = this.add.graphics();
     this.overlayGraphics.setDepth(3000);
@@ -106,6 +127,16 @@ export class IsometricMapScene extends Phaser.Scene {
     this.scale.on(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, this.cleanup, this);
     this.events.once(Phaser.Scenes.Events.DESTROY, this.cleanup, this);
+  }
+
+  override update(_time: number, delta: number): void {
+    if (!this.sceneReady) return;
+    const step = advanceSimulationElapsed(this.tickAccumulatorMs, delta, this.villager);
+    this.tickAccumulatorMs = step.accumulatorMs;
+    if (step.ticksAdvanced > 0) {
+      this.villager = step.state;
+      this.syncVillagerVisual();
+    }
   }
 
   panDirection(direction: PanDirection): void {
@@ -180,6 +211,80 @@ export class IsometricMapScene extends Phaser.Scene {
     this.activePointers.clear();
     this.dragState = null;
     this.pinchState = null;
+    this.villagerGraphics = null;
+    this.renderedVillagerFacing = null;
+    this.tickAccumulatorMs = 0;
+  }
+
+  private createVillagerVisual(): void {
+    this.villagerGraphics = this.add.graphics();
+    this.syncVillagerVisual();
+  }
+
+  private syncVillagerVisual(): void {
+    const graphics = this.villagerGraphics;
+    if (!graphics) return;
+
+    const worldPos = gridToWorld(this.villager.position);
+    graphics.setPosition(worldPos.x, worldPos.y);
+    graphics.setDepth(getDepthKey(worldPos, 2));
+
+    if (this.renderedVillagerFacing !== this.villager.facing) {
+      this.renderedVillagerFacing = this.villager.facing;
+      this.drawVillagerPlaceholder(graphics, this.villager.facing);
+    }
+  }
+
+  private drawVillagerPlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    facing: CardinalDirection,
+  ): void {
+    const facingOffset = VILLAGER_FACING_OFFSETS[facing];
+    graphics.clear();
+
+    // Ground-contact shadow centered at local (0, 0)
+    graphics.fillStyle(0x554d40, 0.28);
+    graphics.fillEllipse(0, 1, 22, 11);
+
+    // Feet touching ground contact
+    graphics.fillStyle(0x3f362b, 1);
+    graphics.fillEllipse(-3.5, -1, 6, 4);
+    graphics.fillEllipse(3.5, -1, 6, 4);
+
+    // Tapered highland tunic rising upward from ground contact
+    graphics.fillStyle(0x34544c, 1);
+    graphics.lineStyle(1.5, 0x263a31, 0.95);
+    graphics.beginPath();
+    graphics.moveTo(-8, -3);
+    graphics.lineTo(8, -3);
+    graphics.lineTo(6, -21);
+    graphics.lineTo(-6, -21);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Waist sash
+    graphics.fillStyle(0xa8643b, 1);
+    graphics.fillRect(-6.5, -13, 13, 4);
+
+    // Small shoulder/hip satchel opposite the facing direction
+    graphics.fillStyle(0x76553d, 0.95);
+    graphics.fillCircle(-facingOffset.x * 5, -13, 3);
+
+    // Head and highland wrap/cap
+    graphics.fillStyle(0xd5a982, 1);
+    graphics.lineStyle(1.5, 0x3f362b, 0.95);
+    graphics.fillCircle(0, -27, 6);
+    graphics.strokeCircle(0, -27, 6);
+
+    graphics.fillStyle(0xf3ebd8, 1);
+    graphics.lineStyle(1.5, 0x76553d, 0.95);
+    graphics.fillEllipse(0, -32, 13, 6);
+    graphics.strokeEllipse(0, -32, 13, 6);
+
+    // Subtle facing indicator on the head
+    graphics.fillStyle(0x2f271f, 0.95);
+    graphics.fillCircle(facingOffset.x * 2.4, -27 + facingOffset.y * 1.4, 1.5);
   }
 
   private getDefaultZoom(viewportWidth: number): number {

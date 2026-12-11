@@ -45,3 +45,11 @@
 - Extracted pure pointer-end interaction handling (`src/game/pointerInput.ts`) and added 4 Vitest unit tests (`src/game/pointerInput.test.ts`) so canceled touch pointers (`pointer.wasCanceled`) never trigger tile selection while reliably clearing active pointer, drag, and pinch state in `src/game/isometricMapScene.ts` (`3743749`).
 - Verified `npm test` (4 test files, 17 tests passed), `npm run typecheck`, `npm run lint`, and `npm run build` (`1,612.60 kB` JS / `432.49 kB` gzip) after `3743749`; earlier browser QA checks and unverified touch / `200%` text-scaling limitations remain as logged on `2026-12-10`.
 - **Status:** Merged to `main` (`PR #10`, `f5d3803`); issue #8 is complete.
+
+## 2026-12-11 — Deterministic villager movement prototype (issue #12)
+
+- Added pure, Phaser/React-independent villager movement simulation and route validation (`src/sim/villagerMovement.ts`) with a fixed `20 ms` (`50 Hz`) simulation tick, bounded frame-delta accumulation (`100 ms` cap), and an authored 14-cell walkable loop around the central clearing and well (`DEFAULT_VILLAGER_ROUTE`).
+- Added 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`) verifying deterministic replay across identical tick sequences, cardinal direction facing and zero-drift looping, bounded elapsed-time accumulation, and rejection of out-of-bounds, blocked, or non-adjacent routes.
+- Rendered one ground-contact geometric placeholder villager in `IsometricMapScene` (`src/game/isometricMapScene.ts`) synced to `gridToWorld(villager.position)` with anchor-based painter's depth sorting (`getDepthKey(worldPos, 2)`), and updated the preview caption in `src/App.tsx`.
+- Verified `npm test` (5 test files, 22 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,616.89 kB` JS / `433.83 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568`) with 0 console errors and 0 failed network requests.
+- **Status:** Ready for Codex review and user approval; not committed.
