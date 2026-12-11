@@ -38,4 +38,10 @@
 - Replaced `BootScene` with `IsometricMapScene` (`src/game/isometricMapScene.ts`), `src/game/mapBridge.ts`, and `Phaser.Scale.RESIZE` + `ResizeObserver` wiring (`src/game/createGame.ts`) rendering geometric placeholders with bounded pan/zoom and tile hover/selection.
 - Added accessible React navigation controls, keyboard handling, and a live DOM tile-inspection panel (separating selected-cell `aria-live="polite"` announcements from visible hover feedback) in `src/App.tsx` and `src/App.css`, and updated `docs/DECISIONS.md` (`D-008`), `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PLAYER_GUIDE.md`, and `docs/PROJECT_STATUS.md`.
 - Verified `npm test` (13 tests passed), `npm run typecheck`, `npm run lint`, `npm run build`, and focused browser QA at desktop (`1280×800`, `900×700`) and narrow mobile (`320×568` at `100%` text scale) with 0 console errors and 0 failed network requests: verified responsive `<canvas>`, desktop pointer click selection and hover readout, DOM control buttons (`45%`–`160%` zoom bounds), keyboard navigation (`Arrow` keys, `W`/`D`, `+`/`-`, `0`) with visible `:focus-visible` outline, and off-canvas drag guard. Touch-specific tap-to-select, continuous touch pan, pinch zoom, in-canvas pointer drag pan / wheel zoom, and `200%` text scaling are implemented or remain unverified due to desktop/CDP browser environment limits.
-- **Status:** Ready for review on `cycle-1-isometric-map`.
+- **Status:** Committed on `cycle-1-isometric-map` (`2a82462`) for review.
+
+## 2026-12-11 — Cycle 1 pointer-cancellation fix and PR #10 merge
+
+- Extracted pure pointer-end interaction handling (`src/game/pointerInput.ts`) and added 4 Vitest unit tests (`src/game/pointerInput.test.ts`) so canceled touch pointers (`pointer.wasCanceled`) never trigger tile selection while reliably clearing active pointer, drag, and pinch state in `src/game/isometricMapScene.ts` (`3743749`).
+- Verified `npm test` (4 test files, 17 tests passed), `npm run typecheck`, `npm run lint`, and `npm run build` (`1,612.60 kB` JS / `432.49 kB` gzip) after `3743749`; earlier browser QA checks and unverified touch / `200%` text-scaling limitations remain as logged on `2026-12-10`.
+- **Status:** Merged to `main` (`PR #10`, `f5d3803`); issue #8 is complete.
