@@ -31,26 +31,13 @@ import {
   type TerrainKind,
 } from '../world/sampleMap';
 import type { MapSnapshot, PanDirection } from './mapBridge';
-
-interface ActivePointerState {
-  x: number;
-  y: number;
-}
-
-interface DragState {
-  pointerId: number;
-  startX: number;
-  startY: number;
-  lastX: number;
-  lastY: number;
-  dragged: boolean;
-}
-
-interface PinchState {
-  distance: number;
-  midX: number;
-  midY: number;
-}
+import {
+  DRAG_THRESHOLD_PX,
+  completePointerInteraction,
+  type ActivePointerState,
+  type DragState,
+  type PinchState,
+} from './pointerInput';
 
 const TERRAIN_FILLS: Record<TerrainKind, number> = {
   'highland-soil': 0xd8ccb0,
@@ -324,7 +311,7 @@ export class IsometricMapScene extends Phaser.Scene {
           pointer.x - this.dragState.startX,
           pointer.y - this.dragState.startY,
         );
-        if (totalMove > 6) {
+        if (totalMove > DRAG_THRESHOLD_PX) {
           this.dragState.dragged = true;
         }
 
@@ -361,13 +348,25 @@ export class IsometricMapScene extends Phaser.Scene {
     });
 
     const handlePointerEnd = (pointer: Phaser.Input.Pointer, isOutside: boolean) => {
-      if (
-        !isOutside &&
-        this.dragState &&
-        pointer.id === this.dragState.pointerId &&
-        !this.dragState.dragged &&
-        Math.hypot(pointer.x - this.dragState.startX, pointer.y - this.dragState.startY) <= 6
-      ) {
+      const result = completePointerInteraction(
+        {
+          activePointers: this.activePointers,
+          dragState: this.dragState,
+          pinchState: this.pinchState,
+        },
+        {
+          pointerId: pointer.id,
+          x: pointer.x,
+          y: pointer.y,
+          isOutside,
+          wasCanceled: pointer.wasCanceled,
+        },
+      );
+
+      this.dragState = result.dragState;
+      this.pinchState = result.pinchState;
+
+      if (result.shouldSelect) {
         const picked = screenToCell(
           { x: pointer.x, y: pointer.y },
           this.getCameraTransform(),
@@ -377,14 +376,6 @@ export class IsometricMapScene extends Phaser.Scene {
           this.redrawOverlay();
           this.emitSnapshot();
         }
-      }
-
-      this.activePointers.delete(pointer.id);
-      if (this.activePointers.size < 2) {
-        this.pinchState = null;
-      }
-      if (this.dragState?.pointerId === pointer.id) {
-        this.dragState = null;
       }
     };
 
