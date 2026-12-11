@@ -8,7 +8,7 @@ Prepare project instructions, documentation, starter app shell, and repeatable q
 
 ## First playable village — In progress
 
-Build a compact isometric highland scene with researched sample art, a small villager group, a few resource tasks, building placement, and local save/load. [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) (PR #9, `a7f0525`) is complete, and [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) is currently under review. Villagers, resource tasks, building placement, local save/load, and production art are not yet implemented.
+Build a compact isometric highland scene with researched sample art, a small villager group, a few resource tasks, building placement, and local save/load. [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) (PR #9, `a7f0525`) and [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) (PR #10, `f5d3803`) are complete and merged to `main`. Next step: user selection of the next first-playable cycle task. Villagers, resource tasks, building placement, local save/load, and production art are not yet implemented.
 
 ## Browser polish and release — Planned
 
