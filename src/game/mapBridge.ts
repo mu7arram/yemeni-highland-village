@@ -1,10 +1,31 @@
+import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, GridCell } from '../world/iso';
 
 export type PanDirection = 'up' | 'down' | 'left' | 'right';
 
+export interface VillagerSnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly currentCell: GridCell;
+  readonly facing: CardinalDirection;
+  readonly activity: VillagerActivity;
+  readonly hasActiveTask: boolean;
+  readonly gatheringProgress: number;
+  readonly wellWorkCell: GridCell;
+}
+
+export interface TaskCommandResult {
+  readonly ok: boolean;
+  readonly message: string;
+}
+
 export interface MapSnapshot {
   readonly selectedCell: GridCell;
   readonly hoveredCell: GridCell | null;
+  readonly selectedVillagerId: string | null;
+  readonly villager: VillagerSnapshot;
+  readonly waterCount: number;
+  readonly completedWaterTasks: number;
   readonly zoom: number;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -20,6 +41,8 @@ export interface MapController {
   selectCell(cell: GridCell): void;
   moveSelection(direction: CardinalDirection): void;
   focusSelected(): void;
+  selectVillager(): void;
+  deselectVillager(): void;
+  assignGatherWaterTask(): TaskCommandResult;
   destroy(): void;
 }
-

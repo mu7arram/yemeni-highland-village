@@ -11,6 +11,7 @@ import {
   advanceVillagerTicks,
   createVillagerState,
   validateVillagerRoute,
+  validateWalkablePath,
 } from './villagerMovement';
 
 describe('deterministic villager movement simulation', () => {
@@ -124,6 +125,32 @@ describe('deterministic villager movement simulation', () => {
     ).toThrow(/blocked/i);
 
     expect(() => createVillagerState(map, { ticksPerCell: 0 })).toThrow(/positive integer/i);
+  });
+
+  it('validates open walkable paths of one or more cells and rejects invalid steps', () => {
+    const map = createSampleMap();
+
+    expect(validateWalkablePath(map, [{ col: 6, row: 7 }])).toEqual({ valid: true });
+    expect(
+      validateWalkablePath(map, [
+        { col: 7, row: 7 },
+        { col: 6, row: 7 },
+      ]),
+    ).toEqual({ valid: true });
+
+    expect(validateWalkablePath(map, []).valid).toBe(false);
+    expect(
+      validateWalkablePath(map, [
+        { col: 6, row: 7 },
+        { col: 6, row: 6 },
+      ]).valid,
+    ).toBe(false);
+    expect(
+      validateWalkablePath(map, [
+        { col: 7, row: 7 },
+        { col: 9, row: 7 },
+      ]).valid,
+    ).toBe(false);
   });
 
   it('produces identical movement for identical initial state and tick sequence', () => {

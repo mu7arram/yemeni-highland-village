@@ -1,9 +1,9 @@
 # Project status
 
-- **Current milestone:** First playable village ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12) merged via [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) art-workflow documentation open in [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15))
-- **Current work:** Image-generation provider decision and concept study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)) awaiting merge of documentation-only [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15)
+- **Current milestone:** First playable village ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12) merged via [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) merged via [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15))
+- **Current work:** Single-villager water-gathering loop ([issue #16](https://github.com/mu7arram/yemeni-highland-village/issues/16)) implemented locally for review
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
-- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8), and [Deterministic villager movement prototype (#12)](https://github.com/mu7arram/yemeni-highland-village/issues/12) complete
+- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8), [Deterministic villager movement prototype (#12)](https://github.com/mu7arram/yemeni-highland-village/issues/12), and [Image-generation provider decision (#13)](https://github.com/mu7arram/yemeni-highland-village/issues/13) complete; [Single-villager water-gathering loop (#16)](https://github.com/mu7arram/yemeni-highland-village/issues/16) in review
 
 ## Completed
 
@@ -16,11 +16,12 @@
 
 - Cycle 1 unit-test foundation ([issue #7](https://github.com/mu7arram/yemeni-highland-village/issues/7), [PR #9](https://github.com/mu7arram/yemeni-highland-village/pull/9)) merged to `main` (`a7f0525`): Vitest `5.1.2`, `npm test`, pure TypeScript smoke test, and CI test step.
 - Cycle 1 interactive isometric map ([issue #8](https://github.com/mu7arram/yemeni-highland-village/issues/8), [PR #10](https://github.com/mu7arram/yemeni-highland-village/pull/10)) merged to `main` (`f5d3803`, including follow-up pointer-cancellation fix `3743749`): 2:1 (`128×64`) isometric coordinate & camera-bounds module (`src/world/iso.ts`), `16×16` flat-grid sample map (`src/world/sampleMap.ts`), container-responsive `IsometricMapScene` (`Phaser.Scale.RESIZE` + `ResizeObserver`), pointer-cancellation cleanup (`src/game/pointerInput.ts`), accessible React controls & live DOM status, Vitest coverage (`17` tests), and updated `DECISIONS.md` (`D-008`), `ARCHITECTURE.md`, and `PLAYER_GUIDE.md`.
-- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)) merged to `main` (`bcba8bd`); issue #12 closed: pure fixed-tick movement simulation (`src/sim/villagerMovement.ts`), route validation, 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`), and geometric placeholder villager rendering in `IsometricMapScene` (`src/game/isometricMapScene.ts`).
+- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)) merged to `main` (`bcba8bd`); issue #12 closed: pure fixed-tick movement simulation (`src/sim/villagerMovement.ts`), route validation, 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`), and geometric placeholder villager rendering in `IsometricMapScene` (`src/game/isometricMapScene.ts`). Note: the Phaser scene integration test gap from PR #14 is covered by [issue #16](https://github.com/mu7arram/yemeni-highland-village/issues/16) (`src/game/isometricMapScene.test.ts`).
+- Image-generation provider decision and candidate study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13), [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15)) merged to `main` (`6c0720a`); issue #13 closed: `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`).
 
 ## In progress
 
-- Image-generation provider decision and candidate study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13), [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15)): `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`) open for documentation-only PR review.
+- Single-villager water-gathering loop ([issue #16](https://github.com/mu7arram/yemeni-highland-village/issues/16)): player-directed villager selection, validated walkable route to the village well, fixed-tick gathering progress, visible water counter (`+1` per completion) with return to the default route, keyboard-accessible React controls and live status feedback, unit tests (`src/sim/waterGathering.test.ts`), and Phaser scene integration tests (`src/game/isometricMapScene.test.ts`, also covering the PR #14 scene test gap) implemented locally for review.
 
 ## Blocked
 
@@ -28,11 +29,11 @@
 
 ## Not implemented
 
-- Task assignment, pathfinding, villager selection, resource tasks, building placement, persistence, production art/audio, mobile app, Vercel deployment, and game-facing generative AI.
+- Multiple villagers, general pathfinding, other task or resource types, building placement, local save/load, production art/audio, mobile app, Vercel deployment, and game-facing generative AI.
 
 ## Next step
 
-Complete review and merge of documentation-only [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15) (closing [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) on merge); after merge, await user selection of the next first-playable cycle task.
+Next gameplay task: [Single-villager water-gathering loop (#16)](https://github.com/mu7arram/yemeni-highland-village/issues/16) (currently implemented locally for review); after review and merge of issue #16, await user selection of the next first-playable cycle task.
 
 ## Foundation verification
 
@@ -70,3 +71,16 @@ Complete review and merge of documentation-only [PR #15](https://github.com/mu7a
 - `npm run lint`: passed.
 - `npm run build`: passed (`dist/index.html` 0.94 kB / gzip 0.56 kB, CSS 5.89 kB / gzip 1.87 kB, JS 1,616.89 kB / gzip 433.83 kB; pre-existing Vite >500 KB chunk size warning).
 - Browser QA (`vite preview` at `1280×800` and `320×568`): passed with 0 console errors, 0 failed network requests, visible geometric placeholder villager moving along the central footpath/clearing route without overlapping walls/props, crisp focus outlines on canvas and controls, `ArrowRight` tile selection update, and responsive canvas without horizontal overflow (`868×480` at `1280×800`, `263.2×200` at `320×568`).
+
+### Image-generation provider decision and candidate studies (issue #13 / PR #15, merged)
+
+- Merged to `main` (`6c0720a`); issue #13 closed (documentation-only PR).
+
+### Single-villager water-gathering loop (issue #16, in review)
+
+- Covers both issue #16 and the Phaser scene integration test gap from PR #14 (`src/game/isometricMapScene.test.ts`).
+- `npm test` (`vitest run`): passed (7 test files, 31 tests passed, including `src/sim/waterGathering.test.ts` and `src/game/isometricMapScene.test.ts`).
+- `npm run typecheck`: passed.
+- `npm run lint`: passed.
+- `npm run build`: passed (`dist/index.html` 0.94 kB / gzip 0.56 kB, CSS 7.95 kB / gzip 2.23 kB, JS 1,630.49 kB / gzip 437.11 kB; pre-existing Vite >500 KB chunk size warning).
+- Browser QA (`vite preview` at `1280×800` and `320×568` mobile emulation): passed with 0 console errors, 0 failed network requests, single `<canvas>` (`868×480` at `1280×800`, `263.2×200` at `320×568`), zero horizontal overflow, `>= 44×44px` controls, visible `:focus-visible` outlines, keyboard (`V`/`G`) and button selection/task flow, progress bar updates, and water count incrementing `0 -> 1` before returning to the default route. Unverified in this browser environment: `200%` text scaling and touch tap directly on the canvas villager.

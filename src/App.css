@@ -111,6 +111,36 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
 .world-panel-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem 1rem; margin-block-end: 0.9rem; }
 .world-panel-heading .eyebrow { margin-block-end: 0.25rem; }
 
+.panel-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.resource-counter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-block-size: 2rem;
+  padding: 0.25rem 0.75rem;
+  border: 1.5px solid #263a31;
+  border-radius: 999px;
+  background: #e6ede7;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.resource-icon {
+  flex-shrink: 0;
+  color: #2c6e63;
+}
+
+.resource-value {
+  font-variant-numeric: tabular-nums;
+}
+
 .game-frame {
   overflow: hidden;
   border: 1px solid #b5aa95;
@@ -155,6 +185,113 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   display: grid;
   gap: 0.9rem;
   margin-block-start: 0.95rem;
+}
+
+.villager-panel {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid #b5aa95;
+  border-radius: 0.75rem;
+  background: #f5f0e4;
+}
+
+.villager-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.villager-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.villager-name {
+  margin: 0;
+  font-size: 0.98rem;
+  font-weight: 700;
+  color: #263a31;
+}
+
+.villager-activity {
+  margin: 0;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #3d4d44;
+}
+
+.status-badge-selected {
+  border: 1.5px solid #263a31;
+  background: #263a31;
+  color: #fbf9f3;
+}
+
+.status-badge-unselected {
+  border: 1.5px solid #7c725e;
+  background: #fbf9f3;
+  color: #455048;
+}
+
+.task-progress-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.task-progress-track {
+  flex: 1;
+  block-size: 0.6rem;
+  overflow: hidden;
+  border: 1px solid #263a31;
+  border-radius: 999px;
+  background: #fbf9f3;
+}
+
+.task-progress-fill {
+  block-size: 100%;
+  background: #2c6e63;
+  transition: width 120ms linear;
+}
+
+.task-progress-label {
+  min-inline-size: 2.5rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #263a31;
+  text-align: end;
+}
+
+.villager-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.task-hint,
+.task-feedback {
+  margin: 0;
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.task-hint {
+  color: #455048;
+}
+
+.task-feedback {
+  padding: 0.45rem 0.65rem;
+  border-inline-start: 3px solid #2c6e63;
+  border-radius: 0.35rem;
+  background: #fbf9f3;
+  color: #263a31;
+  font-weight: 600;
 }
 
 .map-status {
@@ -268,6 +405,24 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   cursor: not-allowed;
 }
 
+.control-button.control-button-primary {
+  border-color: #263a31;
+  background: #263a31;
+  color: #fbf9f3;
+}
+
+.control-button.control-button-primary:hover:not(:disabled) {
+  border-color: #1c2c25;
+  background: #1c2c25;
+}
+
+.control-button.control-button-primary:disabled {
+  border-color: #8b8270;
+  background: #d8d0bf;
+  color: #455048;
+  opacity: 0.85;
+}
+
 .zoom-readout {
   display: inline-flex;
   align-items: center;
@@ -288,7 +443,8 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
 .site-footer { inline-size: min(100%, 1120px); margin-inline: auto; padding-block: 1.25rem 0.25rem; border-block-start: 1px solid #ded5c5; color: #555e55; font-size: 0.78rem; line-height: 1.5; }
 
 @media (prefers-reduced-motion: reduce) {
-  .control-button {
+  .control-button,
+  .task-progress-fill {
     transition: none;
   }
 }

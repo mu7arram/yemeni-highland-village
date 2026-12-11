@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   completePointerInteraction,
+  isWorldPointOnVillager,
   type ActivePointerState,
   type DragState,
   type PinchState,
@@ -116,6 +117,17 @@ describe('pointer interaction completion and cancellation', () => {
     expect(movedResult.shouldSelect).toBe(false);
     expect(movedResult.dragState).toBeNull();
     expect(activeMoved.size).toBe(0);
+  });
+
+  it('matches world-space clicks on the ground-anchored villager body and rejects distant clicks', () => {
+    const villagerWorld = { x: 128, y: 384 };
+
+    expect(isWorldPointOnVillager({ x: 128, y: 384 }, villagerWorld)).toBe(true);
+    expect(isWorldPointOnVillager({ x: 128, y: 356 }, villagerWorld)).toBe(true);
+    expect(isWorldPointOnVillager({ x: 146, y: 372 }, villagerWorld)).toBe(true);
+    expect(isWorldPointOnVillager({ x: 155, y: 384 }, villagerWorld)).toBe(false);
+    expect(isWorldPointOnVillager({ x: 128, y: 340 }, villagerWorld)).toBe(false);
+    expect(isWorldPointOnVillager({ x: 128, y: 400 }, villagerWorld)).toBe(false);
   });
 });
 
