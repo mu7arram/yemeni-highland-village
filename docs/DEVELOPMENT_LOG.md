@@ -30,4 +30,12 @@
 - Added `vitest` (`5.1.2`) as a development-only dependency with `package-lock.json` updated.
 - Added the `npm test` script (`vitest run`) and a pure TypeScript smoke test in `src/smoke.test.ts`.
 - Added `npm test` to `.github/workflows/ci.yml` and documented `npm test` in `README.md`, `docs/AUTOMATION.md`, and `docs/PROJECT_STATUS.md`.
-- **Status:** Ready for review.
+- **Status:** Merged to `main` (`PR #9`, `a7f0525`).
+
+## 2026-12-10 — Cycle 1 interactive isometric map (issue #8)
+
+- Added the pure 2:1 (`128×64`) isometric coordinate, footprint-anchor, depth-key, and camera-bounds module (`src/world/iso.ts`) plus the `16×16` flat-grid sample highland village map (`src/world/sampleMap.ts`) with Vitest coverage (`src/world/iso.test.ts`, `src/world/sampleMap.test.ts`).
+- Replaced `BootScene` with `IsometricMapScene` (`src/game/isometricMapScene.ts`), `src/game/mapBridge.ts`, and `Phaser.Scale.RESIZE` + `ResizeObserver` wiring (`src/game/createGame.ts`) rendering geometric placeholders with bounded pan/zoom and tile hover/selection.
+- Added accessible React navigation controls, keyboard handling, and a live DOM tile-inspection panel (separating selected-cell `aria-live="polite"` announcements from visible hover feedback) in `src/App.tsx` and `src/App.css`, and updated `docs/DECISIONS.md` (`D-008`), `docs/ARCHITECTURE.md`, `docs/ROADMAP.md`, `docs/PLAYER_GUIDE.md`, and `docs/PROJECT_STATUS.md`.
+- Verified `npm test` (13 tests passed), `npm run typecheck`, `npm run lint`, `npm run build`, and focused browser QA at desktop (`1280×800`, `900×700`) and narrow mobile (`320×568` at `100%` text scale) with 0 console errors and 0 failed network requests: verified responsive `<canvas>`, desktop pointer click selection and hover readout, DOM control buttons (`45%`–`160%` zoom bounds), keyboard navigation (`Arrow` keys, `W`/`D`, `+`/`-`, `0`) with visible `:focus-visible` outline, and off-canvas drag guard. Touch-specific tap-to-select, continuous touch pan, pinch zoom, in-canvas pointer drag pan / wheel zoom, and `200%` text scaling are implemented or remain unverified due to desktop/CDP browser environment limits.
+- **Status:** Ready for review on `cycle-1-isometric-map`.

@@ -1,25 +1,41 @@
 import * as Phaser from 'phaser';
-import { BootScene } from './bootScene';
+import type { CardinalDirection, GridCell } from '../world/iso';
+import type { SampleMap } from '../world/sampleMap';
+import { IsometricMapScene } from './isometricMapScene';
+import type { MapController, MapSnapshot, PanDirection } from './mapBridge';
 
-function applyCanvasAttributes(canvas: HTMLCanvasElement) {
+export interface CreateGameOptions {
+  readonly map: SampleMap;
+  readonly onSnapshot: (snapshot: MapSnapshot) => void;
+}
+
+function applyCanvasAttributes(canvas: HTMLCanvasElement): void {
   canvas.setAttribute('role', 'img');
   canvas.setAttribute(
     'aria-label',
-    'A non-interactive technical preview for the Yemeni Highland Village game.',
+    'Interactive 16 by 16 isometric map of the Yemeni Highland Village using geometric placeholder tiles and structures. Use the map controls or keyboard navigation below.',
   );
 }
 
-export function createGame(parent: HTMLElement) {
+/** Creates the container-responsive Phaser 4 isometric map instance and returns its controller. */
+export function createGame(
+  parent: HTMLElement,
+  options: CreateGameOptions,
+): MapController {
+  const scene = new IsometricMapScene(options.map, options.onSnapshot);
+  const initialWidth = Math.max(1, Math.round(parent.clientWidth)) || 960;
+  const initialHeight = Math.max(1, Math.round(parent.clientHeight)) || 540;
+
   const game = new Phaser.Game({
     type: Phaser.AUTO,
     parent,
-    width: 960,
-    height: 540,
+    width: initialWidth,
+    height: initialHeight,
     backgroundColor: '#e5dcc8',
-    scene: [BootScene],
+    scene: [scene],
     scale: {
-      mode: Phaser.Scale.FIT,
-      autoCenter: Phaser.Scale.CENTER_BOTH,
+      mode: Phaser.Scale.RESIZE,
+      autoCenter: Phaser.Scale.NO_CENTER,
     },
   });
 
@@ -33,5 +49,48 @@ export function createGame(parent: HTMLElement) {
     });
   }
 
-  return game;
+  let lastWidth = initialWidth;
+  let lastHeight = initialHeight;
+
+  const resizeObserver =
+    typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver((entries) => {
+          const entry = entries[0];
+          const nextWidth = Math.max(
+            1,
+            Math.round(entry?.contentRect.width ?? parent.clientWidth),
+          );
+          const nextHeight = Math.max(
+            1,
+            Math.round(entry?.contentRect.height ?? parent.clientHeight),
+          );
+          if (nextWidth !== lastWidth || nextHeight !== lastHeight) {
+            lastWidth = nextWidth;
+            lastHeight = nextHeight;
+            game.scale.resize(nextWidth, nextHeight);
+          }
+        })
+      : null;
+
+  resizeObserver?.observe(parent);
+
+  const preventPageScrollOnWheel = (event: WheelEvent) => {
+    event.preventDefault();
+  };
+  parent.addEventListener('wheel', preventPageScrollOnWheel, { passive: false });
+
+  return {
+    panDirection: (direction: PanDirection) => scene.panDirection(direction),
+    zoomIn: () => scene.zoomIn(),
+    zoomOut: () => scene.zoomOut(),
+    resetView: () => scene.resetView(),
+    selectCell: (cell: GridCell) => scene.selectCell(cell),
+    moveSelection: (direction: CardinalDirection) => scene.moveSelection(direction),
+    focusSelected: () => scene.focusSelected(),
+    destroy: () => {
+      resizeObserver?.disconnect();
+      parent.removeEventListener('wheel', preventPageScrollOnWheel);
+      game.destroy(true);
+    },
+  };
 }

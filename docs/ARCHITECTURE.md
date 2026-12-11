@@ -11,9 +11,16 @@
 
 ## Current foundation
 
-The current app shell mounts React from `src/main.tsx`. `src/App.tsx` owns the page shell and creates/destroys the Phaser game through `src/game/createGame.ts`. `BootScene` is a non-interactive technical preview only. No simulation model, map, assets, or persistence layer exists yet.
+The current app shell mounts React from `src/main.tsx` and separates pure world conventions from rendering and UI:
 
-The initial locked dependency set uses Phaser 4.2.1, React 19.3.1, and Vite 8.4.1. These are the Cycle 0 starting versions, not a promise to automatically update dependencies.
+- `src/world/iso.ts` owns the shared 2:1 isometric projection (`128×64` logical ground tile), grid/world/screen conversions, cardinal direction steps, ground-contact footprint anchors, anchor-based depth keys, and padded camera-bound clamping with zero Phaser or React dependencies.
+- `src/world/sampleMap.ts` defines the initial `16×16` flat-grid sample highland village map (terrace bands, blocking retaining walls, footpath, clearing, and geometric placeholder prop footprints) plus cell inspection helpers.
+- `src/game/createGame.ts`, `src/game/isometricMapScene.ts`, and `src/game/mapBridge.ts` render the sample map in Phaser 4 (`Phaser.Scale.RESIZE` paired with a `ResizeObserver` so container resizing does not stretch the world), handle bounded pointer/touch pan, zoom, and hover/selection, and expose a typed `MapController` + `MapSnapshot` boundary to React.
+- `src/App.tsx` owns the page shell, keyboard/button navigation controls, and live DOM status readout for the selected and hovered cells.
+
+Villagers, resource tasks, building placement, persistence, and production art do not exist yet.
+
+The initial locked dependency set uses Phaser 4.2.1, React 19.3.1, and Vite 8.4.1 (plus Vitest 5.1.2 for unit tests). These are the Cycle 0/1 starting versions, not a promise to automatically update dependencies.
 
 ## Dependency direction
 
