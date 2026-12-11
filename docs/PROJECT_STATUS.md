@@ -1,7 +1,7 @@
 # Project status
 
-- **Current milestone:** First playable village ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12) merged via [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) art-workflow documentation PR pending)
-- **Current work:** Image-generation provider decision and concept study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)) awaiting its documentation-only PR
+- **Current milestone:** First playable village ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12) merged via [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) art-workflow documentation open in [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15))
+- **Current work:** Image-generation provider decision and concept study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)) awaiting merge of documentation-only [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15)
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
 - **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8), and [Deterministic villager movement prototype (#12)](https://github.com/mu7arram/yemeni-highland-village/issues/12) complete
 
@@ -20,11 +20,11 @@
 
 ## In progress
 
-- Image-generation provider decision and candidate study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)): `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`) prepared for a documentation-only PR.
+- Image-generation provider decision and candidate study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13), [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15)): `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`) open for documentation-only PR review.
 
 ## Blocked
 
-- None blocking Cycle 1. Manual concept/candidate exploration is approved under `D-009` using Nano Banana through Gemini (`docs/DECISIONS.md`), while a paid/API image-generation workflow remains an open decision; production art still requires separate visual/cultural approval and provenance, and Vercel previews wait on user approval to connect Vercel.
+- None blocking Cycle 1. Manual concept/candidate exploration is approved under `D-009` using an age- and region-eligible Nano Banana model via text-only prompts in the Gemini app (`docs/DECISIONS.md`), while the Gemini API is not eligible for the current under-18 user and audience; production art still requires separate visual, cultural, and rights approval and provenance, and Vercel previews wait on user approval to connect Vercel.
 
 ## Not implemented
 
@@ -32,7 +32,7 @@
 
 ## Next step
 
-Open and review the documentation-only PR for [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) (leaving issue #13 open until merge); after merge, await user selection of the next first-playable cycle task.
+Complete review and merge of documentation-only [PR #15](https://github.com/mu7arram/yemeni-highland-village/pull/15) (closing [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) on merge); after merge, await user selection of the next first-playable cycle task.
 
 ## Foundation verification
 
