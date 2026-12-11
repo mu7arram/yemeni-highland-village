@@ -353,8 +353,8 @@ export default function App() {
           <p id="map-controls-help" className="world-caption">
             Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom,
             click or tap tiles (or press Arrow keys while the map is focused) to inspect cells,
-            and press 0 to reset. Uses geometric placeholders; villagers, tasks, and production
-            art are not implemented yet.
+            and press 0 to reset. Uses geometric placeholders; villager selection, tasks, and
+            production art are not implemented yet.
           </p>
         </section>
       </main>
