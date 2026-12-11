@@ -1,9 +1,9 @@
 # Project status
 
-- **Current milestone:** First playable village (Issue #12 implementation open for review in [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14))
-- **Current work:** Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)) awaiting requested review
+- **Current milestone:** First playable village ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12) merged via [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) art-workflow documentation PR pending)
+- **Current work:** Image-generation provider decision and concept study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)) awaiting its documentation-only PR
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
-- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), and [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) complete
+- **Tracking:** [Cycle 0 (#1)](https://github.com/mu7arram/yemeni-highland-village/issues/1), [Foundation documentation and configuration review (#3)](https://github.com/mu7arram/yemeni-highland-village/issues/3), [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7), [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8), and [Deterministic villager movement prototype (#12)](https://github.com/mu7arram/yemeni-highland-village/issues/12) complete
 
 ## Completed
 
@@ -16,10 +16,11 @@
 
 - Cycle 1 unit-test foundation ([issue #7](https://github.com/mu7arram/yemeni-highland-village/issues/7), [PR #9](https://github.com/mu7arram/yemeni-highland-village/pull/9)) merged to `main` (`a7f0525`): Vitest `5.1.2`, `npm test`, pure TypeScript smoke test, and CI test step.
 - Cycle 1 interactive isometric map ([issue #8](https://github.com/mu7arram/yemeni-highland-village/issues/8), [PR #10](https://github.com/mu7arram/yemeni-highland-village/pull/10)) merged to `main` (`f5d3803`, including follow-up pointer-cancellation fix `3743749`): 2:1 (`128×64`) isometric coordinate & camera-bounds module (`src/world/iso.ts`), `16×16` flat-grid sample map (`src/world/sampleMap.ts`), container-responsive `IsometricMapScene` (`Phaser.Scale.RESIZE` + `ResizeObserver`), pointer-cancellation cleanup (`src/game/pointerInput.ts`), accessible React controls & live DOM status, Vitest coverage (`17` tests), and updated `DECISIONS.md` (`D-008`), `ARCHITECTURE.md`, and `PLAYER_GUIDE.md`.
+- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)) merged to `main` (`bcba8bd`); issue #12 closed: pure fixed-tick movement simulation (`src/sim/villagerMovement.ts`), route validation, 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`), and geometric placeholder villager rendering in `IsometricMapScene` (`src/game/isometricMapScene.ts`).
 
 ## In progress
 
-- Deterministic villager movement prototype ([issue #12](https://github.com/mu7arram/yemeni-highland-village/issues/12), [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14)): pure fixed-tick simulation, route validation, tests, and Phaser placeholder rendering; awaiting PR review.
+- Image-generation provider decision and candidate study log ([issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13)): `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`) prepared for a documentation-only PR.
 
 ## Blocked
 
@@ -31,7 +32,7 @@
 
 ## Next step
 
-Await review of [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); after merge, await user selection of the next first-playable cycle task.
+Open and review the documentation-only PR for [issue #13](https://github.com/mu7arram/yemeni-highland-village/issues/13) (leaving issue #13 open until merge); after merge, await user selection of the next first-playable cycle task.
 
 ## Foundation verification
 
@@ -61,8 +62,9 @@ Await review of [PR #14](https://github.com/mu7arram/yemeni-highland-village/pul
 - `npm run build`: passed after `3743749` (`dist/index.html` 0.94 kB / gzip 0.56 kB, CSS 5.89 kB / gzip 1.87 kB, JS 1,612.60 kB / gzip 432.49 kB; pre-existing Vite >500 KB chunk size warning).
 - Browser QA (`vite preview` prior to `3743749` at `1280x800`, resized `900x700`, and `320x568` mobile emulation): passed checked desktop and `320px` layout items with 0 console errors, 0 failed network requests, container-responsive single `<canvas>` without stretching (`868x480` at `1280x800`, `808x468` at `900x700`, `263x200` at `320x568`), desktop pointer click selection and hover readout, DOM pan/zoom/tile-step buttons with bounded zoom (`45%`–`160%`), selected-cell `aria-live="polite"` status separated from visible hover readout, off-canvas drag release guard, keyboard navigation (`Arrow` keys, `W`/`D`, `+`/`-`, `0`) with visible `:focus-visible` outline, and `>= 44px` control buttons wrapping cleanly at `320px`. Unverified in this browser environment: touch-specific tap-to-select (the `320px` check used a DevTools click on the already-selected `(7, 7)` tile rather than a confirmed touch event), continuous touch pan, two-finger pinch zoom, continuous in-canvas pointer drag pan / wheel zoom, and `200%` text scaling.
 
-### Deterministic villager movement prototype (issue #12 / PR #14, pending review)
+### Deterministic villager movement prototype (issue #12 / PR #14, merged)
 
+- Merged to `main` (`bcba8bd`); issue #12 closed.
 - `npm test` (`vitest run`): passed (5 test files, 22 tests passed, including 5 tests in `src/sim/villagerMovement.test.ts`).
 - `npm run typecheck`: passed.
 - `npm run lint`: passed.

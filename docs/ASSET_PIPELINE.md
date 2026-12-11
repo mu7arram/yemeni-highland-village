@@ -2,7 +2,7 @@
 
 ## Current status
 
-There is no production asset pipeline or generation API configured.
+There is no production asset pipeline or generation API configured. Nano Banana through the Gemini app is approved for manual candidate exploration only (D-009).
 
 ## Isolation and credential rules
 

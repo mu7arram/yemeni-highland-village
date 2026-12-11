@@ -59,6 +59,14 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Decision:** Use a 2:1 isometric projection with a `128×64` logical ground tile and an initial `16×16` flat navigation grid. Keep terraces as visual layers (upper, middle, lower), allowing stone retaining walls to block cells without adding elevation levels, ramps, or height-dependent pathfinding. Anchor visuals at ground contact, separate building/prop footprints from art with deterministic anchor-based depth sorting, and use code-drawn geometric placeholders until art assets are approved.
 - **Consequence:** Grid/world/screen projection and camera clamping live in `src/world/iso.ts` independently of Phaser and React; `Phaser.Scale.RESIZE` keeps the canvas proportional to its container without stretching; no unapproved production art enters runtime folders.
 
+## D-009 — Image-generation provider and candidate workflow
+
+- **Status:** Approved
+- **Date:** 2026-12-11
+- **Decision:** Use Nano Banana through the Gemini app for manually generated, user-reviewed art candidates instead of setting up an image-generation API/CLI workflow or a separate asset repository right now. Use the model version available to the account and eligible for the user's age and region; official Gemini Apps support states personal accounts require age 13+ (or local digital consent age) to generate images and 18+ to edit images or use newer tiers such as Nano Banana 3, while exact regional availability and Google AI Pro model quotas vary by country/account and remain unverified against final release needs.
+- **Reason:** The user's existing Google AI Pro plan provides a low-friction way to explore soft hand-painted storybook concepts and compare candidates without API billing setup, credential management, or a new subscription, while keeping image generation isolated from browser runtime code.
+- **Consequences:** Keep candidates in ignored `art-workbench/`, outside runtime code. Use only references with clear upload rights, review Gemini activity/privacy settings before sharing project material, and record model/version, date, prompt, reference rights, and review outcome in `docs/ASSET_GENERATION_PROMPTS.md`. Google's Terms state Google does not claim ownership over original user-generated content, while the user remains responsible for Terms / Prohibited Use Policy compliance and third-party rights; exact commercial game distribution terms for generated/derived assets remain unverified and require checking current provider terms before any production promotion. This decision approves candidate exploration only; production assets still require separate visual, cultural, and rights approval and provenance.
+
 ## Open decisions
 
-- Final asset-generation provider and any paid/API workflow.
+- Whether to add a paid/API image-generation workflow; the approved starting workflow uses Nano Banana through the Gemini app.
