@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   completePointerInteraction,
   isWorldPointOnVillager,
+  pickVillagerAtWorldPoint,
   type ActivePointerState,
   type DragState,
   type PinchState,
@@ -129,5 +130,39 @@ describe('pointer interaction completion and cancellation', () => {
     expect(isWorldPointOnVillager({ x: 128, y: 340 }, villagerWorld)).toBe(false);
     expect(isWorldPointOnVillager({ x: 128, y: 400 }, villagerWorld)).toBe(false);
   });
-});
 
+  it('picks the frontmost matching villager deterministically among multiple candidates', () => {
+    const candidates = [
+      {
+        id: 'villager-1',
+        worldPosition: { x: 0, y: 320 },
+        currentCell: { col: 5, row: 5 },
+      },
+      {
+        id: 'villager-2',
+        worldPosition: { x: 12, y: 344 },
+        currentCell: { col: 6, row: 5 },
+      },
+      {
+        id: 'villager-3',
+        worldPosition: { x: -128, y: 576 },
+        currentCell: { col: 8, row: 10 },
+      },
+    ];
+
+    // Direct click on villager-3
+    expect(
+      pickVillagerAtWorldPoint({ x: -128, y: 560 }, { col: 8, row: 10 }, candidates)?.id,
+    ).toBe('villager-3');
+
+    // Overlapping hitboxes between villager-1 (y=320) and villager-2 (y=344) -> frontmost y wins
+    expect(
+      pickVillagerAtWorldPoint({ x: 6, y: 318 }, { col: 5, row: 5 }, candidates)?.id,
+    ).toBe('villager-2');
+
+    // Empty tile click returns null
+    expect(
+      pickVillagerAtWorldPoint({ x: 256, y: 256 }, { col: 2, row: 2 }, candidates),
+    ).toBeNull();
+  });
+});
