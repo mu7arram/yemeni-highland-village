@@ -52,4 +52,18 @@
 - Added 5 Vitest unit tests (`src/sim/villagerMovement.test.ts`) verifying deterministic replay across identical tick sequences, cardinal direction facing and zero-drift looping, bounded elapsed-time accumulation, and rejection of out-of-bounds, blocked, or non-adjacent routes.
 - Rendered one ground-contact geometric placeholder villager in `IsometricMapScene` (`src/game/isometricMapScene.ts`) synced to `gridToWorld(villager.position)` with anchor-based painter's depth sorting (`getDepthKey(worldPos, 2)`), and updated the preview caption in `src/App.tsx`.
 - Verified `npm test` (5 test files, 22 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,616.89 kB` JS / `433.83 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568`) with 0 console errors and 0 failed network requests.
-- **Status:** Open for review in [PR #14](https://github.com/mu7arram/yemeni-highland-village/pull/14); issue #12 closes on merge.
+- **Status:** Merged to `main` (`PR #14`, `bcba8bd`); issue #12 closed.
+
+## 2026-12-11 — Image-generation workflow decision (issue #13)
+
+- Recorded `D-009` (`docs/DECISIONS.md`), manual candidate workflow (`docs/ASSET_PIPELINE.md`), and Candidate Studies 01–03 (`docs/ASSET_GENERATION_PROMPTS.md`, with generated images isolated in ignored `art-workbench/`).
+- **Status:** Merged to `main` (`PR #15`, `6c0720a`); issue #13 closed.
+
+## 2026-12-11 — Single-villager water-gathering loop (issue #16)
+
+- Added open-path validation and shared step helpers to `src/sim/villagerMovement.ts` and created the pure water-gathering simulation in `src/sim/waterGathering.ts` (one-shot gather-water task, validated walkable route to well-adjacent `(6, 7)`, fixed-tick gathering progress, `+1` water completion, and return to the default loop without general pathfinding).
+- Extended `src/game/pointerInput.ts`, `src/game/mapBridge.ts`, `src/game/createGame.ts`, and `src/game/isometricMapScene.ts` for villager pointer selection, selection/route/progress visuals, and `assignGatherWaterTask` bridge commands.
+- Added visible water count, keyboard-accessible villager selection/task controls (`V`/`G`/`Escape` and DOM buttons), progress bar, and discrete live status announcements in `src/App.tsx` and `src/App.css`.
+- Added unit tests (`src/sim/waterGathering.test.ts`, expanded `src/sim/villagerMovement.test.ts` and `src/game/pointerInput.test.ts`) and Phaser scene integration tests (`src/game/isometricMapScene.test.ts`, also covering the PR #14 scene test gap).
+- Verified `npm test` (7 test files, 31 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,630.49 kB` JS / `437.11 kB` gzip, `7.95 kB` CSS / `2.23 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568` mobile emulation) with 0 console errors and 0 failed network requests.
+- **Status:** Implemented locally for review (uncommitted).

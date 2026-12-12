@@ -89,7 +89,11 @@ function normalizeZero(value: number): number {
   return Object.is(value, -0) ? 0 : value;
 }
 
-function getDirectionBetween(from: GridCell, to: GridCell): CardinalDirection {
+/** Returns the cardinal direction between two cardinally adjacent grid cells. */
+export function getCardinalDirectionBetween(
+  from: GridCell,
+  to: GridCell,
+): CardinalDirection {
   const dCol = to.col - from.col;
   const dRow = to.row - from.row;
   if (dCol === 1 && dRow === 0) return 'east';
@@ -101,7 +105,8 @@ function getDirectionBetween(from: GridCell, to: GridCell): CardinalDirection {
   );
 }
 
-function computeSegmentPosition(
+/** Linearly interpolates a continuous grid point along one grid segment. */
+export function interpolateSegmentPosition(
   from: GridCell,
   to: GridCell,
   segmentTick: number,
@@ -121,6 +126,91 @@ function roundToCell(position: GridPoint): GridCell {
   };
 }
 
+function validatePathCells(
+  map: SampleMap,
+  cells: readonly GridCell[],
+  label: string,
+): RouteValidationResult | null {
+  for (let i = 0; i < cells.length; i += 1) {
+    const cell = cells[i];
+    if (!isInBounds(cell, map.size)) {
+      return {
+        valid: false,
+        issue: {
+          reason: 'out-of-bounds',
+          index: i,
+          cell,
+          message: `${label} cell ${i} (${cell.col}, ${cell.row}) is outside the ${map.size.cols}x${map.size.rows} map.`,
+        },
+      };
+    }
+
+    const mapCell = getCellAt(map, cell);
+    if (!mapCell || !mapCell.walkable) {
+      return {
+        valid: false,
+        issue: {
+          reason: 'blocked-cell',
+          index: i,
+          cell,
+          message: `${label} cell ${i} (${cell.col}, ${cell.row}) is blocked and not walkable.`,
+        },
+      };
+    }
+  }
+  return null;
+}
+
+function validateAdjacentStep(
+  from: GridCell,
+  to: GridCell,
+  fromIndex: number,
+  toIndex: number,
+  label: string,
+): RouteValidationResult | null {
+  const manhattanDistance = Math.abs(to.col - from.col) + Math.abs(to.row - from.row);
+  if (manhattanDistance !== 1) {
+    return {
+      valid: false,
+      issue: {
+        reason: 'non-adjacent-step',
+        fromIndex,
+        toIndex,
+        from,
+        to,
+        message: `${label} step ${fromIndex} -> ${toIndex} from (${from.col}, ${from.row}) to (${to.col}, ${to.row}) must be cardinally adjacent.`,
+      },
+    };
+  }
+  return null;
+}
+
+/** Validates an open path (1 or more cells) that stays in bounds, walkable, and cardinally contiguous. */
+export function validateWalkablePath(
+  map: SampleMap,
+  path: readonly GridCell[],
+): RouteValidationResult {
+  if (path.length < 1) {
+    return {
+      valid: false,
+      issue: {
+        reason: 'empty-route',
+        message: 'Walkable path must contain at least 1 grid cell.',
+      },
+    };
+  }
+
+  const cellIssue = validatePathCells(map, path, 'Path');
+  if (cellIssue) return cellIssue;
+
+  for (let i = 0; i < path.length - 1; i += 1) {
+    const stepIssue = validateAdjacentStep(path[i], path[i + 1], i, i + 1, 'Path');
+    if (stepIssue) return stepIssue;
+  }
+
+  return { valid: true };
+}
+
 /** Validates that a looping villager route stays in bounds, walkable, and cardinally contiguous. */
 export function validateVillagerRoute(
   map: SampleMap,
@@ -136,52 +226,13 @@ export function validateVillagerRoute(
     };
   }
 
-  for (let i = 0; i < route.length; i += 1) {
-    const cell = route[i];
-    if (!isInBounds(cell, map.size)) {
-      return {
-        valid: false,
-        issue: {
-          reason: 'out-of-bounds',
-          index: i,
-          cell,
-          message: `Route cell ${i} (${cell.col}, ${cell.row}) is outside the ${map.size.cols}x${map.size.rows} map.`,
-        },
-      };
-    }
-
-    const mapCell = getCellAt(map, cell);
-    if (!mapCell || !mapCell.walkable) {
-      return {
-        valid: false,
-        issue: {
-          reason: 'blocked-cell',
-          index: i,
-          cell,
-          message: `Route cell ${i} (${cell.col}, ${cell.row}) is blocked and not walkable.`,
-        },
-      };
-    }
-  }
+  const cellIssue = validatePathCells(map, route, 'Route');
+  if (cellIssue) return cellIssue;
 
   for (let i = 0; i < route.length; i += 1) {
     const nextIndex = (i + 1) % route.length;
-    const from = route[i];
-    const to = route[nextIndex];
-    const manhattanDistance = Math.abs(to.col - from.col) + Math.abs(to.row - from.row);
-    if (manhattanDistance !== 1) {
-      return {
-        valid: false,
-        issue: {
-          reason: 'non-adjacent-step',
-          fromIndex: i,
-          toIndex: nextIndex,
-          from,
-          to,
-          message: `Route step ${i} -> ${nextIndex} from (${from.col}, ${from.row}) to (${to.col}, ${to.row}) must be cardinally adjacent.`,
-        },
-      };
-    }
+    const stepIssue = validateAdjacentStep(route[i], route[nextIndex], i, nextIndex, 'Route');
+    if (stepIssue) return stepIssue;
   }
 
   return { valid: true };
@@ -218,7 +269,7 @@ export function createVillagerState(
     tickCount: 0,
     position: { col: startCell.col, row: startCell.row },
     currentCell: { col: startCell.col, row: startCell.row },
-    facing: getDirectionBetween(startCell, nextCell),
+    facing: getCardinalDirectionBetween(startCell, nextCell),
   };
 }
 
@@ -234,7 +285,7 @@ export function advanceVillagerTick(state: VillagerState): VillagerState {
 
   const from = state.route[nextRouteIndex];
   const to = state.route[(nextRouteIndex + 1) % state.route.length];
-  const position = computeSegmentPosition(from, to, nextSegmentTick, state.ticksPerCell);
+  const position = interpolateSegmentPosition(from, to, nextSegmentTick, state.ticksPerCell);
 
   return {
     id: state.id,
@@ -245,7 +296,7 @@ export function advanceVillagerTick(state: VillagerState): VillagerState {
     tickCount: state.tickCount + 1,
     position,
     currentCell: roundToCell(position),
-    facing: getDirectionBetween(from, to),
+    facing: getCardinalDirectionBetween(from, to),
   };
 }
 

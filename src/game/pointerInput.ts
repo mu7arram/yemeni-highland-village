@@ -1,3 +1,5 @@
+import type { WorldPoint } from '../world/iso';
+
 /** Pure pointer interaction state helpers for tap selection, drag, and pinch cleanup. */
 
 export const DRAG_THRESHOLD_PX = 6;
@@ -73,5 +75,20 @@ export function completePointerInteraction(
     dragState: nextDragState,
     pinchState: nextPinchState,
   };
+}
+
+/**
+ * Checks whether a world-space pointer click falls inside the ground-anchored
+ * geometric villager visual footprint.
+ */
+export function isWorldPointOnVillager(
+  pointerWorld: WorldPoint,
+  villagerWorld: WorldPoint,
+): boolean {
+  return (
+    Math.abs(pointerWorld.x - villagerWorld.x) <= 20 &&
+    pointerWorld.y >= villagerWorld.y - 38 &&
+    pointerWorld.y <= villagerWorld.y + 10
+  );
 }
 
