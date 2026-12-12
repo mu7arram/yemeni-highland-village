@@ -9,8 +9,14 @@ import { MAX_ZOOM, MIN_ZOOM, type CardinalDirection } from './world/iso';
 import {
   DEFAULT_SELECTED_CELL,
   createSampleMap,
-  describeCell,
 } from './world/sampleMap';
+import {
+  PLACEMENT_EXIT_MESSAGE,
+  PLACEMENT_IDLE_MESSAGE,
+  derivePlacementUiState,
+  handlePlacementKeyboardCommand,
+  inspectCellWithPlacedBuildings,
+} from './ui/placementUi';
 
 const INITIAL_FACINGS: readonly CardinalDirection[] = ['east', 'south', 'west'];
 
@@ -36,6 +42,10 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   completedWaterTasks: 0,
   availableWellWorkPositions: DEFAULT_WELL_WORK_CELLS.length,
   totalWellWorkPositions: DEFAULT_WELL_WORK_CELLS.length,
+  placementActive: false,
+  placementPreview: null,
+  placedBuildings: [],
+  lastPlacementFeedback: null,
   zoom: 0.75,
   minZoom: MIN_ZOOM,
   maxZoom: MAX_ZOOM,
@@ -90,6 +100,9 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
   const [taskStatusMessage, setTaskStatusMessage] = useState<string>(
     'Select Villager 1, Villager 2, or Villager 3 to assign a water-gathering task at the village well.',
+  );
+  const [placementStatusMessage, setPlacementStatusMessage] = useState<string>(
+    PLACEMENT_IDLE_MESSAGE,
   );
   const prevSnapshotRef = useRef<MapSnapshot>(INITIAL_SNAPSHOT);
 
@@ -172,17 +185,62 @@ export default function App() {
         setTaskStatusMessage('Villager deselected.');
       }
     }
+
+    const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
+    const nextFeedbackSeq = snapshot.lastPlacementFeedback?.sequence ?? 0;
+    if (nextFeedbackSeq > prevFeedbackSeq && snapshot.lastPlacementFeedback) {
+      setPlacementStatusMessage(snapshot.lastPlacementFeedback.message);
+      return;
+    }
+
+    if (snapshot.placementActive && !prev.placementActive) {
+      const previewMsg = snapshot.placementPreview?.message;
+      setPlacementStatusMessage(
+        previewMsg ? `Placement mode active. ${previewMsg}` : 'Placement mode active.',
+      );
+      return;
+    }
+
+    if (!snapshot.placementActive && prev.placementActive) {
+      setPlacementStatusMessage(PLACEMENT_EXIT_MESSAGE);
+      return;
+    }
+
+    if (
+      snapshot.placementActive &&
+      snapshot.placementPreview &&
+      (snapshot.placementPreview.origin.col !== prev.placementPreview?.origin.col ||
+        snapshot.placementPreview.origin.row !== prev.placementPreview?.origin.row ||
+        snapshot.placementPreview.valid !== prev.placementPreview?.valid ||
+        snapshot.placementPreview.message !== prev.placementPreview?.message)
+    ) {
+      setPlacementStatusMessage(snapshot.placementPreview.message);
+    }
   }, [snapshot]);
 
   const selectedInspection = useMemo(
-    () => describeCell(sampleMap, snapshot.selectedCell),
-    [sampleMap, snapshot.selectedCell],
+    () =>
+      inspectCellWithPlacedBuildings(
+        sampleMap,
+        snapshot.placedBuildings,
+        snapshot.selectedCell,
+      ),
+    [sampleMap, snapshot.placedBuildings, snapshot.selectedCell],
   );
 
   const hoveredInspection = useMemo(
-    () => (snapshot.hoveredCell ? describeCell(sampleMap, snapshot.hoveredCell) : null),
-    [sampleMap, snapshot.hoveredCell],
+    () =>
+      snapshot.hoveredCell
+        ? inspectCellWithPlacedBuildings(
+            sampleMap,
+            snapshot.placedBuildings,
+            snapshot.hoveredCell,
+          )
+        : null,
+    [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell],
   );
+
+  const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
 
   const selectedVillager = useMemo(
     () =>
@@ -221,9 +279,40 @@ export default function App() {
     setTaskStatusMessage(result.message);
   };
 
+  const handleTogglePlacementMode = () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    if (snapshot.placementActive) {
+      controller.exitPlacementMode();
+    } else {
+      controller.enterPlacementMode();
+    }
+  };
+
+  const handleConfirmPlacement = () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = controller.confirmPlacement();
+    setPlacementStatusMessage(result.message);
+  };
+
   const handleCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const controller = controllerRef.current;
     if (!controller) return;
+
+    const placementResult = handlePlacementKeyboardCommand(
+      event.key,
+      event.shiftKey,
+      snapshot,
+      controller,
+    );
+    if (placementResult.handled) {
+      event.preventDefault();
+      if (placementResult.announcement) {
+        setPlacementStatusMessage(placementResult.announcement);
+      }
+      return;
+    }
 
     switch (event.key) {
       case 'ArrowUp':
@@ -340,7 +429,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Villager group</span>
+        <span className="phase-badge">Cycle 1 · Building placement</span>
       </header>
 
       <main id="home" className="page-content">
@@ -385,7 +474,11 @@ export default function App() {
           <div className="game-frame">
             <div
               ref={gameContainer}
-              className="game-canvas"
+              className={
+                snapshot.placementActive
+                  ? 'game-canvas game-canvas-placing'
+                  : 'game-canvas'
+              }
               hidden={Boolean(previewError)}
               tabIndex={previewError ? undefined : 0}
               role="region"
@@ -539,6 +632,91 @@ export default function App() {
               </p>
             </section>
 
+            <section
+              className="placement-panel"
+              aria-labelledby="placement-panel-heading"
+            >
+              <div className="placement-header">
+                <div className="placement-identity">
+                  <h3 id="placement-panel-heading" className="villager-name">
+                    Building placement
+                  </h3>
+                  <span
+                    className={
+                      placementUi.badgeTone === 'valid'
+                        ? 'status-badge status-badge-walkable'
+                        : placementUi.badgeTone === 'invalid'
+                          ? 'status-badge status-badge-blocked'
+                          : 'status-badge status-badge-inactive'
+                    }
+                  >
+                    <span aria-hidden="true">{placementUi.badgeIcon}</span>
+                    <span>{placementUi.badgeText}</span>
+                  </span>
+                </div>
+                <span className="placement-count">
+                  Placed: {snapshot.placedBuildings.length}
+                </span>
+              </div>
+
+              <p className="placement-summary">{placementUi.candidateSummary}</p>
+
+              <div
+                className="placement-actions"
+                role="group"
+                aria-label="Building placement controls"
+              >
+                {!snapshot.placementActive ? (
+                  <button
+                    type="button"
+                    className="control-button control-button-primary"
+                    aria-describedby="placement-live-status"
+                    onClick={handleTogglePlacementMode}
+                  >
+                    Place structure (2×2)
+                  </button>
+                ) : (
+                  <>
+                    <button
+                      type="button"
+                      className="control-button control-button-primary"
+                      disabled={!placementUi.canConfirm}
+                      aria-describedby="placement-live-status"
+                      onClick={handleConfirmPlacement}
+                    >
+                      Confirm placement
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={handleTogglePlacementMode}
+                    >
+                      Cancel placement
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <p
+                id="placement-live-status"
+                className={
+                  placementUi.badgeTone === 'invalid' ||
+                  (!snapshot.placementActive &&
+                    snapshot.lastPlacementFeedback?.outcome === 'rejected')
+                    ? 'placement-feedback placement-feedback-invalid'
+                    : placementUi.badgeTone === 'valid' ||
+                        (!snapshot.placementActive &&
+                          snapshot.lastPlacementFeedback?.outcome === 'placed')
+                      ? 'placement-feedback placement-feedback-valid'
+                      : 'placement-feedback'
+                }
+                role="status"
+                aria-live="polite"
+              >
+                {placementStatusMessage}
+              </p>
+            </section>
+
             <div className="map-status">
               <div className="status-selected" role="status" aria-live="polite">
                 <div className="status-primary">
@@ -572,6 +750,14 @@ export default function App() {
                         · {selectedInspection.prop.label} (
                         {selectedInspection.prop.footprint.cols}×
                         {selectedInspection.prop.footprint.rows} footprint)
+                      </span>
+                    ) : null}
+                    {selectedInspection.placedBuilding ? (
+                      <span className="status-prop">
+                        {' '}
+                        · {selectedInspection.placedBuilding.label} (
+                        {selectedInspection.placedBuilding.footprint.cols}×
+                        {selectedInspection.placedBuilding.footprint.rows} footprint)
                       </span>
                     ) : null}
                   </p>
@@ -699,10 +885,12 @@ export default function App() {
           <p id="map-controls-help" className="world-caption">
             Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
             and press G or Gather water to draw water at one of two well-adjacent work spots.
-            Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click
-            or press Arrow keys to inspect tiles, and press 0 to reset. Uses geometric
-            placeholders; general pathfinding, building placement, save/load, and production art
-            are not implemented yet.
+            Select Place structure (2×2) or press B to preview a 2×2 placeholder building site,
+            click or press Enter to place on valid ground, and press Escape to cancel. Drag or
+            use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or
+            press Arrow keys to inspect tiles, and press 0 to reset. Uses geometric
+            placeholders; building costs, multiple building types, general pathfinding,
+            save/load, and production art are not implemented yet.
           </p>
         </section>
       </main>
