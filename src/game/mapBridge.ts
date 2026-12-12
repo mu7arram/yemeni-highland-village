@@ -11,7 +11,7 @@ export interface VillagerSnapshot {
   readonly activity: VillagerActivity;
   readonly hasActiveTask: boolean;
   readonly gatheringProgress: number;
-  readonly wellWorkCell: GridCell;
+  readonly assignedWorkCell: GridCell | null;
 }
 
 export interface TaskCommandResult {
@@ -23,9 +23,11 @@ export interface MapSnapshot {
   readonly selectedCell: GridCell;
   readonly hoveredCell: GridCell | null;
   readonly selectedVillagerId: string | null;
-  readonly villager: VillagerSnapshot;
+  readonly villagers: readonly VillagerSnapshot[];
   readonly waterCount: number;
   readonly completedWaterTasks: number;
+  readonly availableWellWorkPositions: number;
+  readonly totalWellWorkPositions: number;
   readonly zoom: number;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -41,8 +43,8 @@ export interface MapController {
   selectCell(cell: GridCell): void;
   moveSelection(direction: CardinalDirection): void;
   focusSelected(): void;
-  selectVillager(): void;
+  selectVillager(villagerId?: string): void;
   deselectVillager(): void;
-  assignGatherWaterTask(): TaskCommandResult;
+  assignGatherWaterTask(villagerId?: string): TaskCommandResult;
   destroy(): void;
 }

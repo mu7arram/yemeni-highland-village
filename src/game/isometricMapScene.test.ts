@@ -1,8 +1,11 @@
 import { describe, expect, it, vi } from 'vitest';
 import { getDepthKey, getFootprintAnchorWorld, gridToScreen, gridToWorld } from '../world/iso';
 import { createSampleMap } from '../world/sampleMap';
-import { DEFAULT_TICKS_PER_CELL, DEFAULT_VILLAGER_ROUTE, SIMULATION_TICK_MS } from '../sim/villagerMovement';
-import { DEFAULT_WATER_GATHER_TICKS, DEFAULT_WELL_WORK_CELL } from '../sim/waterGathering';
+import { DEFAULT_TICKS_PER_CELL, SIMULATION_TICK_MS } from '../sim/villagerMovement';
+import {
+  DEFAULT_VILLAGER_SPECS,
+  DEFAULT_WATER_GATHER_TICKS,
+} from '../sim/waterGathering';
 import type { MapSnapshot } from './mapBridge';
 
 interface MockGraphicsCall {
@@ -192,77 +195,95 @@ vi.mock('phaser', () => {
 
 import { IsometricMapScene } from './isometricMapScene';
 
-function getVillagerGraphics(scene: IsometricMapScene): MockGraphics {
+function getVillagerGraphics(scene: IsometricMapScene, villagerId: string): MockGraphics {
   const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
     .createdGraphics;
-  const found = graphicsList.find((item) => item.name === 'villager-visual');
+  const found = graphicsList.find((item) => item.name === `villager-visual-${villagerId}`);
   if (!found) {
-    throw new Error('Expected villager-visual graphics object to be created.');
+    throw new Error(`Expected villager-visual-${villagerId} graphics object to be created.`);
   }
   return found;
 }
 
-describe('IsometricMapScene simulation and water-gathering integration', () => {
-  it('grounds the villager visual at its world anchor and updates position/depth as ticks advance', () => {
+describe('IsometricMapScene multi-villager and concurrent water-gathering integration', () => {
+  it('grounds all three villager visuals at distinct anchors and updates positions/depths independently', () => {
     const map = createSampleMap();
     const snapshots: MapSnapshot[] = [];
     const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
 
     scene.create();
 
-    const villagerVisual = getVillagerGraphics(scene);
-    const startWorld = gridToWorld(DEFAULT_VILLAGER_ROUTE[0]);
-    expect(villagerVisual.x).toBe(startWorld.x);
-    expect(villagerVisual.y).toBe(startWorld.y);
-    expect(villagerVisual.depth).toBe(getDepthKey(startWorld, 2));
+    const visual1 = getVillagerGraphics(scene, 'villager-1');
+    const visual2 = getVillagerGraphics(scene, 'villager-2');
+    const visual3 = getVillagerGraphics(scene, 'villager-3');
 
-    // Sub-tick delta (< 20 ms) accumulates without advancing position
+    const start1 = gridToWorld(DEFAULT_VILLAGER_SPECS[0].route[0]);
+    const start2 = gridToWorld(DEFAULT_VILLAGER_SPECS[1].route[0]);
+    const start3 = gridToWorld(DEFAULT_VILLAGER_SPECS[2].route[0]);
+
+    expect({ x: visual1.x, y: visual1.y }).toEqual(start1);
+    expect({ x: visual2.x, y: visual2.y }).toEqual(start2);
+    expect({ x: visual3.x, y: visual3.y }).toEqual(start3);
+    expect(visual1.depth).toBe(getDepthKey(start1, 2));
+    expect(visual2.depth).toBe(getDepthKey(start2, 2));
+    expect(visual3.depth).toBe(getDepthKey(start3, 2));
+
+    // Sub-tick delta (< 20 ms) accumulates without advancing positions
     scene.update(0, 10);
-    expect(villagerVisual.x).toBe(startWorld.x);
-    expect(villagerVisual.y).toBe(startWorld.y);
+    expect({ x: visual1.x, y: visual1.y }).toEqual(start1);
 
-    // Completing the 20 ms tick advances the villager 1 tick east along the route
+    // Completing the 20 ms tick advances each villager along its own starting direction
     scene.update(10, 10);
-    const expectedAfterOneTick = gridToWorld({
-      col: DEFAULT_VILLAGER_ROUTE[0].col + 1 / DEFAULT_TICKS_PER_CELL,
-      row: DEFAULT_VILLAGER_ROUTE[0].row,
+    const expected1 = gridToWorld({
+      col: DEFAULT_VILLAGER_SPECS[0].route[0].col + 1 / DEFAULT_TICKS_PER_CELL,
+      row: DEFAULT_VILLAGER_SPECS[0].route[0].row,
     });
-    expect(villagerVisual.x).toBeCloseTo(expectedAfterOneTick.x, 6);
-    expect(villagerVisual.y).toBeCloseTo(expectedAfterOneTick.y, 6);
-    expect(villagerVisual.depth).toBeCloseTo(getDepthKey(expectedAfterOneTick, 2), 6);
+    const expected2 = gridToWorld({
+      col: DEFAULT_VILLAGER_SPECS[1].route[0].col,
+      row: DEFAULT_VILLAGER_SPECS[1].route[0].row + 1 / DEFAULT_TICKS_PER_CELL,
+    });
+    const expected3 = gridToWorld({
+      col: DEFAULT_VILLAGER_SPECS[2].route[0].col - 1 / DEFAULT_TICKS_PER_CELL,
+      row: DEFAULT_VILLAGER_SPECS[2].route[0].row,
+    });
 
-    // Ground shadow stays anchored at local (0, 1) and feet at (-3.5, -1) / (3.5, -1)
-    const shadowCall = villagerVisual.calls.find(
-      (call) =>
-        call.method === 'fillEllipse' &&
-        call.args[0] === 0 &&
-        call.args[1] === 1 &&
-        call.args[2] === 22,
-    );
-    expect(shadowCall).toBeDefined();
+    expect(visual1.x).toBeCloseTo(expected1.x, 6);
+    expect(visual1.y).toBeCloseTo(expected1.y, 6);
+    expect(visual2.x).toBeCloseTo(expected2.x, 6);
+    expect(visual2.y).toBeCloseTo(expected2.y, 6);
+    expect(visual3.x).toBeCloseTo(expected3.x, 6);
+    expect(visual3.y).toBeCloseTo(expected3.y, 6);
 
-    // Advance enough ticks to cross the north-east corner at (10, 5) -> (10, 6) and turn south
-    for (let i = 1; i < 3 * DEFAULT_TICKS_PER_CELL + 1; i += 1) {
-      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
-    }
     const latest = snapshots[snapshots.length - 1];
-    expect(latest.villager.facing).toBe('south');
-    expect(latest.villager.currentCell).toEqual({ col: 10, row: 5 });
+    expect(latest.villagers).toHaveLength(3);
+    expect(latest.availableWellWorkPositions).toBe(2);
+    expect(latest.totalWellWorkPositions).toBe(2);
   });
 
-  it('supports clicking the villager, assigning gather water, rendering progress, and incrementing water', () => {
+  it('supports clicking and cycling villagers, two concurrent gatherers, clean 3rd-villager rejection, and shared water stock', () => {
     const map = createSampleMap();
     const snapshots: MapSnapshot[] = [];
     const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
 
     scene.create();
-    const villagerVisual = getVillagerGraphics(scene);
+    const visual1 = getVillagerGraphics(scene, 'villager-1');
+    const visual2 = getVillagerGraphics(scene, 'villager-2');
+    const visual3 = getVillagerGraphics(scene, 'villager-3');
 
-    // Cannot assign before selecting villager
-    const unselectedAssign = scene.assignGatherWaterTask();
-    expect(unselectedAssign.ok).toBe(false);
+    // Cannot assign before selecting a villager
+    expect(scene.assignGatherWaterTask().ok).toBe(false);
 
-    // Click directly on the villager's screen position to select it
+    // Cycling selectVillager() steps villager-1 -> villager-2 -> villager-3 -> villager-1
+    scene.selectVillager();
+    expect(snapshots[snapshots.length - 1].selectedVillagerId).toBe('villager-1');
+    scene.selectVillager();
+    expect(snapshots[snapshots.length - 1].selectedVillagerId).toBe('villager-2');
+    scene.selectVillager();
+    expect(snapshots[snapshots.length - 1].selectedVillagerId).toBe('villager-3');
+    scene.deselectVillager();
+    expect(snapshots[snapshots.length - 1].selectedVillagerId).toBeNull();
+
+    // Click directly on Villager 2's screen position to select Villager 2
     const cam = (
       scene as unknown as {
         cameras: {
@@ -276,7 +297,7 @@ describe('IsometricMapScene simulation and water-gathering integration', () => {
         };
       }
     ).cameras.main;
-    const villagerScreen = gridToScreen(DEFAULT_VILLAGER_ROUTE[0], {
+    const v2Screen = gridToScreen(DEFAULT_VILLAGER_SPECS[1].route[0], {
       scrollX: cam.scrollX,
       scrollY: cam.scrollY,
       zoom: cam.zoom,
@@ -291,86 +312,130 @@ describe('IsometricMapScene simulation and water-gathering integration', () => {
     ).input;
     inputEmitter.emit('pointerdown', {
       id: 1,
-      x: villagerScreen.x,
-      y: villagerScreen.y - 12,
+      x: v2Screen.x,
+      y: v2Screen.y - 12,
       isDown: true,
       wasCanceled: false,
     });
     inputEmitter.emit('pointerup', {
       id: 1,
-      x: villagerScreen.x,
-      y: villagerScreen.y - 12,
+      x: v2Screen.x,
+      y: v2Screen.y - 12,
       isDown: false,
       wasCanceled: false,
     });
 
     let latest = snapshots[snapshots.length - 1];
-    expect(latest.selectedVillagerId).toBe('villager-1');
-
-    // Selection ring rendered around local ground contact (0, 1)
+    expect(latest.selectedVillagerId).toBe('villager-2');
     expect(
-      villagerVisual.calls.some(
+      visual2.calls.some(
         (call) =>
-          call.method === 'strokeEllipse' && call.args[0] === 0 && call.args[1] === 1,
+          call.method === 'strokeEllipse' &&
+          call.args[0] === 0 &&
+          call.args[1] === 1 &&
+          call.args[2] === 34,
       ),
     ).toBe(true);
+    const lastClearIdx3 = visual3.calls
+      .map((call) => call.method)
+      .lastIndexOf('clear');
+    expect(
+      visual3.calls
+        .slice(lastClearIdx3)
+        .some(
+          (call) =>
+            call.method === 'strokeEllipse' &&
+            call.args[0] === 0 &&
+            call.args[1] === 1 &&
+            call.args[2] === 34,
+        ),
+    ).toBe(false);
 
-    // Assign gather water task
-    const assignResult = scene.assignGatherWaterTask();
-    expect(assignResult.ok).toBe(true);
+    // Assign Villager 2 -> claims (7, 6)
+    const assign2 = scene.assignGatherWaterTask();
+    expect(assign2.ok).toBe(true);
     latest = snapshots[snapshots.length - 1];
-    expect(latest.villager.activity).toBe('moving-to-well');
+    expect(latest.availableWellWorkPositions).toBe(1);
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-2')?.assignedWorkCell,
+    ).toEqual({ col: 7, row: 6 });
 
-    // Duplicate assignment while active fails cleanly
-    expect(scene.assignGatherWaterTask().ok).toBe(false);
+    // Select Villager 1 and assign -> claims (6, 7)
+    scene.selectVillager('villager-1');
+    const assign1 = scene.assignGatherWaterTask();
+    expect(assign1.ok).toBe(true);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.availableWellWorkPositions).toBe(0);
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-1')?.assignedWorkCell,
+    ).toEqual({ col: 6, row: 7 });
 
-    // Advance 5 backward cells (5 * 35 = 175 ticks) in 20 ms fixed steps to arrive at (6, 7)
-    for (let tick = 0; tick < 5 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+    // Select Villager 3 and try to assign while both spots are occupied -> rejected cleanly
+    scene.selectVillager('villager-3');
+    const assign3Rejected = scene.assignGatherWaterTask();
+    expect(assign3Rejected.ok).toBe(false);
+    expect(assign3Rejected.message).toMatch(/occupied/i);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.villagers.find((v) => v.id === 'villager-3')?.activity).toBe(
+      'walking-route',
+    );
+    expect(latest.waterCount).toBe(0);
+
+    // Advance 4 cells (4 * 35 = 140 ticks): both Villager 1 and Villager 2 reach their distinct well spots
+    for (let tick = 0; tick < 4 * DEFAULT_TICKS_PER_CELL; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
 
-    const workWorld = gridToWorld(DEFAULT_WELL_WORK_CELL);
     const wellProp = map.props.find((prop) => prop.id === 'village-well');
     expect(wellProp).toBeDefined();
     const wellDepth = getDepthKey(getFootprintAnchorWorld(wellProp!.footprint), 1);
 
-    latest = snapshots[snapshots.length - 1];
-    expect(latest.villager.activity).toBe('gathering-water');
-    expect(latest.villager.currentCell).toEqual(DEFAULT_WELL_WORK_CELL);
-    expect(latest.villager.facing).toBe('north');
-    expect(villagerVisual.x).toBe(workWorld.x);
-    expect(villagerVisual.y).toBe(workWorld.y);
-    expect(villagerVisual.depth).toBeGreaterThan(wellDepth);
+    const world67 = gridToWorld({ col: 6, row: 7 });
+    const world76 = gridToWorld({ col: 7, row: 6 });
+    expect({ x: visual1.x, y: visual1.y }).toEqual(world67);
+    expect({ x: visual2.x, y: visual2.y }).toEqual(world76);
+    expect(visual1.depth).toBeGreaterThan(wellDepth);
+    expect(visual2.depth).toBeGreaterThan(wellDepth);
 
-    // Advance half of gathering ticks -> progress bar drawn and progress ~50%
+    // Advance half of gathering ticks -> both render progress bars and ~50% progress
     for (let tick = 0; tick < DEFAULT_WATER_GATHER_TICKS / 2; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
     latest = snapshots[snapshots.length - 1];
-    expect(latest.villager.gatheringProgress).toBeCloseTo(0.5, 2);
     expect(
-      villagerVisual.calls.some((call) => call.method === 'strokeRect'),
-    ).toBe(true);
+      latest.villagers.find((v) => v.id === 'villager-1')?.gatheringProgress,
+    ).toBeCloseTo(0.5, 2);
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-2')?.gatheringProgress,
+    ).toBeCloseTo(0.5, 2);
+    expect(visual1.calls.some((call) => call.method === 'strokeRect')).toBe(true);
+    expect(visual2.calls.some((call) => call.method === 'strokeRect')).toBe(true);
 
-    // Advance remaining gathering ticks -> task completes, water increments to 1, resumes route
+    // Complete gathering -> waterCount increments to 2, spots open back up, both return to routes
     for (let tick = 0; tick < DEFAULT_WATER_GATHER_TICKS / 2; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
     latest = snapshots[snapshots.length - 1];
-    expect(latest.waterCount).toBe(1);
-    expect(latest.completedWaterTasks).toBe(1);
-    expect(latest.villager.activity).toBe('walking-route');
-    expect(latest.villager.hasActiveTask).toBe(false);
+    expect(latest.waterCount).toBe(2);
+    expect(latest.completedWaterTasks).toBe(2);
+    expect(latest.availableWellWorkPositions).toBe(2);
+    expect(latest.villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
+      'returning-to-route',
+    );
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'returning-to-route',
+    );
 
-    // Subsequent ticks continue walking along default route away from (6, 7)
-    scene.update(0, SIMULATION_TICK_MS);
-    expect(villagerVisual.x).toBeLessThan(workWorld.x);
-
-    // Selecting another tile deselects the villager
-    scene.selectCell({ col: 2, row: 2 });
+    // Finish 1 return cell -> both resume their idle loops
+    for (let tick = 0; tick < DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
     latest = snapshots[snapshots.length - 1];
-    expect(latest.selectedVillagerId).toBeNull();
-    expect(latest.selectedCell).toEqual({ col: 2, row: 2 });
+    expect(latest.villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
+      'walking-route',
+    );
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'walking-route',
+    );
   });
 });
-

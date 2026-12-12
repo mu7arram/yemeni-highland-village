@@ -66,4 +66,13 @@
 - Added visible water count, keyboard-accessible villager selection/task controls (`V`/`G`/`Escape` and DOM buttons), progress bar, and discrete live status announcements in `src/App.tsx` and `src/App.css`.
 - Added unit tests (`src/sim/waterGathering.test.ts`, expanded `src/sim/villagerMovement.test.ts` and `src/game/pointerInput.test.ts`) and Phaser scene integration tests (`src/game/isometricMapScene.test.ts`, also covering the PR #14 scene test gap).
 - Verified `npm test` (7 test files, 31 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,630.49 kB` JS / `437.11 kB` gzip, `7.95 kB` CSS / `2.23 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568` mobile emulation) with 0 console errors and 0 failed network requests.
-- **Status:** Implemented locally for review (uncommitted).
+- **Status:** Merged to `main` (`PR #18`, `3ef20db`); issue #16 closed.
+
+## 2026-12-12 — Small independently controllable villager group (issue #19)
+
+- Expanded `src/sim/waterGathering.ts` from one villager to three villagers (`villager-1`, `villager-2`, `villager-3`) with pairwise non-overlapping authored idle loops, authored walkable connectors to two distinct well-adjacent work positions (`(6, 7)` and `(7, 6)`), independent per-villager task/progress/return state, shared village water stock (`+1` per completion, including same-tick dual completions), and clean rejection (`no-available-work-cell`) when both well positions are occupied or invalid.
+- Updated `src/game/pointerInput.ts` (`pickVillagerAtWorldPoint`), `src/game/mapBridge.ts`, `src/game/createGame.ts`, and `src/game/isometricMapScene.ts` to render three distinct placeholder villagers, handle individual clicking and `V` / `1`–`3` / `G` / `Escape` controls, and display independent route overlays and overhead progress bars.
+- Updated `src/App.tsx` and `src/App.css` with a 3-villager roster, well-capacity status badge, concurrent progress bars, discrete live status feedback, and `>= 44px` responsive controls.
+- Updated deterministic unit and Phaser scene integration tests (`src/sim/waterGathering.test.ts`, `src/game/pointerInput.test.ts`, `src/game/isometricMapScene.test.ts`) and updated `docs/PROJECT_STATUS.md`, `docs/ARCHITECTURE.md`, and `docs/PLAYER_GUIDE.md`.
+- Verified `npm test` (7 test files, 32 tests passed), `npm run typecheck`, `npm run lint`, `npm run build` (`1,640.44 kB` JS / `439.82 kB` gzip, `8.75 kB` CSS / `2.42 kB` gzip), and focused browser QA (`vite preview` at `1280×800` and `320×568`) with 0 console errors and 0 failed network requests.
+- **Status:** Implemented locally in dedicated worktree for review (uncommitted).

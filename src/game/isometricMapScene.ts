@@ -34,15 +34,23 @@ import {
   advanceVillageSimulationElapsed,
   assignGatherWaterTask,
   createVillageSimulation,
+  getAvailableWellWorkCells,
   getGatherWaterProgress,
+  getVillagerById,
   type VillageSimulationState,
+  type VillageVillagerState,
   type VillagerActivity,
 } from '../sim/waterGathering';
-import type { MapSnapshot, PanDirection, TaskCommandResult } from './mapBridge';
+import type {
+  MapSnapshot,
+  PanDirection,
+  TaskCommandResult,
+  VillagerSnapshot,
+} from './mapBridge';
 import {
   DRAG_THRESHOLD_PX,
   completePointerInteraction,
-  isWorldPointOnVillager,
+  pickVillagerAtWorldPoint,
   type ActivePointerState,
   type DragState,
   type PinchState,
@@ -71,6 +79,36 @@ const VILLAGER_FACING_OFFSETS: Record<CardinalDirection, WorldPoint> = {
   west: { x: -1, y: -0.5 },
 };
 
+interface VillagerVisualPalette {
+  readonly tunicColor: number;
+  readonly sashColor: number;
+  readonly wrapColor: number;
+  readonly trimStyle: 'plain' | 'hem-band' | 'shoulder-band';
+}
+
+const DEFAULT_PALETTE: VillagerVisualPalette = {
+  tunicColor: 0x34544c,
+  sashColor: 0xa8643b,
+  wrapColor: 0xf3ebd8,
+  trimStyle: 'plain',
+};
+
+const VILLAGER_PALETTES: Record<string, VillagerVisualPalette> = {
+  'villager-1': DEFAULT_PALETTE,
+  'villager-2': {
+    tunicColor: 0x8e5236,
+    sashColor: 0x34544c,
+    wrapColor: 0xefe3c8,
+    trimStyle: 'hem-band',
+  },
+  'villager-3': {
+    tunicColor: 0x3e4f65,
+    sashColor: 0xb68642,
+    wrapColor: 0xf7f1e3,
+    trimStyle: 'shoulder-band',
+  },
+};
+
 function cellsEqual(a: GridCell | null, b: GridCell | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -90,8 +128,8 @@ export class IsometricMapScene extends Phaser.Scene {
   private overlayGraphics: Phaser.GameObjects.Graphics | null = null;
   private simulation: VillageSimulationState;
   private tickAccumulatorMs = 0;
-  private villagerGraphics: Phaser.GameObjects.Graphics | null = null;
-  private renderedVillagerKey: string | null = null;
+  private readonly villagerGraphics = new Map<string, Phaser.GameObjects.Graphics>();
+  private readonly renderedVillagerKeys = new Map<string, string>();
   private lastSnapshotKey: string | null = null;
 
   private readonly activePointers = new Map<number, ActivePointerState>();
@@ -116,14 +154,15 @@ export class IsometricMapScene extends Phaser.Scene {
     this.simulation = createVillageSimulation(this.map);
     this.selectedVillagerId = null;
     this.tickAccumulatorMs = 0;
-    this.renderedVillagerKey = null;
+    this.villagerGraphics.clear();
+    this.renderedVillagerKeys.clear();
     this.lastSnapshotKey = null;
     this.input.addPointer(1);
 
     this.drawGroundLayer();
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
-    this.createVillagerVisual();
+    this.createVillagerVisuals();
 
     this.overlayGraphics = this.add.graphics();
     this.overlayGraphics.setName('map-overlay');
@@ -140,7 +179,7 @@ export class IsometricMapScene extends Phaser.Scene {
 
   override update(_time: number, delta: number): void {
     if (!this.sceneReady) return;
-    const prevTaskState = `${this.simulation.activity}|${this.simulation.activeTask?.routeIndex ?? -1}`;
+    const prevOverlayKey = this.getTaskOverlayKey();
     const step = advanceVillageSimulationElapsed(
       this.tickAccumulatorMs,
       delta,
@@ -149,10 +188,9 @@ export class IsometricMapScene extends Phaser.Scene {
     this.tickAccumulatorMs = step.accumulatorMs;
     if (step.ticksAdvanced > 0) {
       this.simulation = step.state;
-      this.syncVillagerVisual();
+      this.syncVillagerVisuals();
 
-      const nextTaskState = `${this.simulation.activity}|${this.simulation.activeTask?.routeIndex ?? -1}`;
-      if (prevTaskState !== nextTaskState) {
+      if (prevOverlayKey !== this.getTaskOverlayKey()) {
         this.redrawOverlay();
       }
 
@@ -211,7 +249,7 @@ export class IsometricMapScene extends Phaser.Scene {
     if (cellsEqual(this.selectedCell, next) && this.selectedVillagerId === null) return;
     this.selectedVillagerId = null;
     this.selectedCell = next;
-    this.syncVillagerVisual();
+    this.syncVillagerVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
   }
@@ -220,7 +258,7 @@ export class IsometricMapScene extends Phaser.Scene {
     const next = clampCell(stepCell(this.selectedCell, direction), this.map.size);
     this.selectedVillagerId = null;
     this.selectedCell = next;
-    this.syncVillagerVisual();
+    this.syncVillagerVisuals();
     this.redrawOverlay();
     this.ensureSelectedVisible();
     this.emitSnapshot();
@@ -229,17 +267,37 @@ export class IsometricMapScene extends Phaser.Scene {
   focusSelected(): void {
     if (!this.sceneReady) return;
     const cam = this.cameras.main;
-    const targetWorld =
+    const selectedVillager =
       this.selectedVillagerId !== null
-        ? gridToWorld(this.simulation.villager.position)
-        : gridToWorld(this.selectedCell);
+        ? getVillagerById(this.simulation, this.selectedVillagerId)
+        : null;
+    const targetWorld = selectedVillager
+      ? gridToWorld(selectedVillager.villager.position)
+      : gridToWorld(this.selectedCell);
     this.applyCameraState(targetWorld, cam.zoom);
   }
 
-  selectVillager(): void {
-    this.selectedVillagerId = this.simulation.villager.id;
-    this.selectedCell = this.simulation.villager.currentCell;
-    this.syncVillagerVisual();
+  selectVillager(villagerId?: string): void {
+    let target: VillageVillagerState | null = null;
+    if (villagerId !== undefined) {
+      target = getVillagerById(this.simulation, villagerId);
+    } else if (this.simulation.villagers.length > 0) {
+      if (this.selectedVillagerId === null) {
+        target = this.simulation.villagers[0];
+      } else {
+        const currentIndex = this.simulation.villagers.findIndex(
+          (item) => item.id === this.selectedVillagerId,
+        );
+        const nextIndex =
+          currentIndex >= 0 ? (currentIndex + 1) % this.simulation.villagers.length : 0;
+        target = this.simulation.villagers[nextIndex];
+      }
+    }
+
+    if (!target) return;
+    this.selectedVillagerId = target.id;
+    this.selectedCell = target.villager.currentCell;
+    this.syncVillagerVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
   }
@@ -247,20 +305,21 @@ export class IsometricMapScene extends Phaser.Scene {
   deselectVillager(): void {
     if (this.selectedVillagerId === null) return;
     this.selectedVillagerId = null;
-    this.syncVillagerVisual();
+    this.syncVillagerVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
   }
 
-  assignGatherWaterTask(): TaskCommandResult {
-    if (this.selectedVillagerId !== this.simulation.villager.id) {
+  assignGatherWaterTask(villagerId?: string): TaskCommandResult {
+    const targetId = villagerId ?? this.selectedVillagerId;
+    if (!targetId) {
       return {
         ok: false,
-        message: 'Select the villager before assigning a task.',
+        message: 'Select a villager before assigning a task.',
       };
     }
 
-    const result = assignGatherWaterTask(this.map, this.simulation);
+    const result = assignGatherWaterTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
         ok: false,
@@ -269,17 +328,26 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     this.simulation = result.state;
-    this.selectedCell = this.simulation.villager.currentCell;
-    this.syncVillagerVisual();
+    const updatedVillager = getVillagerById(this.simulation, targetId);
+    if (updatedVillager && this.selectedVillagerId === targetId) {
+      this.selectedCell = updatedVillager.villager.currentCell;
+    }
+    this.syncVillagerVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
 
+    if (!updatedVillager) {
+      return { ok: true, message: 'Water-gathering task assigned.' };
+    }
+
+    const workCell = updatedVillager.activeTask?.workCell;
+    const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
     return {
       ok: true,
       message:
-        this.simulation.activity === 'gathering-water'
-          ? 'Villager 1 is gathering water at the village well.'
-          : 'Villager 1 is walking to the village well to gather water.',
+        updatedVillager.activity === 'gathering-water'
+          ? `${updatedVillager.label} is gathering water at the village well${spotLabel}.`
+          : `${updatedVillager.label} is walking to the village well${spotLabel} to gather water.`,
     };
   }
 
@@ -289,53 +357,60 @@ export class IsometricMapScene extends Phaser.Scene {
     this.activePointers.clear();
     this.dragState = null;
     this.pinchState = null;
-    this.villagerGraphics = null;
+    this.villagerGraphics.clear();
+    this.renderedVillagerKeys.clear();
     this.overlayGraphics = null;
-    this.renderedVillagerKey = null;
     this.lastSnapshotKey = null;
     this.tickAccumulatorMs = 0;
   }
 
-  private createVillagerVisual(): void {
-    this.villagerGraphics = this.add.graphics();
-    this.villagerGraphics.setName('villager-visual');
-    this.syncVillagerVisual();
+  private createVillagerVisuals(): void {
+    for (const entry of this.simulation.villagers) {
+      const graphics = this.add.graphics();
+      graphics.setName(`villager-visual-${entry.id}`);
+      this.villagerGraphics.set(entry.id, graphics);
+    }
+    this.syncVillagerVisuals();
   }
 
-  private syncVillagerVisual(): void {
-    const graphics = this.villagerGraphics;
-    if (!graphics) return;
+  private syncVillagerVisuals(): void {
+    for (const entry of this.simulation.villagers) {
+      const graphics = this.villagerGraphics.get(entry.id);
+      if (!graphics) continue;
 
-    const villager = this.simulation.villager;
-    const worldPos = gridToWorld(villager.position);
-    graphics.setPosition(worldPos.x, worldPos.y);
-    graphics.setDepth(getDepthKey(worldPos, 2));
+      const worldPos = gridToWorld(entry.villager.position);
+      graphics.setPosition(worldPos.x, worldPos.y);
+      graphics.setDepth(getDepthKey(worldPos, 2));
 
-    const isSelected = this.selectedVillagerId === villager.id;
-    const progress = getGatherWaterProgress(this.simulation.activeTask);
-    const progressBucket = Math.floor(progress * 20);
-    const visualKey = `${villager.facing}|${isSelected}|${this.simulation.activity}|${progressBucket}`;
+      const isSelected = this.selectedVillagerId === entry.id;
+      const progress = getGatherWaterProgress(entry.activeTask);
+      const progressBucket = Math.floor(progress * 20);
+      const visualKey = `${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
 
-    if (this.renderedVillagerKey !== visualKey) {
-      this.renderedVillagerKey = visualKey;
-      this.drawVillagerPlaceholder(
-        graphics,
-        villager.facing,
-        isSelected,
-        this.simulation.activity,
-        progress,
-      );
+      if (this.renderedVillagerKeys.get(entry.id) !== visualKey) {
+        this.renderedVillagerKeys.set(entry.id, visualKey);
+        this.drawVillagerPlaceholder(
+          graphics,
+          entry.id,
+          entry.villager.facing,
+          isSelected,
+          entry.activity,
+          progress,
+        );
+      }
     }
   }
 
   private drawVillagerPlaceholder(
     graphics: Phaser.GameObjects.Graphics,
+    villagerId: string,
     facing: CardinalDirection,
     isSelected: boolean,
     activity: VillagerActivity,
     gatheringProgress: number,
   ): void {
     const facingOffset = VILLAGER_FACING_OFFSETS[facing];
+    const palette = VILLAGER_PALETTES[villagerId] ?? DEFAULT_PALETTE;
     graphics.clear();
 
     if (isSelected) {
@@ -355,7 +430,7 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillEllipse(3.5, -1, 6, 4);
 
     // Tapered highland tunic rising upward from ground contact
-    graphics.fillStyle(0x34544c, 1);
+    graphics.fillStyle(palette.tunicColor, 1);
     graphics.lineStyle(1.5, 0x263a31, 0.95);
     graphics.beginPath();
     graphics.moveTo(-8, -3);
@@ -366,8 +441,20 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillPath();
     graphics.strokePath();
 
+    // Non-color trim variation per villager alongside palette contrast
+    if (palette.trimStyle === 'hem-band') {
+      graphics.fillStyle(palette.wrapColor, 0.92);
+      graphics.fillRect(-7.5, -6, 15, 2.5);
+    } else if (palette.trimStyle === 'shoulder-band') {
+      graphics.lineStyle(2.2, palette.wrapColor, 0.95);
+      graphics.beginPath();
+      graphics.moveTo(-5, -20);
+      graphics.lineTo(5, -11);
+      graphics.strokePath();
+    }
+
     // Waist sash
-    graphics.fillStyle(0xa8643b, 1);
+    graphics.fillStyle(palette.sashColor, 1);
     graphics.fillRect(-6.5, -13, 13, 4);
 
     // Small shoulder/hip satchel opposite the facing direction
@@ -388,7 +475,7 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillCircle(0, -27, 6);
     graphics.strokeCircle(0, -27, 6);
 
-    graphics.fillStyle(0xf3ebd8, 1);
+    graphics.fillStyle(palette.wrapColor, 1);
     graphics.lineStyle(1.5, 0x76553d, 0.95);
     graphics.fillEllipse(0, -32, 13, 6);
     graphics.strokeEllipse(0, -32, 13, 6);
@@ -490,37 +577,55 @@ export class IsometricMapScene extends Phaser.Scene {
     this.applyCameraState(this.cameraCenter, cam.zoom);
   }
 
+  private getTaskOverlayKey(): string {
+    return this.simulation.villagers
+      .map((entry) => {
+        const task = entry.activeTask;
+        const workKey = task ? `${task.workCell.col},${task.workCell.row}` : 'none';
+        return `${entry.id}:${entry.activity}:${task?.routeIndex ?? -1}:${workKey}`;
+      })
+      .join(';');
+  }
+
   private getSnapshotDisplayKey(): string {
-    const villager = this.simulation.villager;
-    const progressBucket = Math.floor(
-      getGatherWaterProgress(this.simulation.activeTask) * 20,
-    );
-    return `${villager.currentCell.col},${villager.currentCell.row}|${villager.facing}|${this.simulation.activity}|${this.simulation.resources.water}|${this.selectedVillagerId ?? 'none'}|${progressBucket}`;
+    const villagerKey = this.simulation.villagers
+      .map((entry) => {
+        const progressBucket = Math.floor(getGatherWaterProgress(entry.activeTask) * 20);
+        const workCell = entry.activeTask?.workCell;
+        const workKey = workCell ? `${workCell.col},${workCell.row}` : 'none';
+        return `${entry.id}:${entry.villager.currentCell.col},${entry.villager.currentCell.row}:${entry.villager.facing}:${entry.activity}:${workKey}:${progressBucket}`;
+      })
+      .join(';');
+    const availableCount = getAvailableWellWorkCells(this.map, this.simulation).length;
+    return `${villagerKey}|${this.simulation.resources.water}|${this.selectedVillagerId ?? 'none'}|${availableCount}`;
   }
 
   private emitSnapshot(): void {
     if (!this.sceneReady) return;
     const cam = this.cameras.main;
-    const villager = this.simulation.villager;
-    const gatheringProgress = getGatherWaterProgress(this.simulation.activeTask);
+    const availableCount = getAvailableWellWorkCells(this.map, this.simulation).length;
+    const villagers: VillagerSnapshot[] = this.simulation.villagers.map((entry) => ({
+      id: entry.id,
+      label: entry.label,
+      currentCell: entry.villager.currentCell,
+      facing: entry.villager.facing,
+      activity: entry.activity,
+      hasActiveTask: entry.activeTask !== null,
+      gatheringProgress: getGatherWaterProgress(entry.activeTask),
+      assignedWorkCell: entry.activeTask ? entry.activeTask.workCell : null,
+    }));
+
     this.lastSnapshotKey = this.getSnapshotDisplayKey();
 
     this.onSnapshot({
       selectedCell: this.selectedCell,
       hoveredCell: this.hoveredCell,
       selectedVillagerId: this.selectedVillagerId,
-      villager: {
-        id: villager.id,
-        label: 'Villager 1',
-        currentCell: villager.currentCell,
-        facing: villager.facing,
-        activity: this.simulation.activity,
-        hasActiveTask: this.simulation.activeTask !== null,
-        gatheringProgress,
-        wellWorkCell: this.simulation.wellWorkCell,
-      },
+      villagers,
       waterCount: this.simulation.resources.water,
       completedWaterTasks: this.simulation.completedWaterTasks,
+      availableWellWorkPositions: availableCount,
+      totalWellWorkPositions: this.simulation.wellWorkCells.length,
       zoom: cam.zoom,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
@@ -628,21 +733,22 @@ export class IsometricMapScene extends Phaser.Scene {
           this.getCameraTransform(),
         );
         const picked = worldToCell(pointerWorld);
-        const villagerWorld = gridToWorld(this.simulation.villager.position);
+        const pickedVillager = pickVillagerAtWorldPoint(
+          pointerWorld,
+          picked,
+          this.simulation.villagers.map((entry) => ({
+            id: entry.id,
+            worldPosition: gridToWorld(entry.villager.position),
+            currentCell: entry.villager.currentCell,
+          })),
+        );
 
-        if (
-          isWorldPointOnVillager(pointerWorld, villagerWorld) ||
-          cellsEqual(picked, this.simulation.villager.currentCell)
-        ) {
-          this.selectedVillagerId = this.simulation.villager.id;
-          this.selectedCell = this.simulation.villager.currentCell;
-          this.syncVillagerVisual();
-          this.redrawOverlay();
-          this.emitSnapshot();
+        if (pickedVillager) {
+          this.selectVillager(pickedVillager.id);
         } else if (isInBounds(picked, this.map.size)) {
           this.selectedVillagerId = null;
           this.selectedCell = picked;
-          this.syncVillagerVisual();
+          this.syncVillagerVisuals();
           this.redrawOverlay();
           this.emitSnapshot();
         }
@@ -1084,18 +1190,24 @@ export class IsometricMapScene extends Phaser.Scene {
     if (!graphics) return;
     graphics.clear();
 
-    const activeTask = this.simulation.activeTask;
-    if (activeTask) {
+    for (const entry of this.simulation.villagers) {
+      const activeTask = entry.activeTask;
+      if (!activeTask) continue;
+
+      const isSelected = this.selectedVillagerId === entry.id;
+      const palette = VILLAGER_PALETTES[entry.id] ?? DEFAULT_PALETTE;
+      const markerColor = isSelected ? 0x2c6e63 : palette.tunicColor;
+
       for (let i = activeTask.routeIndex; i < activeTask.route.length; i += 1) {
         const stepWorld = gridToWorld(activeTask.route[i]);
-        graphics.fillStyle(0x2c6e63, 0.72);
+        graphics.fillStyle(markerColor, isSelected ? 0.78 : 0.56);
         graphics.lineStyle(1.5, 0xfbf9f3, 0.95);
-        graphics.fillCircle(stepWorld.x, stepWorld.y, 4);
-        graphics.strokeCircle(stepWorld.x, stepWorld.y, 4);
+        graphics.fillCircle(stepWorld.x, stepWorld.y, isSelected ? 4 : 3);
+        graphics.strokeCircle(stepWorld.x, stepWorld.y, isSelected ? 4 : 3);
       }
 
       const targetWorld = gridToWorld(activeTask.workCell);
-      graphics.lineStyle(2, 0x2c6e63, 0.95);
+      graphics.lineStyle(isSelected ? 2.5 : 1.75, markerColor, isSelected ? 0.95 : 0.78);
       graphics.strokeEllipse(targetWorld.x, targetWorld.y, 34, 17);
     }
 
