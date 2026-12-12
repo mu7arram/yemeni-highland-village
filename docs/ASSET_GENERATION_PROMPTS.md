@@ -16,13 +16,17 @@ Use this record for each approved concept request:
 
 Do not expose API keys to browser code or commit them. Ask before paid generation or batches.
 
-## Prompting guidelines (learned from Studies 01–03)
+## Prompting and intake guidelines (learned from Studies 01–04)
 
 - **Describe positively:** State what *should* appear rather than listing forbidden motifs (`qamariya`, `Sana'a`, `palace`, `labels`, `multiple buildings`), which image models often latch onto and draw anyway.
-- **Isolate the subject:** Ask for a **square `1:1`** composition on a blank solid background with generous margin, and avoid layout triggers like `"concept-art study"` or `"visual direction sheet"`. Start a fresh chat if a thread produces an unwanted layout or earlier objects begin bleeding into new ones.
+- **Specify technical output constraints before generation:** State the intended output format, dimensions, object footprint (`2:1` isometric base), ground-contact anchor, generous margin, crisp outer contours, and tight tucked-only contact shadow behavior in the prompt before generating. Request a transparent background with alpha when the image tool supports it; if it only produces opaque images, specify a plain solid background as temporary and remove it conservatively in `art-workbench/`.
+- **Isolate the subject:** Ask for a **square `1:1`** composition on a blank background with generous margin, and avoid layout triggers like `"concept-art study"` or `"visual direction sheet"`. Start a fresh chat if a thread produces an unwanted layout or earlier objects begin bleeding into new ones.
 - **Paste only the prompt:** Copy only the paste-ready prompt block into Gemini—never the surrounding Markdown metadata table or review checklist.
-- **Download full-size:** Save outputs using Gemini's **Download** button into `art-workbench/` rather than copying or screenshotting.
+- **Download full-size and use only an eligible model/workflow:** Save outputs using Gemini's **Download** button into `art-workbench/` rather than copying or screenshotting. Use only an age- and region-eligible model/workflow under `D-009` (`docs/DECISIONS.md`); do **not** recommend or use Nano Banana 3 for further generation.
 - **Use text-only prompting:** Do not upload or attach existing study images as references or use image-editing workflows unless current official guidance confirms an age-eligible reference workflow (image editing and Nano Banana 3 require 18+ per [Gemini image help](https://support.google.com/gemini/answer/14286560?hl=en)). Never upload third-party images without clear upload rights (`D-009`), and never attempt to bypass age restrictions.
+- **Preserve originals and inspect alpha/edges at intake:** Keep the untouched downloaded original in ignored `art-workbench/`. Inspect alpha bounds and edge pixels for canvas-wide low-alpha veils, corner/far specks, exterior bright wisps, and white-matte-contaminated antialiasing before scene-fit evaluation.
+- **Clean conservatively and compare at game scale:** Avoid broad color-keying that can erode similarly colored stone or wood; preserve opaque object silhouettes/edges and meaningful ground-contact shadows. Compare original and cleaned derivative side-by-side over the project terrain colors and dark/checker backgrounds at game scale, recording exact changes and any remaining visible fringe.
+- **Keep all unapproved work in ignored `art-workbench/`:** Never import candidates, review pages, or cleanup derivatives into `src/`, `public/`, or any runtime bundle.
 
 ## Candidate study 01 — Highland dwelling (visual direction benchmark)
 
@@ -132,3 +136,82 @@ Show strictly this single standalone terraced farmland tile on a completely blan
 - Are the crop greens calm and muted (blending naturally with the sandstone/ochre palette) rather than neon/tropical?
 - How close is the diamond tile proportion to strict `2:1` (`dx/dy = 2.000`)?
 - Record output filename, date, model/version, and review verdict before retaining.
+
+## Candidate study 04 — Shared village water source
+
+| Field | Details |
+|---|---|
+| Asset and gameplay role | Landmark and work target for the villager water-gathering loop (`village-well`, `1×1` footprint at `(6, 6)` in `src/world/sampleMap.ts` with adjacent work cells `(6, 7)` and `(7, 6)`). Tested communal cistern/reservoir and shallow-well interpretations as separate concept alternatives while gameplay keeps geometric placeholders. |
+| Regional references and usage rights | A Yemen highlands watershed study reports communal water-harvesting reservoirs and springs, and occasionally shallow wells, serving household needs: [CGIAR research record](https://repo.mel.cgiar.org/items/018ecad0-2583-4094-9ad2-4eef38903788). A Sana'a University-hosted manual documents mountain rainwater harvesting, cistern types, and village water sources: [manual PDF](https://su.edu.ye/wp-content/uploads/sites/42/2024/03/manual-for-rooftop.pdf). UNESCO describes seasonal rainwater retention and agricultural terraces across Yemen's mountain landscapes: [UNESCO reference](https://whc.unesco.org/en/tentativelists/6875/). Use these as text-only research pointers. Do not upload, trace, or reproduce source photographs or diagrams; image reuse rights are not established. |
+| Model/version and date | Historical user-reported provenance: Nano Banana 3 through the Gemini app (not independently verified metadata); generation date **unknown** (not recorded and not inferred from review dates). Under `D-009` (`docs/DECISIONS.md`), Nano Banana 3 requires 18+ and must not be used for further generation. |
+| Prompt and constraints | Positive-only text prompts comparing communal cistern and shallow well as separate candidates; next pass tightened each prop to fit a `1×1` footprint without a baked-in terrace apron and requested transparent `2048×2048` PNG output. |
+| Camera, scale, anchor, dimensions, format | Square `1:1` (`2048×2048`) isolated object targeting a strict `2:1` isometric (`128×64` tile) footprint with a ground-contact anchor; measured next-pass RGBA base slopes were slightly steeper (`dy/dx ≈ 0.548` cistern; `≈ 0.542` shallow well vs. strict `0.500`). |
+| Candidate location | `art-workbench/study-04-water-source/` (ignored), including `next-pass/` and `next-pass/cleanup-01/`. |
+| Human review and decision | **Selected, cleaned concept only (`2026-12-12`):** Mu7arram selected the shallow-well direction and confirmed the conservative cleanup review copy (`next-pass/cleanup-01/shallow-well-cleanup-01.png`) looks clean enough as a concept study. **Not approved or promoted as a runtime asset;** cultural verification, age eligibility, provider/distribution rights, and production technical export requirements remain unresolved. |
+
+### Prompt variant A — Communal rainwater cistern
+
+Generate a single square `1:1` isometric 2D game sprite of a modest communal rainwater cistern serving a fictional rural village in Yemen's western highlands. Base the concept on documented Yemeni mountain rainwater harvesting and communal reservoirs. Show one practical stone-lined storage opening integrated into a small patch of agricultural terrace, with restrained rough-stone masonry, a simple water-drawing cue, and a clear standing/work area. Keep the structure compact and ordinary. Treat details beyond the written research as fictional choices for review. Use a strict `2:1` isometric game-asset camera, soft hand-painted storybook illustration with delicate warm ink outlines, muted sandstone and earth tones, and calm warm daylight from the upper left. Center the asset on a completely blank solid cream background with generous empty margin and a soft contact shadow directly under the footprint. Match the approved house study's warm linework and palette using text description only; do not attach or edit a reference image. Show one asset only, with no surrounding scenery or writing.
+
+### Prompt variant B — Shallow well
+
+Generate a single square `1:1` isometric 2D game sprite of a modest communal shallow well in a fictional rural mountain watershed in Yemen's western highlands. Regional research reports that shallow wells occur occasionally in or near main wadis, alongside communal water-harvesting reservoirs and springs, so present this as one plausible local source rather than a universal form. Show one simple stone-edged opening integrated into a small patch of agricultural terrace near a dry seasonal channel, with a clear standing/work area and a restrained hand-drawn water cue. Keep construction details beyond the written research simple and visibly fictional for review. Use a strict `2:1` isometric game-asset camera, soft hand-painted storybook illustration with delicate warm ink outlines, muted sandstone and earth tones, and calm warm daylight from the upper left. Center the asset on a completely blank solid cream background with generous empty margin and a soft contact shadow directly under the footprint. Match the approved house study's warm linework and palette using text description only; do not attach or edit a reference image. Show one asset only, with no surrounding scenery or writing.
+
+### Review checklist
+
+- Which interpretation is better supported for this fictional village: communal cistern/reservoir, shallow well, or another source needing research?
+- Are unverified construction details clearly treated as fictional choices for Mu7arram to review?
+- Does the concept avoid importing regional styles or decorative motifs from elsewhere in Yemen?
+- Can the object and its approach/work area read beside the villager at gameplay scale without blocking the path or obscuring the work point?
+- Record exact prompt, model/version, generation date (keeping unknown dates unknown), output filenames, provider terms, and review status; keep candidates outside runtime folders.
+
+### Candidate log (initial study)
+
+| Attempt | File (in `art-workbench/`) | Model and date | Visual notes | Decision |
+|---|---|---|---|---|
+| 01 | `study-04-water-source/candidate-01-communal-cistern.jpeg` (`2048×2048` JPEG) | Nano Banana 3 (user-reported, unverified); generation date unknown | Open rectangular stone-lined basin with water, bucket/winch, and a broad stone working apron. Reads clearly as a communal cistern, but the built-in apron makes the prop much larger than the current `1×1` gameplay footprint. | **Approved by Mu7arram for continued concept exploration alongside candidate 02.** Concept only; no production approval. |
+| 02 | `study-04-water-source/candidate-02-shallow-well.jpeg` (`2048×2048` JPEG) | Nano Banana 3 (user-reported, unverified); generation date unknown | Round stone well with a timber windlass and bucket, set into a broad terraced ground patch. Reads immediately as a conventional well, but the windlass and surrounding ground are unverified details and the built-in ground patch exceeds the current `1×1` footprint. | **Approved by Mu7arram for continued concept exploration alongside candidate 01.** Concept only; no production approval. |
+
+Both initial candidates used the warm, hand-painted storybook direction and were approved for parallel footprint-fit exploration. Because `village-well` occupies a `1×1` movement-blocking footprint (`src/world/sampleMap.ts`), the next pass narrowed each prop to a single-tile ground-contact base with no baked-in terrace apron. Under `D-009`, Nano Banana 3 is age-restricted (18+) and must not be used for any further generation; unknown generation dates remain marked unknown rather than inferred from review dates.
+
+### Next-pass prompts — footprint fit (for future age-eligible workflows only)
+
+Use these prompts only with an age- and region-eligible model and text-only workflow under `D-009` (one candidate per fresh conversation). Record the actual model/version and date manually beside each downloaded original; preserve the file extension Gemini downloads without renaming a JPEG to PNG. Request `2048×2048` PNG output with alpha transparency on a `1:1` square canvas ([Gemini image help](https://support.google.com/gemini/answer/14286560?hl=en)), and verify dimensions, format, and alpha bounds before retaining.
+
+#### Communal cistern — compact `1×1` prop
+
+Generate one isolated isometric 2D game sprite of a compact communal rainwater cistern for a fictional rural village inspired by Yemen's western highlands. The delivered image must be a `2048×2048` PNG with a truly transparent background and alpha transparency outside the sprite. Show a small, practical stone-lined water opening with still water visible and a modest raised stone rim, designed to fit entirely within one ground tile. The sprite's ground-contact footprint must be a strict `2:1` isometric diamond, with its front edge clearly visible and touching the ground directly. Keep the cistern itself as the only object; no surrounding terrace apron, terrain slab, path, or additional props. Use the approved visual direction: soft hand-painted storybook illustration, delicate warm ink outlines, muted sandstone and earth tones, and calm daylight from the upper left. Center the sprite within the transparent square canvas with generous transparent margin and a short contact shadow directly beneath the footprint. Treat this as a fictional design informed by documented Yemeni communal water storage, not a reconstruction of one specific site.
+
+#### Shallow well — compact `1×1` prop
+
+Generate one isolated isometric 2D game sprite of a compact shallow stone well for a fictional rural mountain village inspired by Yemen's western highlands. The delivered image must be a `2048×2048` PNG with a truly transparent background and alpha transparency outside the sprite. Show a modest round stone-lined opening and a simple timber water-drawing beam with rope and bucket, designed to fit entirely within one ground tile. The sprite's ground-contact footprint must be a strict `2:1` isometric diamond, with its front edge clearly visible and the structure touching the ground directly. Keep the well itself as the only object; no surrounding terrace apron, terrain slab, path, or additional props. Use the approved visual direction: soft hand-painted storybook illustration, delicate warm ink outlines, muted sandstone and earth tones, and calm daylight from the upper left. Center the sprite within the transparent square canvas with generous transparent margin and a short contact shadow directly beneath the footprint. Treat the shallow-well form and drawing mechanism as fictional choices pending regional review, not as a claim about a specific western-highland village.
+
+### Next-pass candidate log and transparency check
+
+| Candidate | File (in `art-workbench/`) | Model and date | Visual and technical assessment | Decision |
+|---|---|---|---|---|
+| Compact cistern 01 (JPEG pass) | `study-04-water-source/next-pass/cistern-footprint-01.jpeg` (`2048×2048` JPEG) | Nano Banana 3 (user-reported, unverified); generation date unknown | Compact raised stone cistern with visible water, no broad apron, and clear isometric base. Cream background baked in; no alpha transparency. | Superseded by PNG pass; concept only. |
+| Compact shallow well 01 (JPEG pass) | `study-04-water-source/next-pass/shallow-well-footprint-01.jpeg` (`2048×2048` JPEG) | Nano Banana 3 (user-reported, unverified); generation date unknown | Compact stone well with timber rope-and-bucket mechanism and no broad apron. Cream background baked in; no alpha transparency. | Superseded by PNG pass; concept only. |
+| Cistern (PNG pass) | `study-04-water-source/next-pass/cistern-footprint-01.png` (`2048×2048` RGBA, `8,013,744` bytes) | Nano Banana 3 (user-reported, unverified); generation date unknown | Compact cistern silhouette in warm masonry and muted blue-green water; actual RGBA alpha confirmed, with a wide baked south-east drop shadow (`~11.9%` semi-transparent canvas pixels) and faint outer-border haze (`alpha ≤ 16`). | Evaluated in scene-fit review; not selected. Concept only. |
+| Shallow well (PNG pass) | `study-04-water-source/next-pass/shallow-well-footprint-01.png` (`2048×2048` RGBA, `6,839,914` bytes) | Nano Banana 3 (user-reported, unverified); generation date unknown | Compact stone plinth, circular collar, timber post-and-crossbar frame, coiled rope, wooden bucket, and recessed water; actual RGBA alpha confirmed with tight silhouette (`~2.3%` semi-transparent pixels) plus faint canvas-wide alpha veil, corner/far specks, bright wisps, and white-matte AA rim contamination. | **Selected by Mu7arram as concept direction**; cleaned review copy verified in `cleanup-01`. Concept only; untouched source preserved. |
+
+### Scene-fit review (`fit-preview.html`)
+
+Both next-pass PNGs were evaluated side-by-side in ignored `art-workbench/study-04-water-source/fit-preview.html` registered to the `(6, 6)` `128×64` 2:1 isometric tile diamond, `0.84×` prop footprint guide, `44×24` placeholder well rim, and adjacent south-west villager work cell `(6, 7)` over all five project terrain colors from `src/game/isometricMapScene.ts` plus inspection backgrounds:
+
+- **Backgrounds checked:** Clearing (`#e3d9c0`), Highland earth (`#d8ccb0`), Terrace soil (`#c8bd98`), Path (`#c9c0ac`), Terrace wall (`#b7aa8f`), Dark matte (`#2b2722`), and Alpha checkerboard.
+- **Measured base slopes:** Cistern `dy/dx ≈ 0.548` (`~28.7°`), shallow well `dy/dx ≈ 0.542` (`~28.5°`), compared with strict `2:1` isometric `0.500` (`26.57°`). Both bases dip slightly steeper than strict `2:1` at larger scales (`112 px`), which future production alignment would need to reconcile if pixel-exact tile borders are required.
+- **Work-cell clearance and silhouette comparison:** At the reviewed gameplay scale (up to about `96–104 px` masonry base width inside the `128 px` tile), both candidates clear the adjacent south-west `(6, 7)` work cell and villager marker. The cistern carries a wider baked south-east shadow extending past the east tile edge and lower sunlit-stone contrast against Clearing `#e3d9c0`, whereas the shallow well has a tighter silhouette (`~2.3%` semi-transparent pixels, no wide cast shadow), upright timber crossbar rising north-ward away from `(6, 7)`, and stronger value separation across all five terrains.
+
+### Selection and conservative cleanup review (`cleanup-01`)
+
+Mu7arram selected the **shallow-well** concept direction and reviewed a conservative cleanup derivative at `art-workbench/study-04-water-source/next-pass/cleanup-01/shallow-well-cleanup-01.png`, compared side-by-side against the untouched source `next-pass/shallow-well-footprint-01.png` in `next-pass/cleanup-01/review.html` at `1× World` scale (`128×64` tile, `96 px` masonry base) plus `2×` and `3×` zoom over Alpha checkerboard, all five game terrain colors, and Dark matte (`#2b2722`):
+
+- **Output and size:** `2048×2048` RGBA PNG, `2,048,818` bytes (down from `6,839,914` bytes on the untouched source).
+- **Conservative pixel checks (no broad color-keying):** `0` pixels with `alpha ≥ 220` modified (`895,497` opaque core pixels covering stone blocks, wood supports, rope, bucket, and water remain bitwise identical); removed `78,298 px` of canvas-wide low-alpha veil (`alpha ≤ 5` beyond `1.5 px`), `352 px` of detached far-field/corner specks (`> 20 px`), and `1,815 px` of bright exterior wisps (`alpha ≤ 90`, `lum ≥ 180`, `> 2.0 px` out); decontaminated `8,405 px` of white-matte-contaminated AA rim RGB (`dist ≤ 2.5 px`) toward the adjacent dark outline while keeping alpha unchanged; retained all `1,194 px` of warm dark ground-contact shadow (`lum < 155`).
+- **Remaining visible fringe:** No clouds, corner specks, or white halo wisps are visible at `1× World` scale across checkerboard, `#2b2722` dark matte, or the five game terrains. At `3×` inspection over `#2b2722`, only a subtle ~`1 px` partial-alpha anti-aliasing transition rim remains along high-contrast outer outlines.
+
+### Open cultural verification flags and non-promotion gate
+
+- **Culturally specific details flagged for verification:** The square dressed-stone base plinth, circular inner stone collar, upright timber post-and-crossbar frame, coiled rope, and wooden stave bucket are illustrative concept choices pending regional/cultural verification for Yemen's western highlands. Do not present this concept as an authenticated example of a particular community.
+- **Concept-only / not promoted:** `shallow-well-cleanup-01.png` is a **selected, cleaned concept only**; it is **not** approved or promoted as a runtime asset. Age eligibility (`D-009`), provider/commercial distribution rights, final cultural review, and production export specifications (such as strict `2:1` base alignment and runtime format/sizing) remain unresolved.
