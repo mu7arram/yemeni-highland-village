@@ -1,5 +1,9 @@
+import type {
+  PlacedBuilding,
+  PlacementRejectionReason,
+} from '../sim/buildingPlacement';
 import type { VillagerActivity } from '../sim/waterGathering';
-import type { CardinalDirection, GridCell } from '../world/iso';
+import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
 
 export type PanDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -19,6 +23,29 @@ export interface TaskCommandResult {
   readonly message: string;
 }
 
+export interface PlacementCommandResult {
+  readonly ok: boolean;
+  readonly message: string;
+  readonly placedBuildingId: string | null;
+  readonly reasons: readonly PlacementRejectionReason[];
+}
+
+export interface PlacementPreviewSnapshot {
+  readonly origin: GridCell;
+  readonly footprint: Footprint;
+  readonly anchor: GridPoint;
+  readonly valid: boolean;
+  readonly primaryReason: PlacementRejectionReason | null;
+  readonly reasons: readonly PlacementRejectionReason[];
+  readonly message: string;
+}
+
+export interface PlacementFeedbackSnapshot {
+  readonly sequence: number;
+  readonly outcome: 'placed' | 'rejected';
+  readonly message: string;
+}
+
 export interface MapSnapshot {
   readonly selectedCell: GridCell;
   readonly hoveredCell: GridCell | null;
@@ -28,6 +55,10 @@ export interface MapSnapshot {
   readonly completedWaterTasks: number;
   readonly availableWellWorkPositions: number;
   readonly totalWellWorkPositions: number;
+  readonly placementActive: boolean;
+  readonly placementPreview: PlacementPreviewSnapshot | null;
+  readonly placedBuildings: readonly PlacedBuilding[];
+  readonly lastPlacementFeedback: PlacementFeedbackSnapshot | null;
   readonly zoom: number;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -46,5 +77,9 @@ export interface MapController {
   selectVillager(villagerId?: string): void;
   deselectVillager(): void;
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
+  enterPlacementMode(origin?: GridCell): void;
+  exitPlacementMode(): void;
+  setPlacementCandidate(origin: GridCell): void;
+  confirmPlacement(): PlacementCommandResult;
   destroy(): void;
 }

@@ -13,7 +13,7 @@ function applyCanvasAttributes(canvas: HTMLCanvasElement): void {
   canvas.setAttribute('role', 'img');
   canvas.setAttribute(
     'aria-label',
-    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with three selectable villagers and a village well using geometric placeholders. Use the map, villager task controls, or keyboard navigation below.',
+    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with three selectable villagers, a village well, and 2 by 2 placeholder structure placement using geometric placeholders. Use the map, villager task controls, placement controls, or keyboard navigation below.',
   );
 }
 
@@ -91,6 +91,10 @@ export function createGame(
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId?: string) =>
       scene.assignGatherWaterTask(villagerId),
+    enterPlacementMode: (origin?: GridCell) => scene.enterPlacementMode(origin),
+    exitPlacementMode: () => scene.exitPlacementMode(),
+    setPlacementCandidate: (origin: GridCell) => scene.setPlacementCandidate(origin),
+    confirmPlacement: () => scene.confirmPlacement(),
     destroy: () => {
       resizeObserver?.disconnect();
       parent.removeEventListener('wheel', preventPageScrollOnWheel);

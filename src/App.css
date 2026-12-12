@@ -171,6 +171,10 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   cursor: grabbing;
 }
 
+.game-canvas-placing {
+  cursor: crosshair;
+}
+
 .game-canvas[hidden] { display: none; }
 
 .game-canvas canvas {
@@ -344,6 +348,81 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   background: #fbf9f3;
   color: #263a31;
   font-weight: 600;
+}
+
+.placement-panel {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid #b5aa95;
+  border-radius: 0.75rem;
+  background: #f5f0e4;
+}
+
+.placement-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.placement-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.placement-count {
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  color: #263a31;
+}
+
+.placement-summary {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: #3d4d44;
+}
+
+.placement-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.placement-feedback {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-inline-start: 3px solid #7c725e;
+  border-radius: 0.35rem;
+  background: #fbf9f3;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.placement-feedback-valid {
+  border-inline-start-color: #2c6e63;
+  background: #e6ede7;
+  color: #1f332a;
+}
+
+.placement-feedback-invalid {
+  border-inline-start-color: #7d2316;
+  background: #f6e7e3;
+  color: #5c190f;
+}
+
+.status-badge-inactive {
+  border: 1.5px solid #7c725e;
+  background: #fbf9f3;
+  color: #3d4d44;
 }
 
 .map-status {

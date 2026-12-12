@@ -1,0 +1,450 @@
+import {
+  getFootprintAnchor,
+  getFootprintCells,
+  isInBounds,
+  type Footprint,
+  type GridCell,
+  type GridPoint,
+} from '../world/iso';
+import { getCellAt, getPropAtCell, type SampleMap } from '../world/sampleMap';
+
+export const PLACEHOLDER_BUILDING_KIND = 'placeholder-structure' as const;
+
+export const PLACEHOLDER_FOOTPRINT_SIZE = { cols: 2, rows: 2 } as const;
+
+export interface PlaceholderBuildingSpec {
+  readonly kind: typeof PLACEHOLDER_BUILDING_KIND;
+  readonly label: string;
+  readonly footprintSize: {
+    readonly cols: number;
+    readonly rows: number;
+  };
+  readonly visualHeight: number;
+}
+
+export const PLACEHOLDER_BUILDING_SPEC: PlaceholderBuildingSpec = {
+  kind: PLACEHOLDER_BUILDING_KIND,
+  label: 'Placeholder Structure (2×2)',
+  footprintSize: PLACEHOLDER_FOOTPRINT_SIZE,
+  visualHeight: 40,
+};
+
+export interface PlacedBuilding {
+  readonly id: string;
+  readonly kind: typeof PLACEHOLDER_BUILDING_KIND;
+  readonly label: string;
+  readonly footprint: Footprint;
+  readonly anchor: GridPoint;
+  readonly blocksMovement: true;
+  readonly visualHeight: number;
+}
+
+export interface PlacementModeState {
+  readonly active: boolean;
+  readonly candidateOrigin: GridCell | null;
+}
+
+export interface BuildingPlacementState {
+  readonly mode: PlacementModeState;
+  readonly placedBuildings: readonly PlacedBuilding[];
+  readonly nextBuildingNumber: number;
+}
+
+export type PlacementRejectionReason =
+  | 'out-of-bounds'
+  | 'village-well'
+  | 'well-work-position'
+  | 'occupied-building'
+  | 'occupied-prop'
+  | 'blocked-terrain'
+  | 'village-path'
+  | 'villager-route';
+
+export interface PlacementCellEvaluation {
+  readonly cell: GridCell;
+  readonly valid: boolean;
+  readonly reason: PlacementRejectionReason | null;
+}
+
+export interface PlacementEvaluation {
+  readonly origin: GridCell;
+  readonly footprint: Footprint;
+  readonly anchor: GridPoint;
+  readonly valid: boolean;
+  readonly cells: readonly PlacementCellEvaluation[];
+  readonly reasons: readonly PlacementRejectionReason[];
+  readonly primaryReason: PlacementRejectionReason | null;
+  readonly message: string;
+}
+
+export type PlaceBuildingResult =
+  | {
+      readonly ok: true;
+      readonly placementState: BuildingPlacementState;
+      readonly building: PlacedBuilding;
+      readonly evaluation: PlacementEvaluation;
+      readonly message: string;
+    }
+  | {
+      readonly ok: false;
+      readonly placementState: BuildingPlacementState;
+      readonly building: null;
+      readonly evaluation: PlacementEvaluation;
+      readonly message: string;
+    };
+
+export type ConfirmPlacementResult =
+  | PlaceBuildingResult
+  | {
+      readonly ok: false;
+      readonly placementState: BuildingPlacementState;
+      readonly building: null;
+      readonly evaluation: null;
+      readonly message: string;
+    };
+
+export interface PlacementRouteParticipant {
+  readonly villager: {
+    readonly route: readonly GridCell[];
+    readonly currentCell: GridCell;
+  };
+  readonly wellWorkConnectors: readonly { readonly path: readonly GridCell[] }[];
+  readonly activeTask: {
+    readonly route: readonly GridCell[];
+    readonly returnRoute: readonly GridCell[];
+    readonly workCell: GridCell;
+  } | null;
+  readonly returnState: {
+    readonly route: readonly GridCell[];
+  } | null;
+}
+
+export interface PlacementValidationContext {
+  readonly wellCell: GridCell;
+  readonly wellWorkCells: readonly GridCell[];
+  readonly villagers: readonly PlacementRouteParticipant[];
+  readonly buildingPlacement: BuildingPlacementState;
+}
+
+const REASON_PRIORITY: readonly PlacementRejectionReason[] = [
+  'out-of-bounds',
+  'village-well',
+  'well-work-position',
+  'occupied-building',
+  'occupied-prop',
+  'blocked-terrain',
+  'village-path',
+  'villager-route',
+];
+
+function cellKey(cell: GridCell): string {
+  return `${cell.col},${cell.row}`;
+}
+
+function cloneCell(cell: GridCell): GridCell {
+  return { col: cell.col, row: cell.row };
+}
+
+function formatRejectionMessage(
+  origin: GridCell,
+  reason: PlacementRejectionReason,
+  map: SampleMap,
+): string {
+  const coords = `Col ${origin.col}, Row ${origin.row}`;
+  switch (reason) {
+    case 'out-of-bounds':
+      return `Cannot place at ${coords}: 2×2 footprint extends outside the ${map.size.cols}×${map.size.rows} map.`;
+    case 'village-well':
+      return `Cannot place at ${coords}: interferes with the village well.`;
+    case 'well-work-position':
+      return `Cannot place at ${coords}: blocks a village well work position.`;
+    case 'occupied-building':
+      return `Cannot place at ${coords}: overlaps an already placed structure.`;
+    case 'occupied-prop':
+      return `Cannot place at ${coords}: overlaps an existing village structure or obstacle.`;
+    case 'blocked-terrain':
+      return `Cannot place at ${coords}: overlaps blocked terrace wall or non-walkable ground.`;
+    case 'village-path':
+      return `Cannot place at ${coords}: interferes with the existing village footpath.`;
+    case 'villager-route':
+      return `Cannot place at ${coords}: interferes with an active villager walking route.`;
+  }
+}
+
+/** Creates the initial serializable building placement state. */
+export function createInitialBuildingPlacementState(): BuildingPlacementState {
+  return {
+    mode: {
+      active: false,
+      candidateOrigin: null,
+    },
+    placedBuildings: [],
+    nextBuildingNumber: 1,
+  };
+}
+
+/** Builds the authored 2×2 grid footprint anchored at its north-west origin cell. */
+export function buildCandidateFootprint(origin: GridCell): Footprint {
+  return {
+    col: origin.col,
+    row: origin.row,
+    cols: PLACEHOLDER_FOOTPRINT_SIZE.cols,
+    rows: PLACEHOLDER_FOOTPRINT_SIZE.rows,
+  };
+}
+
+/** Enters building placement mode with an initial candidate origin cell. */
+export function enterPlacementMode(
+  state: BuildingPlacementState,
+  initialOrigin: GridCell,
+): BuildingPlacementState {
+  return {
+    ...state,
+    mode: {
+      active: true,
+      candidateOrigin: cloneCell(initialOrigin),
+    },
+  };
+}
+
+/** Exits building placement mode and clears any active candidate origin. */
+export function exitPlacementMode(
+  state: BuildingPlacementState,
+): BuildingPlacementState {
+  if (!state.mode.active && state.mode.candidateOrigin === null) {
+    return state;
+  }
+  return {
+    ...state,
+    mode: {
+      active: false,
+      candidateOrigin: null,
+    },
+  };
+}
+
+/** Updates the active placement candidate origin while placement mode is active. */
+export function setPlacementCandidate(
+  state: BuildingPlacementState,
+  origin: GridCell | null,
+): BuildingPlacementState {
+  if (!state.mode.active) {
+    return state;
+  }
+  return {
+    ...state,
+    mode: {
+      active: true,
+      candidateOrigin: origin ? cloneCell(origin) : null,
+    },
+  };
+}
+
+/** Finds any placed building whose footprint covers the given integer cell. */
+export function getPlacedBuildingAtCell(
+  placedBuildings: readonly PlacedBuilding[],
+  cell: GridCell,
+): PlacedBuilding | null {
+  for (const building of placedBuildings) {
+    const { col, row, cols, rows } = building.footprint;
+    if (
+      cell.col >= col &&
+      cell.col < col + cols &&
+      cell.row >= row &&
+      cell.row < row + rows
+    ) {
+      return building;
+    }
+  }
+  return null;
+}
+
+/** Collects all grid cells reserved by villager loops, connectors, and active task routes. */
+export function getVillagerReservedCellKeys(
+  villagers: readonly PlacementRouteParticipant[],
+): Set<string> {
+  const keys = new Set<string>();
+  for (const participant of villagers) {
+    keys.add(cellKey(participant.villager.currentCell));
+    for (const cell of participant.villager.route) {
+      keys.add(cellKey(cell));
+    }
+    for (const connector of participant.wellWorkConnectors) {
+      for (const cell of connector.path) {
+        keys.add(cellKey(cell));
+      }
+    }
+    if (participant.activeTask) {
+      keys.add(cellKey(participant.activeTask.workCell));
+      for (const cell of participant.activeTask.route) {
+        keys.add(cellKey(cell));
+      }
+      for (const cell of participant.activeTask.returnRoute) {
+        keys.add(cellKey(cell));
+      }
+    }
+    if (participant.returnState) {
+      for (const cell of participant.returnState.route) {
+        keys.add(cellKey(cell));
+      }
+    }
+  }
+  return keys;
+}
+
+/** Evaluates whether the 2×2 placeholder structure can be placed at `origin`. */
+export function evaluateBuildingPlacement(
+  map: SampleMap,
+  context: PlacementValidationContext,
+  origin: GridCell,
+): PlacementEvaluation {
+  const safeOrigin = cloneCell(origin);
+  const footprint = buildCandidateFootprint(safeOrigin);
+  const anchor = getFootprintAnchor(footprint);
+  const footprintCells = getFootprintCells(footprint);
+
+  if (!Number.isInteger(safeOrigin.col) || !Number.isInteger(safeOrigin.row)) {
+    const cells: PlacementCellEvaluation[] = footprintCells.map((cell) => ({
+      cell,
+      valid: false,
+      reason: 'out-of-bounds',
+    }));
+    return {
+      origin: safeOrigin,
+      footprint,
+      anchor,
+      valid: false,
+      cells,
+      reasons: ['out-of-bounds'],
+      primaryReason: 'out-of-bounds',
+      message: formatRejectionMessage(safeOrigin, 'out-of-bounds', map),
+    };
+  }
+
+  const wellWorkKeys = new Set(context.wellWorkCells.map(cellKey));
+  const villagerReservedKeys = getVillagerReservedCellKeys(context.villagers);
+  const foundReasons = new Set<PlacementRejectionReason>();
+  const cellEvaluations: PlacementCellEvaluation[] = [];
+
+  for (const cell of footprintCells) {
+    let reason: PlacementRejectionReason | null = null;
+    const key = cellKey(cell);
+    const prop = isInBounds(cell, map.size) ? getPropAtCell(map, cell) : null;
+    const mapCell = isInBounds(cell, map.size) ? getCellAt(map, cell) : null;
+
+    if (!isInBounds(cell, map.size)) {
+      reason = 'out-of-bounds';
+    } else if (
+      (cell.col === context.wellCell.col && cell.row === context.wellCell.row) ||
+      prop?.kind === 'well'
+    ) {
+      reason = 'village-well';
+    } else if (wellWorkKeys.has(key)) {
+      reason = 'well-work-position';
+    } else if (
+      getPlacedBuildingAtCell(context.buildingPlacement.placedBuildings, cell) !== null
+    ) {
+      reason = 'occupied-building';
+    } else if (prop !== null) {
+      reason = 'occupied-prop';
+    } else if (!mapCell || !mapCell.walkable || mapCell.terrain === 'terrace-wall') {
+      reason = 'blocked-terrain';
+    } else if (mapCell.terrain === 'path') {
+      reason = 'village-path';
+    } else if (villagerReservedKeys.has(key)) {
+      reason = 'villager-route';
+    }
+
+    if (reason !== null) {
+      foundReasons.add(reason);
+    }
+
+    cellEvaluations.push({
+      cell,
+      valid: reason === null,
+      reason,
+    });
+  }
+
+  const reasons = REASON_PRIORITY.filter((reason) => foundReasons.has(reason));
+  const primaryReason = reasons[0] ?? null;
+  const valid = primaryReason === null;
+
+  return {
+    origin: safeOrigin,
+    footprint,
+    anchor,
+    valid,
+    cells: cellEvaluations,
+    reasons,
+    primaryReason,
+    message: valid
+      ? `Valid 2×2 site at Col ${safeOrigin.col}, Row ${safeOrigin.row}.`
+      : formatRejectionMessage(safeOrigin, primaryReason, map),
+  };
+}
+
+/** Places one 2×2 placeholder structure at `origin` when the footprint is valid. */
+export function placeBuildingAt(
+  map: SampleMap,
+  context: PlacementValidationContext,
+  origin: GridCell,
+): PlaceBuildingResult {
+  const evaluation = evaluateBuildingPlacement(map, context, origin);
+  if (!evaluation.valid) {
+    return {
+      ok: false,
+      placementState: context.buildingPlacement,
+      building: null,
+      evaluation,
+      message: evaluation.message,
+    };
+  }
+
+  const building: PlacedBuilding = {
+    id: `placeholder-building-${context.buildingPlacement.nextBuildingNumber}`,
+    kind: PLACEHOLDER_BUILDING_KIND,
+    label: PLACEHOLDER_BUILDING_SPEC.label,
+    footprint: evaluation.footprint,
+    anchor: evaluation.anchor,
+    blocksMovement: true,
+    visualHeight: PLACEHOLDER_BUILDING_SPEC.visualHeight,
+  };
+
+  const placementState: BuildingPlacementState = {
+    mode: {
+      active: false,
+      candidateOrigin: null,
+    },
+    placedBuildings: [...context.buildingPlacement.placedBuildings, building],
+    nextBuildingNumber: context.buildingPlacement.nextBuildingNumber + 1,
+  };
+
+  return {
+    ok: true,
+    placementState,
+    building,
+    evaluation,
+    message: `Placed ${building.label} at Col ${evaluation.origin.col}, Row ${evaluation.origin.row}.`,
+  };
+}
+
+/** Confirms placement at the active candidate origin cell, if placement mode is active. */
+export function confirmCandidatePlacement(
+  map: SampleMap,
+  context: PlacementValidationContext,
+): ConfirmPlacementResult {
+  const { mode } = context.buildingPlacement;
+  if (!mode.active || mode.candidateOrigin === null) {
+    return {
+      ok: false,
+      placementState: context.buildingPlacement,
+      building: null,
+      evaluation: null,
+      message: 'Enter placement mode and choose a candidate tile before placing.',
+    };
+  }
+
+  return placeBuildingAt(map, context, mode.candidateOrigin);
+}
+

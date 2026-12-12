@@ -31,6 +31,16 @@ import {
   type TerrainKind,
 } from '../world/sampleMap';
 import {
+  PLACEHOLDER_BUILDING_SPEC,
+  confirmCandidatePlacement,
+  enterPlacementMode,
+  evaluateBuildingPlacement,
+  exitPlacementMode,
+  getPlacedBuildingAtCell,
+  setPlacementCandidate,
+  type PlacementEvaluation,
+} from '../sim/buildingPlacement';
+import {
   advanceVillageSimulationElapsed,
   assignGatherWaterTask,
   createVillageSimulation,
@@ -44,6 +54,9 @@ import {
 import type {
   MapSnapshot,
   PanDirection,
+  PlacementCommandResult,
+  PlacementFeedbackSnapshot,
+  PlacementPreviewSnapshot,
   TaskCommandResult,
   VillagerSnapshot,
 } from './mapBridge';
@@ -130,6 +143,9 @@ export class IsometricMapScene extends Phaser.Scene {
   private tickAccumulatorMs = 0;
   private readonly villagerGraphics = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly renderedVillagerKeys = new Map<string, string>();
+  private readonly placedBuildingGraphics = new Map<string, Phaser.GameObjects.Graphics>();
+  private placementFeedbackSeq = 0;
+  private lastPlacementFeedback: PlacementFeedbackSnapshot | null = null;
   private lastSnapshotKey: string | null = null;
 
   private readonly activePointers = new Map<number, ActivePointerState>();
@@ -156,12 +172,16 @@ export class IsometricMapScene extends Phaser.Scene {
     this.tickAccumulatorMs = 0;
     this.villagerGraphics.clear();
     this.renderedVillagerKeys.clear();
+    this.placedBuildingGraphics.clear();
+    this.placementFeedbackSeq = 0;
+    this.lastPlacementFeedback = null;
     this.lastSnapshotKey = null;
     this.input.addPointer(1);
 
     this.drawGroundLayer();
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
+    this.syncPlacedBuildingVisuals();
     this.createVillagerVisuals();
 
     this.overlayGraphics = this.add.graphics();
@@ -246,6 +266,23 @@ export class IsometricMapScene extends Phaser.Scene {
   selectCell(cell: GridCell): void {
     const next = clampCell(cell, this.map.size);
     if (!isInBounds(next, this.map.size)) return;
+    if (this.simulation.buildingPlacement.mode.active) {
+      if (cellsEqual(this.simulation.buildingPlacement.mode.candidateOrigin, next)) {
+        return;
+      }
+      this.selectedVillagerId = null;
+      this.selectedCell = next;
+      this.simulation = {
+        ...this.simulation,
+        buildingPlacement: setPlacementCandidate(
+          this.simulation.buildingPlacement,
+          next,
+        ),
+      };
+      this.redrawOverlay();
+      this.emitSnapshot();
+      return;
+    }
     if (cellsEqual(this.selectedCell, next) && this.selectedVillagerId === null) return;
     this.selectedVillagerId = null;
     this.selectedCell = next;
@@ -255,6 +292,24 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   moveSelection(direction: CardinalDirection): void {
+    if (this.simulation.buildingPlacement.mode.active) {
+      const base =
+        this.simulation.buildingPlacement.mode.candidateOrigin ?? this.selectedCell;
+      const next = clampCell(stepCell(base, direction), this.map.size);
+      this.selectedVillagerId = null;
+      this.selectedCell = next;
+      this.simulation = {
+        ...this.simulation,
+        buildingPlacement: setPlacementCandidate(
+          this.simulation.buildingPlacement,
+          next,
+        ),
+      };
+      this.redrawOverlay();
+      this.ensureSelectedVisible();
+      this.emitSnapshot();
+      return;
+    }
     const next = clampCell(stepCell(this.selectedCell, direction), this.map.size);
     this.selectedVillagerId = null;
     this.selectedCell = next;
@@ -295,6 +350,12 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     if (!target) return;
+    if (this.simulation.buildingPlacement.mode.active) {
+      this.simulation = {
+        ...this.simulation,
+        buildingPlacement: exitPlacementMode(this.simulation.buildingPlacement),
+      };
+    }
     this.selectedVillagerId = target.id;
     this.selectedCell = target.villager.currentCell;
     this.syncVillagerVisuals();
@@ -351,6 +412,93 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  enterPlacementMode(origin?: GridCell): void {
+    const startOrigin = origin ? clampCell(origin, this.map.size) : this.selectedCell;
+    this.selectedVillagerId = null;
+    this.selectedCell = startOrigin;
+    this.simulation = {
+      ...this.simulation,
+      buildingPlacement: enterPlacementMode(
+        this.simulation.buildingPlacement,
+        startOrigin,
+      ),
+    };
+    this.syncVillagerVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+  }
+
+  exitPlacementMode(): void {
+    if (!this.simulation.buildingPlacement.mode.active) return;
+    this.simulation = {
+      ...this.simulation,
+      buildingPlacement: exitPlacementMode(this.simulation.buildingPlacement),
+    };
+    this.redrawOverlay();
+    this.emitSnapshot();
+  }
+
+  setPlacementCandidate(origin: GridCell): void {
+    if (!this.simulation.buildingPlacement.mode.active) return;
+    this.simulation = {
+      ...this.simulation,
+      buildingPlacement: setPlacementCandidate(
+        this.simulation.buildingPlacement,
+        origin,
+      ),
+    };
+    if (isInBounds(origin, this.map.size)) {
+      this.selectedCell = { col: origin.col, row: origin.row };
+    }
+    this.redrawOverlay();
+    this.emitSnapshot();
+  }
+
+  confirmPlacement(): PlacementCommandResult {
+    const result = confirmCandidatePlacement(this.map, this.simulation);
+    this.placementFeedbackSeq += 1;
+
+    if (!result.ok) {
+      this.lastPlacementFeedback = {
+        sequence: this.placementFeedbackSeq,
+        outcome: 'rejected',
+        message: result.message,
+      };
+      this.redrawOverlay();
+      this.emitSnapshot();
+      return {
+        ok: false,
+        message: result.message,
+        placedBuildingId: null,
+        reasons: result.evaluation?.reasons ?? [],
+      };
+    }
+
+    this.simulation = {
+      ...this.simulation,
+      buildingPlacement: result.placementState,
+    };
+    this.selectedCell = {
+      col: result.building.footprint.col,
+      row: result.building.footprint.row,
+    };
+    this.lastPlacementFeedback = {
+      sequence: this.placementFeedbackSeq,
+      outcome: 'placed',
+      message: result.message,
+    };
+    this.syncPlacedBuildingVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    return {
+      ok: true,
+      message: result.message,
+      placedBuildingId: result.building.id,
+      reasons: [],
+    };
+  }
+
   private cleanup(): void {
     this.sceneReady = false;
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
@@ -359,6 +507,9 @@ export class IsometricMapScene extends Phaser.Scene {
     this.pinchState = null;
     this.villagerGraphics.clear();
     this.renderedVillagerKeys.clear();
+    this.placedBuildingGraphics.clear();
+    this.placementFeedbackSeq = 0;
+    this.lastPlacementFeedback = null;
     this.overlayGraphics = null;
     this.lastSnapshotKey = null;
     this.tickAccumulatorMs = 0;
@@ -597,7 +748,33 @@ export class IsometricMapScene extends Phaser.Scene {
       })
       .join(';');
     const availableCount = getAvailableWellWorkCells(this.map, this.simulation).length;
-    return `${villagerKey}|${this.simulation.resources.water}|${this.selectedVillagerId ?? 'none'}|${availableCount}`;
+    const { mode, placedBuildings } = this.simulation.buildingPlacement;
+    const candidateKey = mode.candidateOrigin
+      ? `${mode.candidateOrigin.col},${mode.candidateOrigin.row}`
+      : 'none';
+    const feedbackKey = this.lastPlacementFeedback?.sequence ?? 0;
+    return `${villagerKey}|${this.simulation.resources.water}|${this.selectedVillagerId ?? 'none'}|${availableCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}`;
+  }
+
+  private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
+    const { mode } = this.simulation.buildingPlacement;
+    if (!mode.active || mode.candidateOrigin === null) {
+      return null;
+    }
+    const evaluation = evaluateBuildingPlacement(
+      this.map,
+      this.simulation,
+      mode.candidateOrigin,
+    );
+    return {
+      origin: evaluation.origin,
+      footprint: evaluation.footprint,
+      anchor: evaluation.anchor,
+      valid: evaluation.valid,
+      primaryReason: evaluation.primaryReason,
+      reasons: evaluation.reasons,
+      message: evaluation.message,
+    };
   }
 
   private emitSnapshot(): void {
@@ -626,6 +803,10 @@ export class IsometricMapScene extends Phaser.Scene {
       completedWaterTasks: this.simulation.completedWaterTasks,
       availableWellWorkPositions: availableCount,
       totalWellWorkPositions: this.simulation.wellWorkCells.length,
+      placementActive: this.simulation.buildingPlacement.mode.active,
+      placementPreview: this.buildPlacementPreviewSnapshot(),
+      placedBuildings: this.simulation.buildingPlacement.placedBuildings,
+      lastPlacementFeedback: this.lastPlacementFeedback,
       zoom: cam.zoom,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
@@ -700,8 +881,30 @@ export class IsometricMapScene extends Phaser.Scene {
           screenToWorld({ x: pointer.x, y: pointer.y }, this.getCameraTransform()),
         );
         const nextHovered = isInBounds(candidate, this.map.size) ? candidate : null;
+        let changed = false;
+
         if (!cellsEqual(this.hoveredCell, nextHovered)) {
           this.hoveredCell = nextHovered;
+          changed = true;
+        }
+
+        if (
+          this.simulation.buildingPlacement.mode.active &&
+          nextHovered !== null &&
+          !cellsEqual(this.simulation.buildingPlacement.mode.candidateOrigin, nextHovered)
+        ) {
+          this.selectedCell = nextHovered;
+          this.simulation = {
+            ...this.simulation,
+            buildingPlacement: setPlacementCandidate(
+              this.simulation.buildingPlacement,
+              nextHovered,
+            ),
+          };
+          changed = true;
+        }
+
+        if (changed) {
           this.redrawOverlay();
           this.emitSnapshot();
         }
@@ -733,6 +936,36 @@ export class IsometricMapScene extends Phaser.Scene {
           this.getCameraTransform(),
         );
         const picked = worldToCell(pointerWorld);
+
+        if (this.simulation.buildingPlacement.mode.active) {
+          if (isInBounds(picked, this.map.size)) {
+            this.selectedCell = picked;
+            this.simulation = {
+              ...this.simulation,
+              buildingPlacement: setPlacementCandidate(
+                this.simulation.buildingPlacement,
+                picked,
+              ),
+            };
+            this.confirmPlacement();
+          } else {
+            const evaluation = evaluateBuildingPlacement(
+              this.map,
+              this.simulation,
+              picked,
+            );
+            this.placementFeedbackSeq += 1;
+            this.lastPlacementFeedback = {
+              sequence: this.placementFeedbackSeq,
+              outcome: 'rejected',
+              message: evaluation.message,
+            };
+            this.redrawOverlay();
+            this.emitSnapshot();
+          }
+          return;
+        }
+
         const pickedVillager = pickVillagerAtWorldPoint(
           pointerWorld,
           picked,
@@ -1185,6 +1418,194 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.strokePath();
   }
 
+  private syncPlacedBuildingVisuals(): void {
+    for (const building of this.simulation.buildingPlacement.placedBuildings) {
+      if (this.placedBuildingGraphics.has(building.id)) {
+        continue;
+      }
+      const graphics = this.add.graphics();
+      graphics.setName(`placed-building-${building.id}`);
+      const anchorWorld = getFootprintAnchorWorld(building.footprint);
+      graphics.setPosition(anchorWorld.x, anchorWorld.y);
+      graphics.setDepth(getDepthKey(anchorWorld, 1));
+      this.drawNeutralPlaceholderBuilding(
+        graphics,
+        building.footprint,
+        building.visualHeight,
+        anchorWorld,
+        1,
+        false,
+      );
+      this.placedBuildingGraphics.set(building.id, graphics);
+    }
+  }
+
+  private drawNeutralPlaceholderBuilding(
+    graphics: Phaser.GameObjects.Graphics,
+    footprint: Footprint,
+    height: number,
+    originOffset: WorldPoint,
+    alpha: number,
+    isInvalidGhost: boolean,
+  ): void {
+    const [rawNorth, rawEast, rawSouth, rawWest] = this.getFootprintCorners(footprint);
+    const north = { x: rawNorth.x - originOffset.x, y: rawNorth.y - originOffset.y };
+    const east = { x: rawEast.x - originOffset.x, y: rawEast.y - originOffset.y };
+    const south = { x: rawSouth.x - originOffset.x, y: rawSouth.y - originOffset.y };
+    const west = { x: rawWest.x - originOffset.x, y: rawWest.y - originOffset.y };
+
+    const anchorWorld = getFootprintAnchorWorld(footprint);
+    const localAnchor = {
+      x: anchorWorld.x - originOffset.x,
+      y: anchorWorld.y - originOffset.y,
+    };
+
+    const swFill = isInvalidGhost ? 0xc88f84 : 0xb8bec2;
+    const seFill = isInvalidGhost ? 0xa66f65 : 0x98a0a6;
+    const topFill = isInvalidGhost ? 0xe0b2a8 : 0xd3d7da;
+    const strokeColor = isInvalidGhost ? 0x7d2316 : 0x4b555c;
+
+    // Ground-contact plinth shadow
+    graphics.fillStyle(0x4b555c, 0.22 * alpha);
+    graphics.fillEllipse(localAnchor.x, localAnchor.y + 3, 148, 72);
+
+    // Neutral south-west face
+    graphics.fillStyle(swFill, alpha);
+    graphics.lineStyle(1.5, strokeColor, 0.9 * alpha);
+    graphics.beginPath();
+    graphics.moveTo(west.x, west.y);
+    graphics.lineTo(south.x, south.y);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.lineTo(west.x, west.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Neutral south-east shaded face
+    graphics.fillStyle(seFill, alpha);
+    graphics.lineStyle(1.5, strokeColor, 0.9 * alpha);
+    graphics.beginPath();
+    graphics.moveTo(south.x, south.y);
+    graphics.lineTo(east.x, east.y);
+    graphics.lineTo(east.x, east.y - height);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Neutral flat top face
+    graphics.fillStyle(topFill, alpha);
+    graphics.lineStyle(1.5, strokeColor, 0.95 * alpha);
+    graphics.beginPath();
+    graphics.moveTo(north.x, north.y - height);
+    graphics.lineTo(east.x, east.y - height);
+    graphics.lineTo(south.x, south.y - height);
+    graphics.lineTo(west.x, west.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Neutral technical 2x2 grid lines on the roof
+    graphics.lineStyle(1.2, strokeColor, 0.7 * alpha);
+    graphics.beginPath();
+    graphics.moveTo((north.x + east.x) / 2, (north.y + east.y) / 2 - height);
+    graphics.lineTo((west.x + south.x) / 2, (west.y + south.y) / 2 - height);
+    graphics.moveTo((north.x + west.x) / 2, (north.y + west.y) / 2 - height);
+    graphics.lineTo((east.x + south.x) / 2, (east.y + south.y) / 2 - height);
+    graphics.strokePath();
+
+    // Ground-contact anchor marker projected onto roof center
+    graphics.fillStyle(0xfbf9f3, 0.88 * alpha);
+    graphics.lineStyle(1.5, strokeColor, 0.9 * alpha);
+    graphics.beginPath();
+    graphics.moveTo(localAnchor.x, localAnchor.y - height - 5);
+    graphics.lineTo(localAnchor.x + 9, localAnchor.y - height);
+    graphics.lineTo(localAnchor.x, localAnchor.y - height + 5);
+    graphics.lineTo(localAnchor.x - 9, localAnchor.y - height);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+  }
+
+  private drawPlacementPreviewOverlay(
+    graphics: Phaser.GameObjects.Graphics,
+    evaluation: PlacementEvaluation,
+  ): void {
+    for (const cellEval of evaluation.cells) {
+      const [top, right, bottom, left] = getTileDiamond(cellEval.cell);
+      const center = gridToWorld(cellEval.cell);
+
+      if (cellEval.valid) {
+        graphics.fillStyle(0x2c6e63, 0.26);
+        graphics.lineStyle(2, 0x263a31, 0.95);
+      } else {
+        graphics.fillStyle(0xa83e2b, 0.34);
+        graphics.lineStyle(2.2, 0x7d2316, 0.95);
+      }
+
+      graphics.beginPath();
+      graphics.moveTo(top.x, top.y);
+      graphics.lineTo(right.x, right.y);
+      graphics.lineTo(bottom.x, bottom.y);
+      graphics.lineTo(left.x, left.y);
+      graphics.closePath();
+      graphics.fillPath();
+      graphics.strokePath();
+
+      if (!cellEval.valid) {
+        graphics.lineStyle(2.5, 0x7d2316, 0.95);
+        graphics.beginPath();
+        graphics.moveTo(center.x - 14, center.y - 7);
+        graphics.lineTo(center.x + 14, center.y + 7);
+        graphics.moveTo(center.x + 14, center.y - 7);
+        graphics.lineTo(center.x - 14, center.y + 7);
+        graphics.strokePath();
+      }
+    }
+
+    this.drawNeutralPlaceholderBuilding(
+      graphics,
+      evaluation.footprint,
+      PLACEHOLDER_BUILDING_SPEC.visualHeight,
+      { x: 0, y: 0 },
+      evaluation.valid ? 0.52 : 0.25,
+      !evaluation.valid,
+    );
+
+    const anchorWorld = gridToWorld(evaluation.anchor);
+    if (evaluation.valid) {
+      this.drawFootprintOutline(graphics, evaluation.footprint, 0x263a31, 1, 3.5);
+      this.drawFootprintOutline(graphics, evaluation.footprint, 0xfbf9f3, 0.95, 1.5);
+      const [north, east, south, west] = this.getFootprintCorners(evaluation.footprint);
+      graphics.lineStyle(2, 0x263a31, 1);
+      graphics.strokeCircle(north.x, north.y, 3.5);
+      graphics.strokeCircle(east.x, east.y, 3.5);
+      graphics.strokeCircle(south.x, south.y, 3.5);
+      graphics.strokeCircle(west.x, west.y, 3.5);
+
+      graphics.fillStyle(0xfbf9f3, 0.95);
+      graphics.lineStyle(2, 0x263a31, 1);
+      graphics.beginPath();
+      graphics.moveTo(anchorWorld.x, anchorWorld.y - 7);
+      graphics.lineTo(anchorWorld.x + 12, anchorWorld.y);
+      graphics.lineTo(anchorWorld.x, anchorWorld.y + 7);
+      graphics.lineTo(anchorWorld.x - 12, anchorWorld.y);
+      graphics.closePath();
+      graphics.fillPath();
+      graphics.strokePath();
+    } else {
+      this.drawFootprintOutline(graphics, evaluation.footprint, 0x7d2316, 1, 3.5);
+      this.drawFootprintOutline(graphics, evaluation.footprint, 0xfbf9f3, 0.9, 1.5);
+      graphics.lineStyle(3, 0x7d2316, 1);
+      graphics.beginPath();
+      graphics.moveTo(anchorWorld.x - 12, anchorWorld.y - 6);
+      graphics.lineTo(anchorWorld.x + 12, anchorWorld.y + 6);
+      graphics.moveTo(anchorWorld.x + 12, anchorWorld.y - 6);
+      graphics.lineTo(anchorWorld.x - 12, anchorWorld.y + 6);
+      graphics.strokePath();
+    }
+  }
+
   private redrawOverlay(): void {
     const graphics = this.overlayGraphics;
     if (!graphics) return;
@@ -1211,6 +1632,17 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.strokeEllipse(targetWorld.x, targetWorld.y, 34, 17);
     }
 
+    const { mode, placedBuildings } = this.simulation.buildingPlacement;
+    if (mode.active && mode.candidateOrigin !== null) {
+      const evaluation = evaluateBuildingPlacement(
+        this.map,
+        this.simulation,
+        mode.candidateOrigin,
+      );
+      this.drawPlacementPreviewOverlay(graphics, evaluation);
+      return;
+    }
+
     if (this.hoveredCell && !cellsEqual(this.hoveredCell, this.selectedCell)) {
       const [top, right, bottom, left] = getTileDiamond(this.hoveredCell);
       graphics.fillStyle(0xfbf9f3, 0.22);
@@ -1231,6 +1663,20 @@ export class IsometricMapScene extends Phaser.Scene {
       (selectedProp.footprint.cols > 1 || selectedProp.footprint.rows > 1)
     ) {
       this.drawFootprintOutline(graphics, selectedProp.footprint, 0x76553d, 0.9, 2.5);
+    }
+
+    const selectedPlacedBuilding = getPlacedBuildingAtCell(
+      placedBuildings,
+      this.selectedCell,
+    );
+    if (selectedPlacedBuilding) {
+      this.drawFootprintOutline(
+        graphics,
+        selectedPlacedBuilding.footprint,
+        0x4b555c,
+        0.9,
+        2.5,
+      );
     }
 
     // Selected tile: high-contrast double outline + corner ticks + center reticle (non-color cues)

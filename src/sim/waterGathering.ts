@@ -16,6 +16,10 @@ import {
   validateWalkablePath,
   type VillagerState,
 } from './villagerMovement';
+import {
+  createInitialBuildingPlacementState,
+  type BuildingPlacementState,
+} from './buildingPlacement';
 
 /** Identifier of the central village well prop on the sample map. */
 export const WELL_PROP_ID = 'village-well';
@@ -91,6 +95,7 @@ export interface VillageSimulationState {
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
   readonly workTicksRequired: number;
+  readonly buildingPlacement: BuildingPlacementState;
 }
 
 export interface CreateVillageVillagerOptions {
@@ -540,6 +545,7 @@ export function createVillageSimulation(
     wellCell,
     wellWorkCells,
     workTicksRequired,
+    buildingPlacement: createInitialBuildingPlacementState(),
   };
 }
 

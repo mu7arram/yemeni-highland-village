@@ -205,6 +205,33 @@ function getVillagerGraphics(scene: IsometricMapScene, villagerId: string): Mock
   return found;
 }
 
+function getOverlayGraphics(scene: IsometricMapScene): MockGraphics {
+  const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
+    .createdGraphics;
+  const found = graphicsList.find((item) => item.name === 'map-overlay');
+  if (!found) {
+    throw new Error('Expected map-overlay graphics object to be created.');
+  }
+  return found;
+}
+
+function getPlacedBuildingGraphics(
+  scene: IsometricMapScene,
+  buildingId: string,
+): MockGraphics {
+  const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
+    .createdGraphics;
+  const found = graphicsList.find(
+    (item) => item.name === `placed-building-${buildingId}`,
+  );
+  if (!found) {
+    throw new Error(
+      `Expected placed-building-${buildingId} graphics object to be created.`,
+    );
+  }
+  return found;
+}
+
 describe('IsometricMapScene multi-villager and concurrent water-gathering integration', () => {
   it('grounds all three villager visuals at distinct anchors and updates positions/depths independently', () => {
     const map = createSampleMap();
@@ -437,5 +464,188 @@ describe('IsometricMapScene multi-villager and concurrent water-gathering integr
     expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
       'walking-route',
     );
+  });
+});
+
+describe('IsometricMapScene placeholder building placement integration', () => {
+  it('previews valid/invalid footprints, rejects invalid sites, places grounded 2x2 buildings on click/confirm, and ignores dragged or canceled pointers', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+
+    scene.create();
+    const overlay = getOverlayGraphics(scene);
+
+    const cam = (
+      scene as unknown as {
+        cameras: {
+          main: {
+            scrollX: number;
+            scrollY: number;
+            zoom: number;
+            width: number;
+            height: number;
+          };
+        };
+      }
+    ).cameras.main;
+
+    const inputEmitter = (
+      scene as unknown as {
+        input: { emit: (event: string, ...args: unknown[]) => void };
+      }
+    ).input;
+
+    const toScreen = (col: number, row: number) =>
+      gridToScreen(
+        { col, row },
+        {
+          scrollX: cam.scrollX,
+          scrollY: cam.scrollY,
+          zoom: cam.zoom,
+          viewportWidth: cam.width,
+          viewportHeight: cam.height,
+        },
+      );
+
+    // Selecting a villager then entering placement mode clears villager selection
+    scene.selectVillager('villager-1');
+    expect(snapshots[snapshots.length - 1].selectedVillagerId).toBe('villager-1');
+
+    scene.enterPlacementMode({ col: 7, row: 7 });
+    let latest = snapshots[snapshots.length - 1];
+    expect(latest.placementActive).toBe(true);
+    expect(latest.selectedVillagerId).toBeNull();
+    expect(latest.placementPreview?.valid).toBe(false);
+    expect(latest.placementPreview?.primaryReason).toBe('village-path');
+
+    // Invalid preview draws warning color (0x7d2316) on overlay
+    expect(
+      overlay.calls.some(
+        (call) => call.method === 'lineStyle' && call.args[1] === 0x7d2316,
+      ),
+    ).toBe(true);
+
+    // Click on invalid well work spot (6, 7) -> rejected cleanly, mode remains active
+    const invalidScreen = toScreen(6, 7);
+    inputEmitter.emit('pointerdown', {
+      id: 1,
+      x: invalidScreen.x,
+      y: invalidScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 1,
+      x: invalidScreen.x,
+      y: invalidScreen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.placementActive).toBe(true);
+    expect(latest.placedBuildings).toHaveLength(0);
+    expect(latest.lastPlacementFeedback?.outcome).toBe('rejected');
+    expect(latest.lastPlacementFeedback?.message).toMatch(/well work position/i);
+
+    // Hover over valid site (10, 8) updates candidate preview to valid
+    const validScreen = toScreen(10, 8);
+    inputEmitter.emit('pointermove', {
+      id: 0,
+      x: validScreen.x,
+      y: validScreen.y,
+      isDown: false,
+      wasTouch: false,
+    });
+
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.placementPreview?.origin).toEqual({ col: 10, row: 8 });
+    expect(latest.placementPreview?.valid).toBe(true);
+
+    // Dragging > DRAG_THRESHOLD_PX pans without placing
+    inputEmitter.emit('pointerdown', {
+      id: 2,
+      x: validScreen.x,
+      y: validScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointermove', {
+      id: 2,
+      x: validScreen.x + 25,
+      y: validScreen.y,
+      isDown: true,
+      wasTouch: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 2,
+      x: validScreen.x + 25,
+      y: validScreen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+    expect(snapshots[snapshots.length - 1].placedBuildings).toHaveLength(0);
+
+    // Canceled touch pointer does not place
+    const afterDragScreen = toScreen(10, 8);
+    inputEmitter.emit('pointerdown', {
+      id: 3,
+      x: afterDragScreen.x,
+      y: afterDragScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 3,
+      x: afterDragScreen.x,
+      y: afterDragScreen.y,
+      isDown: false,
+      wasCanceled: true,
+    });
+    expect(snapshots[snapshots.length - 1].placedBuildings).toHaveLength(0);
+
+    // Clean click at valid site (10, 8) places placeholder-building-1 anchored & depth-sorted
+    inputEmitter.emit('pointerdown', {
+      id: 4,
+      x: afterDragScreen.x,
+      y: afterDragScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 4,
+      x: afterDragScreen.x,
+      y: afterDragScreen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.placementActive).toBe(false);
+    expect(latest.placedBuildings).toHaveLength(1);
+    expect(latest.lastPlacementFeedback?.outcome).toBe('placed');
+
+    const placedVisual = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
+    const expectedAnchorWorld = getFootprintAnchorWorld({
+      col: 10,
+      row: 8,
+      cols: 2,
+      rows: 2,
+    });
+    expect({ x: placedVisual.x, y: placedVisual.y }).toEqual(expectedAnchorWorld);
+    expect(placedVisual.depth).toBe(getDepthKey(expectedAnchorWorld, 1));
+
+    // Overlapping placement attempt at (11, 8) is rejected cleanly
+    scene.enterPlacementMode({ col: 11, row: 8 });
+    const overlapConfirm = scene.confirmPlacement();
+    expect(overlapConfirm.ok).toBe(false);
+    expect(overlapConfirm.reasons).toContain('occupied-building');
+    expect(snapshots[snapshots.length - 1].placedBuildings).toHaveLength(1);
+
+    // Exiting placement mode clears active preview cleanly
+    scene.exitPlacementMode();
+    expect(snapshots[snapshots.length - 1].placementActive).toBe(false);
+    expect(snapshots[snapshots.length - 1].placementPreview).toBeNull();
   });
 });
