@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createSampleMap } from '../world/sampleMap';
 import { serializeVillageSimulation } from '../sim/villageSave';
 import { createVillageSimulation } from '../sim/waterGathering';
@@ -13,6 +13,7 @@ interface MockIdbBehavior {
   readonly throwOnOpen?: boolean;
   readonly openError?: boolean;
   readonly openBlocked?: boolean;
+  readonly openBlockedThenSuccess?: boolean;
   readonly writeError?: Error | DOMException;
   readonly readError?: Error | DOMException;
 }
@@ -20,9 +21,11 @@ interface MockIdbBehavior {
 function createMockIdbFactory(behavior: MockIdbBehavior = {}): {
   readonly factory: IDBFactory;
   readonly storage: Map<string, unknown>;
+  readonly closeSpy: ReturnType<typeof vi.fn>;
 } {
   const storage = new Map<string, unknown>();
   const objectStores = new Set<string>();
+  const closeSpy = vi.fn();
 
   const mockDb = {
     objectStoreNames: {
@@ -33,7 +36,7 @@ function createMockIdbFactory(behavior: MockIdbBehavior = {}): {
       return {} as IDBObjectStore;
     },
     onversionchange: null as ((event: IDBVersionChangeEvent) => void) | null,
-    close: () => {},
+    close: closeSpy,
     transaction: () => {
       const tx: {
         error: DOMException | null;
@@ -116,6 +119,13 @@ function createMockIdbFactory(behavior: MockIdbBehavior = {}): {
       };
 
       queueMicrotask(() => {
+        if (behavior.openBlockedThenSuccess) {
+          openReq.onblocked?.();
+          queueMicrotask(() => {
+            openReq.onsuccess?.();
+          });
+          return;
+        }
         if (behavior.openBlocked) {
           openReq.onblocked?.();
           return;
@@ -138,6 +148,7 @@ function createMockIdbFactory(behavior: MockIdbBehavior = {}): {
   return {
     factory: factory as unknown as IDBFactory,
     storage,
+    closeSpy,
   };
 }
 
@@ -228,5 +239,22 @@ describe('villageSaveStore IndexedDB adapter', () => {
     if (!readRes.ok) {
       expect(readRes.code).toBe('read-failed');
     }
+  });
+
+  it('closes a late database connection when onsuccess fires after onblocked', async () => {
+    const { factory, closeSpy } = createMockIdbFactory({
+      openBlockedThenSuccess: true,
+    });
+    const store = createIndexedDbVillageSaveStore(factory);
+
+    const res = await store.loadRaw();
+    expect(res.ok).toBe(false);
+    if (!res.ok) {
+      expect(res.code).toBe('open-failed');
+    }
+
+    // Flush the queued late onsuccess microtask
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    expect(closeSpy).toHaveBeenCalledTimes(1);
   });
 });

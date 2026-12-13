@@ -112,6 +112,10 @@ function openSaveDatabase(
 
     request.onsuccess = () => {
       const db = request.result;
+      if (settled) {
+        closeDatabaseSafely(db);
+        return;
+      }
       db.onversionchange = () => {
         closeDatabaseSafely(db);
       };
