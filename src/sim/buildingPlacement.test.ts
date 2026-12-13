@@ -116,6 +116,16 @@ describe('placeholder building placement simulation', () => {
     const v1RouteOverlap = evaluateBuildingPlacement(map, sim, { col: 4, row: 8 });
     expect(v1RouteOverlap.valid).toBe(false);
     expect(v1RouteOverlap.primaryReason).toBe('villager-route');
+
+    // Covers the single-capacity stone work position at (14, 2)
+    const stoneWorkSpot = evaluateBuildingPlacement(map, sim, { col: 13, row: 2 });
+    expect(stoneWorkSpot.valid).toBe(false);
+    expect(stoneWorkSpot.primaryReason).toBe('stone-work-position');
+
+    // Interferes with authored stone-gathering connector cells at (9, 3)-(10, 3)
+    const stoneConnectorOverlap = evaluateBuildingPlacement(map, sim, { col: 9, row: 2 });
+    expect(stoneConnectorOverlap.valid).toBe(false);
+    expect(stoneConnectorOverlap.primaryReason).toBe('villager-route');
   });
 
   it('supports entering/exiting placement mode, confirming valid placements, and rejecting overlapping buildings', () => {

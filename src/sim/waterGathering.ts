@@ -20,6 +20,21 @@ import {
   createInitialBuildingPlacementState,
   type BuildingPlacementState,
 } from './buildingPlacement';
+import {
+  DEFAULT_STONE_GATHER_TICKS,
+  DEFAULT_STONE_WORK_CELL,
+  STONE_PROP_ID,
+  findStoneProp,
+  isStoneAdjacentWorkCell,
+} from './stoneGathering';
+
+export {
+  DEFAULT_STONE_GATHER_TICKS,
+  DEFAULT_STONE_WORK_CELL,
+  STONE_PROP_ID,
+  findStoneProp,
+  isStoneAdjacentWorkCell,
+};
 
 /** Identifier of the central village well prop on the sample map. */
 export const WELL_PROP_ID = 'village-well';
@@ -40,15 +55,20 @@ export type VillagerActivity =
   | 'walking-route'
   | 'moving-to-well'
   | 'gathering-water'
+  | 'moving-to-stone'
+  | 'gathering-stone'
   | 'returning-to-route';
 
 export type GatherWaterTaskPhase = 'moving-to-well' | 'gathering';
+export type GatherStoneTaskPhase = 'moving-to-stone' | 'gathering';
 
-export interface WellWorkConnector {
+export interface WorkConnector {
   readonly workCell: GridCell;
   readonly path: readonly GridCell[];
   readonly routeIndex: number;
 }
+
+export type WellWorkConnector = WorkConnector;
 
 export interface ReturnRouteState {
   readonly route: readonly GridCell[];
@@ -56,6 +76,7 @@ export interface ReturnRouteState {
   readonly segmentTick: number;
   readonly resumeRouteIndex: number;
   readonly fromWorkCell: GridCell;
+  readonly taskKind: 'gather-water' | 'gather-stone';
 }
 
 export interface GatherWaterTask {
@@ -73,8 +94,26 @@ export interface GatherWaterTask {
   readonly resumeRouteIndex: number;
 }
 
+export interface GatherStoneTask {
+  readonly kind: 'gather-stone';
+  readonly targetPropId: string;
+  readonly targetCell: GridCell;
+  readonly workCell: GridCell;
+  readonly route: readonly GridCell[];
+  readonly routeIndex: number;
+  readonly segmentTick: number;
+  readonly phase: GatherStoneTaskPhase;
+  readonly workTicksElapsed: number;
+  readonly workTicksRequired: number;
+  readonly returnRoute: readonly GridCell[];
+  readonly resumeRouteIndex: number;
+}
+
+export type VillagerTask = GatherWaterTask | GatherStoneTask;
+
 export interface VillageResources {
   readonly water: number;
+  readonly stone: number;
 }
 
 export interface VillageVillagerState {
@@ -82,19 +121,25 @@ export interface VillageVillagerState {
   readonly label: string;
   readonly villager: VillagerState;
   readonly activity: VillagerActivity;
-  readonly activeTask: GatherWaterTask | null;
+  readonly activeTask: VillagerTask | null;
   readonly returnState: ReturnRouteState | null;
   readonly wellWorkConnectors: readonly WellWorkConnector[];
+  readonly stoneWorkConnector: WorkConnector | null;
 }
 
 export interface VillageSimulationState {
   readonly villagers: readonly VillageVillagerState[];
   readonly resources: VillageResources;
   readonly completedWaterTasks: number;
+  readonly completedStoneTasks: number;
   readonly wellPropId: string;
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
   readonly workTicksRequired: number;
+  readonly stonePropId: string;
+  readonly stoneCell: GridCell;
+  readonly stoneWorkCell: GridCell;
+  readonly stoneWorkTicksRequired: number;
   readonly buildingPlacement: BuildingPlacementState;
 }
 
@@ -103,6 +148,7 @@ export interface CreateVillageVillagerOptions {
   readonly label: string;
   readonly route: readonly GridCell[];
   readonly wellWorkConnectors: readonly (readonly GridCell[])[];
+  readonly stoneWorkConnector?: readonly GridCell[];
   readonly ticksPerCell?: number;
 }
 
@@ -112,12 +158,16 @@ export interface CreateVillageSimulationOptions {
   readonly wellPropId?: string;
   readonly wellWorkCells?: readonly GridCell[];
   readonly workTicksRequired?: number;
+  readonly stonePropId?: string;
+  readonly stoneWorkCell?: GridCell;
+  readonly stoneWorkTicksRequired?: number;
 }
 
 export type TaskAssignmentFailureReason =
   | 'villager-not-found'
   | 'task-already-active'
   | 'well-not-found'
+  | 'stone-source-not-found'
   | 'no-available-work-cell'
   | 'invalid-work-cell'
   | 'invalid-work-route';
@@ -172,6 +222,21 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
         { col: 7, row: 6 },
       ],
     ],
+    stoneWorkConnector: [
+      { col: 5, row: 5 },
+      { col: 6, row: 5 },
+      { col: 7, row: 5 },
+      { col: 7, row: 4 },
+      { col: 7, row: 3 },
+      { col: 8, row: 3 },
+      { col: 9, row: 3 },
+      { col: 10, row: 3 },
+      { col: 11, row: 3 },
+      { col: 12, row: 3 },
+      { col: 13, row: 3 },
+      { col: 14, row: 3 },
+      { col: 14, row: 2 },
+    ],
   },
   {
     id: 'villager-2',
@@ -196,6 +261,18 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
         { col: 7, row: 7 },
         { col: 6, row: 7 },
       ],
+    ],
+    stoneWorkConnector: [
+      { col: 8, row: 5 },
+      { col: 8, row: 4 },
+      { col: 8, row: 3 },
+      { col: 9, row: 3 },
+      { col: 10, row: 3 },
+      { col: 11, row: 3 },
+      { col: 12, row: 3 },
+      { col: 13, row: 3 },
+      { col: 14, row: 3 },
+      { col: 14, row: 2 },
     ],
   },
   {
@@ -223,6 +300,22 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
         { col: 7, row: 7 },
         { col: 7, row: 6 },
       ],
+    ],
+    stoneWorkConnector: [
+      { col: 7, row: 8 },
+      { col: 7, row: 7 },
+      { col: 7, row: 6 },
+      { col: 7, row: 5 },
+      { col: 7, row: 4 },
+      { col: 7, row: 3 },
+      { col: 8, row: 3 },
+      { col: 9, row: 3 },
+      { col: 10, row: 3 },
+      { col: 11, row: 3 },
+      { col: 12, row: 3 },
+      { col: 13, row: 3 },
+      { col: 14, row: 3 },
+      { col: 14, row: 2 },
     ],
   },
 ];
@@ -375,18 +468,18 @@ export function getVillagerById(
   return state.villagers.find((entry) => entry.id === villagerId) ?? null;
 }
 
-/** Returns the well work cells currently reserved by active villager tasks. */
+/** Returns the well work cells currently reserved by active water-gathering villager tasks. */
 export function getOccupiedWellWorkCells(state: VillageSimulationState): GridCell[] {
   const occupied: GridCell[] = [];
   for (const entry of state.villagers) {
-    if (entry.activeTask) {
+    if (entry.activeTask?.kind === 'gather-water') {
       occupied.push(cloneCell(entry.activeTask.workCell));
     }
   }
   return occupied;
 }
 
-/** Returns valid well-adjacent work cells not currently reserved by any villager task. */
+/** Returns valid well-adjacent work cells not currently reserved by any water-gathering task. */
 export function getAvailableWellWorkCells(
   map: SampleMap,
   state: VillageSimulationState,
@@ -401,7 +494,56 @@ export function getAvailableWellWorkCells(
     .map(cloneCell);
 }
 
-/** Creates the initial deterministic simulation state for the villager group and village well. */
+/**
+ * Returns the stone work cells currently reserved by active stone-gathering tasks,
+ * by villagers still returning along the stone connector to their idle route, or
+ * by any villager still occupying the stone work cell (e.g. after switching tasks).
+ */
+export function getOccupiedStoneWorkCells(state: VillageSimulationState): GridCell[] {
+  const occupied: GridCell[] = [];
+  const seenKeys = new Set<string>();
+  const addOccupied = (cell: GridCell) => {
+    const key = cellKey(cell);
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      occupied.push(cloneCell(cell));
+    }
+  };
+
+  for (const entry of state.villagers) {
+    if (entry.activeTask?.kind === 'gather-stone') {
+      addOccupied(entry.activeTask.workCell);
+    } else if (entry.returnState?.taskKind === 'gather-stone') {
+      addOccupied(entry.returnState.fromWorkCell);
+    } else if (cellsEqual(entry.villager.currentCell, state.stoneWorkCell)) {
+      addOccupied(state.stoneWorkCell);
+    }
+  }
+  return occupied;
+}
+
+/** Returns the stone work cell if valid and unoccupied, or an empty array while occupied. */
+export function getAvailableStoneWorkCells(
+  map: SampleMap,
+  state: VillageSimulationState,
+): GridCell[] {
+  if (!isStoneAdjacentWorkCell(map, state.stoneCell, state.stoneWorkCell)) {
+    return [];
+  }
+  return getOccupiedStoneWorkCells(state).length === 0
+    ? [cloneCell(state.stoneWorkCell)]
+    : [];
+}
+
+/** Returns true when the single stone work position is valid and unoccupied. */
+export function isStoneWorkCellAvailable(
+  map: SampleMap,
+  state: VillageSimulationState,
+): boolean {
+  return getAvailableStoneWorkCells(map, state).length > 0;
+}
+
+/** Creates the initial deterministic simulation state for the villager group, well, and stone source. */
 export function createVillageSimulation(
   map: SampleMap,
   options: CreateVillageSimulationOptions = {},
@@ -409,12 +551,21 @@ export function createVillageSimulation(
   const wellPropId = options.wellPropId ?? WELL_PROP_ID;
   const rawWorkCells = options.wellWorkCells ?? DEFAULT_WELL_WORK_CELLS;
   const workTicksRequired = options.workTicksRequired ?? DEFAULT_WATER_GATHER_TICKS;
+  const stonePropId = options.stonePropId ?? STONE_PROP_ID;
+  const rawStoneWorkCell = options.stoneWorkCell ?? DEFAULT_STONE_WORK_CELL;
+  const stoneWorkTicksRequired =
+    options.stoneWorkTicksRequired ?? DEFAULT_STONE_GATHER_TICKS;
   const defaultTicksPerCell = options.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
   const rawVillagers = options.villagers ?? DEFAULT_VILLAGER_SPECS;
 
   if (!Number.isInteger(workTicksRequired) || workTicksRequired < 1) {
     throw new Error(
       `workTicksRequired must be a positive integer, got ${workTicksRequired}.`,
+    );
+  }
+  if (!Number.isInteger(stoneWorkTicksRequired) || stoneWorkTicksRequired < 1) {
+    throw new Error(
+      `stoneWorkTicksRequired must be a positive integer, got ${stoneWorkTicksRequired}.`,
     );
   }
 
@@ -427,6 +578,23 @@ export function createVillageSimulation(
     col: wellProp.footprint.col,
     row: wellProp.footprint.row,
   };
+
+  const stoneProp = findStoneProp(map, stonePropId);
+  if (!stoneProp) {
+    throw new Error(`Stone prop "${stonePropId}" was not found on the map.`);
+  }
+
+  const stoneCell: GridCell = {
+    col: stoneProp.footprint.col,
+    row: stoneProp.footprint.row,
+  };
+
+  if (!isStoneAdjacentWorkCell(map, stoneCell, rawStoneWorkCell)) {
+    throw new Error(
+      `Stone work cell (${rawStoneWorkCell.col}, ${rawStoneWorkCell.row}) must be walkable and cardinally adjacent to stone source (${stoneCell.col}, ${stoneCell.row}).`,
+    );
+  }
+  const stoneWorkCell = cloneCell(rawStoneWorkCell);
 
   if (rawWorkCells.length < 1) {
     throw new Error('At least one well-adjacent work cell is required.');
@@ -526,6 +694,38 @@ export function createVillageSimulation(
       throw new Error(`Villager "${trimmedId}" must define at least one well connector.`);
     }
 
+    let stoneWorkConnector: WorkConnector | null = null;
+    if (spec.stoneWorkConnector !== undefined) {
+      const rawStonePath = spec.stoneWorkConnector;
+      const stoneValidation = validateWalkablePath(map, rawStonePath);
+      if (!stoneValidation.valid) {
+        throw new Error(
+          `Invalid stone connector for villager "${trimmedId}": ${stoneValidation.issue.message}`,
+        );
+      }
+
+      const startCell = rawStonePath[0];
+      const endCell = rawStonePath[rawStonePath.length - 1];
+      const routeIndex = villager.route.findIndex((cell) => cellsEqual(cell, startCell));
+      if (routeIndex < 0) {
+        throw new Error(
+          `Stone connector start (${startCell.col}, ${startCell.row}) must lie on villager "${trimmedId}"'s route.`,
+        );
+      }
+
+      if (!cellsEqual(endCell, stoneWorkCell)) {
+        throw new Error(
+          `Stone connector target (${endCell.col}, ${endCell.row}) for villager "${trimmedId}" must equal stoneWorkCell (${stoneWorkCell.col}, ${stoneWorkCell.row}).`,
+        );
+      }
+
+      stoneWorkConnector = {
+        workCell: cloneCell(endCell),
+        path: rawStonePath.map(cloneCell),
+        routeIndex,
+      };
+    }
+
     villagers.push({
       id: trimmedId,
       label: spec.label,
@@ -534,17 +734,23 @@ export function createVillageSimulation(
       activeTask: null,
       returnState: null,
       wellWorkConnectors: connectors,
+      stoneWorkConnector,
     });
   }
 
   return {
     villagers,
-    resources: { water: 0 },
+    resources: { water: 0, stone: 0 },
     completedWaterTasks: 0,
+    completedStoneTasks: 0,
     wellPropId,
     wellCell,
     wellWorkCells,
     workTicksRequired,
+    stonePropId,
+    stoneCell,
+    stoneWorkCell,
+    stoneWorkTicksRequired,
     buildingPlacement: createInitialBuildingPlacementState(),
   };
 }
@@ -645,11 +851,13 @@ export function assignGatherWaterTask(
 
   const entry = state.villagers[villagerIndex];
   if (entry.activeTask !== null) {
+    const activeLabel =
+      entry.activeTask.kind === 'gather-stone' ? 'gathering stone' : 'gathering water';
     return {
       ok: false,
       state,
       reason: 'task-already-active',
-      message: `${entry.label} is already gathering water.`,
+      message: `${entry.label} is already ${activeLabel}.`,
     };
   }
 
@@ -736,72 +944,15 @@ export function assignGatherWaterTask(
   }
 
   const { connector, built, returnRoute } = bestCandidate;
-  const workCell = cloneCell(connector.workCell);
-
-  let updatedEntry: VillageVillagerState;
-  if (built.route.length === 1) {
-    const facingWell = getCardinalDirectionBetween(workCell, wellCell);
-    updatedEntry = {
-      ...entry,
-      activity: 'gathering-water',
-      returnState: null,
-      villager: {
-        ...entry.villager,
-        position: cloneCell(workCell),
-        currentCell: workCell,
-        facing: facingWell,
-      },
-      activeTask: {
-        kind: 'gather-water',
-        targetPropId: state.wellPropId,
-        targetCell: wellCell,
-        workCell,
-        route: built.route,
-        routeIndex: 0,
-        segmentTick: 0,
-        phase: 'gathering',
-        workTicksElapsed: 0,
-        workTicksRequired: state.workTicksRequired,
-        returnRoute,
-        resumeRouteIndex: connector.routeIndex,
-      },
-    };
-  } else {
-    const from = built.route[0];
-    const to = built.route[1];
-    const position = interpolateSegmentPosition(
-      from,
-      to,
-      built.segmentTick,
-      entry.villager.ticksPerCell,
-    );
-
-    updatedEntry = {
-      ...entry,
-      activity: 'moving-to-well',
-      returnState: null,
-      villager: {
-        ...entry.villager,
-        position,
-        currentCell: roundToCell(position),
-        facing: getCardinalDirectionBetween(from, to),
-      },
-      activeTask: {
-        kind: 'gather-water',
-        targetPropId: state.wellPropId,
-        targetCell: wellCell,
-        workCell,
-        route: built.route,
-        routeIndex: 0,
-        segmentTick: built.segmentTick,
-        phase: 'moving-to-well',
-        workTicksElapsed: 0,
-        workTicksRequired: state.workTicksRequired,
-        returnRoute,
-        resumeRouteIndex: connector.routeIndex,
-      },
-    };
-  }
+  const updatedEntry = buildAssignedTaskEntry(entry, {
+    kind: 'gather-water',
+    targetPropId: state.wellPropId,
+    targetCell: wellCell,
+    connector,
+    built,
+    returnRoute,
+    workTicksRequired: state.workTicksRequired,
+  });
 
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
@@ -816,12 +967,234 @@ export function assignGatherWaterTask(
   };
 }
 
-/** Returns normalized task completion progress in `[0, 1]` while gathering water. */
-export function getGatherWaterProgress(task: GatherWaterTask | null): number {
+function buildAssignedTaskEntry(
+  entry: VillageVillagerState,
+  options: {
+    readonly kind: 'gather-water' | 'gather-stone';
+    readonly targetPropId: string;
+    readonly targetCell: GridCell;
+    readonly connector: WorkConnector;
+    readonly built: BuiltWorkRoute;
+    readonly returnRoute: readonly GridCell[];
+    readonly workTicksRequired: number;
+  },
+): VillageVillagerState {
+  const workCell = cloneCell(options.connector.workCell);
+  const targetCell = cloneCell(options.targetCell);
+  const isStone = options.kind === 'gather-stone';
+  const gatheringActivity: VillagerActivity = isStone
+    ? 'gathering-stone'
+    : 'gathering-water';
+  const movingActivity: VillagerActivity = isStone
+    ? 'moving-to-stone'
+    : 'moving-to-well';
+
+  const makeTask = (
+    phase: 'gathering' | 'moving-to-well' | 'moving-to-stone',
+    segmentTick: number,
+  ): VillagerTask => {
+    if (isStone) {
+      return {
+        kind: 'gather-stone',
+        targetPropId: options.targetPropId,
+        targetCell,
+        workCell,
+        route: options.built.route,
+        routeIndex: 0,
+        segmentTick,
+        phase: phase === 'gathering' ? 'gathering' : 'moving-to-stone',
+        workTicksElapsed: 0,
+        workTicksRequired: options.workTicksRequired,
+        returnRoute: options.returnRoute,
+        resumeRouteIndex: options.connector.routeIndex,
+      };
+    }
+    return {
+      kind: 'gather-water',
+      targetPropId: options.targetPropId,
+      targetCell,
+      workCell,
+      route: options.built.route,
+      routeIndex: 0,
+      segmentTick,
+      phase: phase === 'gathering' ? 'gathering' : 'moving-to-well',
+      workTicksElapsed: 0,
+      workTicksRequired: options.workTicksRequired,
+      returnRoute: options.returnRoute,
+      resumeRouteIndex: options.connector.routeIndex,
+    };
+  };
+
+  if (options.built.route.length === 1) {
+    return {
+      ...entry,
+      activity: gatheringActivity,
+      returnState: null,
+      villager: {
+        ...entry.villager,
+        position: cloneCell(workCell),
+        currentCell: workCell,
+        facing: getCardinalDirectionBetween(workCell, targetCell),
+      },
+      activeTask: makeTask('gathering', 0),
+    };
+  }
+
+  const from = options.built.route[0];
+  const to = options.built.route[1];
+  const position = interpolateSegmentPosition(
+    from,
+    to,
+    options.built.segmentTick,
+    entry.villager.ticksPerCell,
+  );
+
+  return {
+    ...entry,
+    activity: movingActivity,
+    returnState: null,
+    villager: {
+      ...entry.villager,
+      position,
+      currentCell: roundToCell(position),
+      facing: getCardinalDirectionBetween(from, to),
+    },
+    activeTask: makeTask(
+      isStone ? 'moving-to-stone' : 'moving-to-well',
+      options.built.segmentTick,
+    ),
+  };
+}
+
+/** Assigns a one-shot "gather stone" task to the selected villager at the single boulder work spot. */
+export function assignGatherStoneTask(
+  map: SampleMap,
+  state: VillageSimulationState,
+  villagerId: string,
+): AssignTaskResult {
+  const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
+  if (villagerIndex < 0) {
+    return {
+      ok: false,
+      state,
+      reason: 'villager-not-found',
+      message: `Villager "${villagerId}" was not found.`,
+    };
+  }
+
+  const entry = state.villagers[villagerIndex];
+  if (entry.activeTask !== null) {
+    const activeLabel =
+      entry.activeTask.kind === 'gather-stone' ? 'gathering stone' : 'gathering water';
+    return {
+      ok: false,
+      state,
+      reason: 'task-already-active',
+      message: `${entry.label} is already ${activeLabel}.`,
+    };
+  }
+
+  const stoneProp = findStoneProp(map, state.stonePropId);
+  if (!stoneProp) {
+    return {
+      ok: false,
+      state,
+      reason: 'stone-source-not-found',
+      message: 'Limestone boulder could not be found on the map.',
+    };
+  }
+
+  const stoneCell: GridCell = {
+    col: stoneProp.footprint.col,
+    row: stoneProp.footprint.row,
+  };
+
+  if (!isStoneAdjacentWorkCell(map, stoneCell, state.stoneWorkCell)) {
+    return {
+      ok: false,
+      state,
+      reason: 'invalid-work-cell',
+      message:
+        'No valid walkable work position is adjacent to the limestone boulder.',
+    };
+  }
+
+  if (getOccupiedStoneWorkCells(state).length > 0) {
+    return {
+      ok: false,
+      state,
+      reason: 'no-available-work-cell',
+      message: 'The limestone boulder work position is currently occupied.',
+    };
+  }
+
+  const connector = entry.stoneWorkConnector;
+  if (!connector || !cellsEqual(connector.workCell, state.stoneWorkCell)) {
+    return {
+      ok: false,
+      state,
+      reason: 'invalid-work-route',
+      message: `No validated walkable route reaches the limestone boulder work position for ${entry.label}.`,
+    };
+  }
+
+  const built = buildValidatedRouteToWorkCell(map, entry, connector);
+  const returnRoute = [...connector.path].reverse().map(cloneCell);
+  const returnValidation = validateWalkablePath(map, returnRoute);
+  if (!built || !returnValidation.valid) {
+    return {
+      ok: false,
+      state,
+      reason: 'invalid-work-route',
+      message: `No validated walkable route reaches the limestone boulder work position for ${entry.label}.`,
+    };
+  }
+
+  const updatedEntry = buildAssignedTaskEntry(entry, {
+    kind: 'gather-stone',
+    targetPropId: state.stonePropId,
+    targetCell: stoneCell,
+    connector,
+    built,
+    returnRoute,
+    workTicksRequired: state.stoneWorkTicksRequired,
+  });
+
+  const nextVillagers = state.villagers.map((item, idx) =>
+    idx === villagerIndex ? updatedEntry : item,
+  );
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      villagers: nextVillagers,
+    },
+  };
+}
+
+/** Returns normalized task completion progress in `[0, 1]` while gathering at a work position. */
+export function getTaskProgress(task: VillagerTask | null): number {
   if (!task || task.phase !== 'gathering') {
     return 0;
   }
   return Math.min(1, task.workTicksElapsed / task.workTicksRequired);
+}
+
+/** Returns normalized task completion progress in `[0, 1]` while gathering water. */
+export function getGatherWaterProgress(task: VillagerTask | null): number {
+  if (!task || task.kind !== 'gather-water') {
+    return 0;
+  }
+  return getTaskProgress(task);
+}
+
+/** Returns normalized task completion progress in `[0, 1]` while gathering stone. */
+export function getGatherStoneProgress(task: VillagerTask | null): number {
+  if (!task || task.kind !== 'gather-stone') {
+    return 0;
+  }
+  return getTaskProgress(task);
 }
 
 function resumeIdleRouteEntry(
@@ -857,10 +1230,19 @@ function resumeIdleRouteEntry(
 function advanceVillagerEntryTick(entry: VillageVillagerState): {
   readonly entry: VillageVillagerState;
   readonly completedWater: number;
+  readonly completedStone: number;
 } {
   const task = entry.activeTask;
   if (task) {
-    if (task.phase === 'moving-to-well') {
+    const isStone = task.kind === 'gather-stone';
+    const movingActivity: VillagerActivity = isStone
+      ? 'moving-to-stone'
+      : 'moving-to-well';
+    const gatheringActivity: VillagerActivity = isStone
+      ? 'gathering-stone'
+      : 'gathering-water';
+
+    if (task.phase !== 'gathering') {
       let nextRouteIndex = task.routeIndex;
       let nextSegmentTick = task.segmentTick + 1;
 
@@ -871,19 +1253,20 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 
       if (nextRouteIndex >= task.route.length - 1) {
         const workCell = cloneCell(task.workCell);
-        const facingWell = getCardinalDirectionBetween(workCell, task.targetCell);
+        const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
 
         return {
           completedWater: 0,
+          completedStone: 0,
           entry: {
             ...entry,
-            activity: 'gathering-water',
+            activity: gatheringActivity,
             villager: {
               ...entry.villager,
               tickCount: entry.villager.tickCount + 1,
               position: cloneCell(workCell),
               currentCell: workCell,
-              facing: facingWell,
+              facing: facingTarget,
             },
             activeTask: {
               ...task,
@@ -907,9 +1290,10 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 
       return {
         completedWater: 0,
+        completedStone: 0,
         entry: {
           ...entry,
-          activity: 'moving-to-well',
+          activity: movingActivity,
           villager: {
             ...entry.villager,
             tickCount: entry.villager.tickCount + 1,
@@ -929,9 +1313,13 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
     const nextWorkTicksElapsed = task.workTicksElapsed + 1;
     if (nextWorkTicksElapsed >= task.workTicksRequired) {
       const nextTickCount = entry.villager.tickCount + 1;
+      const completedWater = isStone ? 0 : 1;
+      const completedStone = isStone ? 1 : 0;
+
       if (task.returnRoute.length <= 1) {
         return {
-          completedWater: 1,
+          completedWater,
+          completedStone,
           entry: resumeIdleRouteEntry(entry, task.resumeRouteIndex, nextTickCount),
         };
       }
@@ -939,7 +1327,8 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
       const startCell = task.returnRoute[0];
       const nextCell = task.returnRoute[1];
       return {
-        completedWater: 1,
+        completedWater,
+        completedStone,
         entry: {
           ...entry,
           activity: 'returning-to-route',
@@ -950,6 +1339,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
             segmentTick: 0,
             resumeRouteIndex: task.resumeRouteIndex,
             fromWorkCell: cloneCell(task.workCell),
+            taskKind: task.kind,
           },
           villager: {
             ...entry.villager,
@@ -963,19 +1353,20 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
     }
 
     const workCell = cloneCell(task.workCell);
-    const facingWell = getCardinalDirectionBetween(workCell, task.targetCell);
+    const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
 
     return {
       completedWater: 0,
+      completedStone: 0,
       entry: {
         ...entry,
-        activity: 'gathering-water',
+        activity: gatheringActivity,
         villager: {
           ...entry.villager,
           tickCount: entry.villager.tickCount + 1,
           position: cloneCell(workCell),
           currentCell: workCell,
-          facing: facingWell,
+          facing: facingTarget,
         },
         activeTask: {
           ...task,
@@ -999,6 +1390,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
     if (nextRouteIndex >= returnState.route.length - 1) {
       return {
         completedWater: 0,
+        completedStone: 0,
         entry: resumeIdleRouteEntry(entry, returnState.resumeRouteIndex, nextTickCount),
       };
     }
@@ -1014,6 +1406,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 
     return {
       completedWater: 0,
+      completedStone: 0,
       entry: {
         ...entry,
         activity: 'returning-to-route',
@@ -1035,6 +1428,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 
   return {
     completedWater: 0,
+    completedStone: 0,
     entry: {
       ...entry,
       activity: 'walking-route',
@@ -1047,23 +1441,31 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 export function advanceVillageTick(
   state: VillageSimulationState,
 ): VillageSimulationState {
-  let completedThisTick = 0;
+  let completedWaterThisTick = 0;
+  let completedStoneThisTick = 0;
   const nextVillagers: VillageVillagerState[] = [];
 
   for (const entry of state.villagers) {
     const stepped = advanceVillagerEntryTick(entry);
-    completedThisTick += stepped.completedWater;
+    completedWaterThisTick += stepped.completedWater;
+    completedStoneThisTick += stepped.completedStone;
     nextVillagers.push(stepped.entry);
   }
+
+  const hasResourceGain =
+    completedWaterThisTick > 0 || completedStoneThisTick > 0;
 
   return {
     ...state,
     villagers: nextVillagers,
-    resources:
-      completedThisTick > 0
-        ? { water: state.resources.water + completedThisTick }
-        : state.resources,
-    completedWaterTasks: state.completedWaterTasks + completedThisTick,
+    resources: hasResourceGain
+      ? {
+          water: state.resources.water + completedWaterThisTick,
+          stone: state.resources.stone + completedStoneThisTick,
+        }
+      : state.resources,
+    completedWaterTasks: state.completedWaterTasks + completedWaterThisTick,
+    completedStoneTasks: state.completedStoneTasks + completedStoneThisTick,
   };
 }
 
