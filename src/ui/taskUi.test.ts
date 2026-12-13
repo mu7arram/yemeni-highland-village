@@ -190,6 +190,8 @@ function createSceneController(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    exportSave: (savedAt) => scene.exportSave(savedAt),
+    loadSave: (raw) => scene.loadSave(raw),
     destroy: () => {},
   };
 
@@ -404,5 +406,25 @@ describe('villager stone and water task UI integration', () => {
     expect(describeTaskTransition(prevSnap, doneSnap)).toMatch(
       /Construction complete!/i,
     );
+  });
+
+  it('suppresses task transition announcements when a saved village replaces sessionRevision', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { scene, controller } = createSceneController(snapshots, {
+      initialWater: 2,
+      initialStone: 4,
+    });
+    const saved = controller.exportSave('2026-12-13T18:10:00.000Z');
+
+    const freshSnapshots: MapSnapshot[] = [];
+    const fresh = createSceneController(freshSnapshots);
+    const beforeLoad = freshSnapshots[freshSnapshots.length - 1];
+    expect(fresh.controller.loadSave(saved).ok).toBe(true);
+    const afterLoad = freshSnapshots[freshSnapshots.length - 1];
+
+    expect(afterLoad.sessionRevision).toBe(beforeLoad.sessionRevision + 1);
+    expect(afterLoad.waterCount).toBe(2);
+    expect(describeTaskTransition(beforeLoad, afterLoad)).toBeNull();
+    void scene;
   });
 });

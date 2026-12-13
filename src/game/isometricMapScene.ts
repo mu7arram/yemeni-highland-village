@@ -41,6 +41,12 @@ import {
   type PlacementEvaluation,
 } from '../sim/buildingPlacement';
 import {
+  serializeVillageSimulation,
+  summarizeVillageSave,
+  validateAndHydrateVillageSave,
+  type VillageSaveV1,
+} from '../sim/villageSave';
+import {
   CONSTRUCTION_STONE_COST,
   advanceVillageSimulationElapsed,
   assignConstructBuildingTask,
@@ -62,6 +68,7 @@ import {
 } from '../sim/waterGathering';
 import type {
   ConstructionSiteSnapshot,
+  LoadSaveCommandResult,
   MapSnapshot,
   PanDirection,
   PlacementCommandResult,
@@ -159,6 +166,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private placementFeedbackSeq = 0;
   private lastPlacementFeedback: PlacementFeedbackSnapshot | null = null;
   private lastSnapshotKey: string | null = null;
+  private sessionRevision = 0;
 
   private readonly activePointers = new Map<number, ActivePointerState>();
   private dragState: DragState | null = null;
@@ -194,6 +202,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.placementFeedbackSeq = 0;
     this.lastPlacementFeedback = null;
     this.lastSnapshotKey = null;
+    this.sessionRevision = 0;
     this.input.addPointer(1);
 
     this.drawGroundLayer();
@@ -624,6 +633,76 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  exportSave(savedAt?: string): VillageSaveV1 {
+    return serializeVillageSimulation(this.map, this.simulation, savedAt);
+  }
+
+  loadSave(raw: unknown): LoadSaveCommandResult {
+    if (!this.sceneReady) {
+      return {
+        ok: false,
+        message: 'The village map is not ready yet. Try loading again in a moment.',
+        summary: null,
+      };
+    }
+
+    const parsed = validateAndHydrateVillageSave(
+      this.map,
+      raw,
+      this.simulationOptions,
+    );
+    if (!parsed.ok) {
+      return {
+        ok: false,
+        message: parsed.message,
+        summary: null,
+      };
+    }
+
+    this.simulation = parsed.state;
+    this.tickAccumulatorMs = 0;
+    this.selectedVillagerId = null;
+    this.hoveredCell = null;
+    this.selectedCell = DEFAULT_SELECTED_CELL;
+    this.lastPlacementFeedback = null;
+    this.sessionRevision += 1;
+    this.lastSnapshotKey = null;
+
+    for (const graphics of this.placedBuildingGraphics.values()) {
+      graphics.destroy();
+    }
+    this.placedBuildingGraphics.clear();
+    this.renderedBuildingKeys.clear();
+    this.syncPlacedBuildingVisuals();
+
+    const activeVillagerIds = new Set(this.simulation.villagers.map((entry) => entry.id));
+    for (const [id, graphics] of this.villagerGraphics.entries()) {
+      if (!activeVillagerIds.has(id)) {
+        graphics.destroy();
+        this.villagerGraphics.delete(id);
+      }
+    }
+    for (const entry of this.simulation.villagers) {
+      if (!this.villagerGraphics.has(entry.id)) {
+        const graphics = this.add.graphics();
+        graphics.setName(`villager-visual-${entry.id}`);
+        this.villagerGraphics.set(entry.id, graphics);
+      }
+    }
+    this.renderedVillagerKeys.clear();
+    this.syncVillagerVisuals();
+
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    const summary = summarizeVillageSave(parsed.save);
+    return {
+      ok: true,
+      message: `Loaded saved village (Water: ${summary.water}, Stone: ${summary.stone}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount}).`,
+      summary,
+    };
+  }
+
   private cleanup(): void {
     this.sceneReady = false;
     this.scale.off(Phaser.Scale.Events.RESIZE, this.handleScaleResize, this);
@@ -638,6 +717,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.lastPlacementFeedback = null;
     this.overlayGraphics = null;
     this.lastSnapshotKey = null;
+    this.sessionRevision = 0;
     this.tickAccumulatorMs = 0;
   }
 
@@ -930,7 +1010,7 @@ export class IsometricMapScene extends Phaser.Scene {
       ? `${mode.candidateOrigin.col},${mode.candidateOrigin.row}`
       : 'none';
     const feedbackKey = this.lastPlacementFeedback?.sequence ?? 0;
-    return `${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1017,6 +1097,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.lastSnapshotKey = this.getSnapshotDisplayKey();
 
     this.onSnapshot({
+      sessionRevision: this.sessionRevision,
       selectedCell: this.selectedCell,
       hoveredCell: this.hoveredCell,
       selectedVillagerId: this.selectedVillagerId,
@@ -1664,6 +1745,17 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   private syncPlacedBuildingVisuals(): void {
+    const activeIds = new Set(
+      this.simulation.buildingPlacement.placedBuildings.map((building) => building.id),
+    );
+    for (const [id, graphics] of this.placedBuildingGraphics.entries()) {
+      if (!activeIds.has(id)) {
+        graphics.destroy();
+        this.placedBuildingGraphics.delete(id);
+        this.renderedBuildingKeys.delete(id);
+      }
+    }
+
     for (const building of this.simulation.buildingPlacement.placedBuildings) {
       let graphics = this.placedBuildingGraphics.get(building.id);
       const anchorWorld = getFootprintAnchorWorld(building.footprint);

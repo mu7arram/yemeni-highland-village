@@ -182,6 +182,8 @@ function createSceneController(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    exportSave: (savedAt) => scene.exportSave(savedAt),
+    loadSave: (raw) => scene.loadSave(raw),
     destroy: () => {},
   };
 

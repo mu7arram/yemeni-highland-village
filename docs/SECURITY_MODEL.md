@@ -2,7 +2,7 @@
 
 ## Current system
 
-The application is a static browser foundation. There is no backend, account system, network API, analytics, or user save data yet.
+The application is a static browser app with browser-local IndexedDB save persistence (`yemeni-highland-village` / `village-saves` / `primary`). There is no backend, account system, network API, analytics, or remote save sync. Persisted save payloads are validated against schema version `1` and map/simulation invariants (`src/sim/villageSave.ts`) before hydrating simulation state, discarding untrusted display labels and rejecting malformed or unsupported data without altering the active session.
 
 ## Rules for future work
 

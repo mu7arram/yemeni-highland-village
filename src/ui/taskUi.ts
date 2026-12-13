@@ -173,6 +173,10 @@ export function describeTaskTransition(
   prev: MapSnapshot,
   next: MapSnapshot,
 ): string | null {
+  if (next.sessionRevision !== prev.sessionRevision) {
+    return null;
+  }
+
   const prevById = new Map(prev.villagers.map((item) => [item.id, item]));
   const prevSitesById = new Map(prev.constructionSites.map((item) => [item.id, item]));
 

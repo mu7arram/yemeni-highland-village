@@ -99,6 +99,8 @@ export function createGame(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin: GridCell) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    exportSave: (savedAt?: string) => scene.exportSave(savedAt),
+    loadSave: (raw: unknown) => scene.loadSave(raw),
     destroy: () => {
       resizeObserver?.disconnect();
       parent.removeEventListener('wheel', preventPageScrollOnWheel);
