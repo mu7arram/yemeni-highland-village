@@ -484,4 +484,3 @@ export function buildVillagerConnectorToWorkCell(
 
   return candidates[0];
 }
-
