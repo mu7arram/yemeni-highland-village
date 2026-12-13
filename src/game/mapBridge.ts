@@ -14,6 +14,7 @@ export interface VillagerSnapshot {
   readonly facing: CardinalDirection;
   readonly activity: VillagerActivity;
   readonly hasActiveTask: boolean;
+  readonly activeTaskKind: 'gather-water' | 'gather-stone' | null;
   readonly gatheringProgress: number;
   readonly assignedWorkCell: GridCell | null;
 }
@@ -55,6 +56,10 @@ export interface MapSnapshot {
   readonly completedWaterTasks: number;
   readonly availableWellWorkPositions: number;
   readonly totalWellWorkPositions: number;
+  readonly stoneCount: number;
+  readonly completedStoneTasks: number;
+  readonly availableStoneWorkPositions: number;
+  readonly totalStoneWorkPositions: number;
   readonly placementActive: boolean;
   readonly placementPreview: PlacementPreviewSnapshot | null;
   readonly placedBuildings: readonly PlacedBuilding[];
@@ -77,6 +82,7 @@ export interface MapController {
   selectVillager(villagerId?: string): void;
   deselectVillager(): void;
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
+  assignGatherStoneTask(villagerId?: string): TaskCommandResult;
   enterPlacementMode(origin?: GridCell): void;
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;

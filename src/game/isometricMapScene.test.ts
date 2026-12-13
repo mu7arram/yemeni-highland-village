@@ -3,8 +3,11 @@ import { getDepthKey, getFootprintAnchorWorld, gridToScreen, gridToWorld } from 
 import { createSampleMap } from '../world/sampleMap';
 import { DEFAULT_TICKS_PER_CELL, SIMULATION_TICK_MS } from '../sim/villagerMovement';
 import {
+  DEFAULT_STONE_GATHER_TICKS,
+  DEFAULT_STONE_WORK_CELL,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WATER_GATHER_TICKS,
+  STONE_PROP_ID,
 } from '../sim/waterGathering';
 import type { MapSnapshot } from './mapBridge';
 
@@ -647,5 +650,118 @@ describe('IsometricMapScene placeholder building placement integration', () => {
     scene.exitPlacementMode();
     expect(snapshots[snapshots.length - 1].placementActive).toBe(false);
     expect(snapshots[snapshots.length - 1].placementPreview).toBeNull();
+  });
+});
+
+describe('IsometricMapScene deterministic stone-gathering integration', () => {
+  it('gathers stone at the single-capacity boulder work spot alongside water gathering and updates progress/counts', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+
+    scene.create();
+    const visual2 = getVillagerGraphics(scene, 'villager-2');
+
+    // Cannot assign stone before selecting a villager
+    expect(scene.assignGatherStoneTask().ok).toBe(false);
+
+    let latest = snapshots[snapshots.length - 1];
+    expect(latest.stoneCount).toBe(0);
+    expect(latest.completedStoneTasks).toBe(0);
+    expect(latest.availableStoneWorkPositions).toBe(1);
+    expect(latest.totalStoneWorkPositions).toBe(1);
+
+    // Select Villager 2 and assign Gather stone -> occupies (14, 2)
+    scene.selectVillager('villager-2');
+    const assignStone2 = scene.assignGatherStoneTask();
+    expect(assignStone2.ok).toBe(true);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.availableStoneWorkPositions).toBe(0);
+    expect(latest.availableWellWorkPositions).toBe(2);
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-2')?.activeTaskKind,
+    ).toBe('gather-stone');
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-2')?.assignedWorkCell,
+    ).toEqual(DEFAULT_STONE_WORK_CELL);
+
+    // Selecting Villager 1 and attempting Gather stone is rejected cleanly without queuing
+    scene.selectVillager('villager-1');
+    const stoneRejected1 = scene.assignGatherStoneTask();
+    expect(stoneRejected1.ok).toBe(false);
+    expect(stoneRejected1.message).toMatch(/occupied/i);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
+      'walking-route',
+    );
+
+    // Villager 1 can still gather water concurrently
+    const assignWater1 = scene.assignGatherWaterTask();
+    expect(assignWater1.ok).toBe(true);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.availableWellWorkPositions).toBe(1);
+    expect(latest.availableStoneWorkPositions).toBe(0);
+
+    // Advance 11 cells (11 * 35 = 385 ticks): Villager 2 reaches (14, 2) and Villager 1 already completed water
+    for (let tick = 0; tick < 11 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+
+    const boulderProp = map.props.find((prop) => prop.id === STONE_PROP_ID);
+    expect(boulderProp).toBeDefined();
+    const boulderDepth = getDepthKey(getFootprintAnchorWorld(boulderProp!.footprint), 1);
+
+    const world142 = gridToWorld(DEFAULT_STONE_WORK_CELL);
+    expect({ x: visual2.x, y: visual2.y }).toEqual(world142);
+    expect(visual2.depth).toBeGreaterThan(boulderDepth);
+
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'gathering-stone',
+    );
+    expect(latest.waterCount).toBe(1);
+    expect(latest.stoneCount).toBe(0);
+
+    // Advance halfway through stone gathering -> ~50% progress & warm stone progress bar fill
+    for (let tick = 0; tick < DEFAULT_STONE_GATHER_TICKS / 2; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    latest = snapshots[snapshots.length - 1];
+    expect(
+      latest.villagers.find((v) => v.id === 'villager-2')?.gatheringProgress,
+    ).toBeCloseTo(0.5, 2);
+    expect(
+      visual2.calls.some(
+        (call) => call.method === 'fillStyle' && call.args[0] === 0x76553d,
+      ),
+    ).toBe(true);
+
+    // Complete stone gathering -> stoneCount increments to 1, Villager 2 returns, stone spot stays reserved
+    for (let tick = 0; tick < DEFAULT_STONE_GATHER_TICKS / 2; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.stoneCount).toBe(1);
+    expect(latest.completedStoneTasks).toBe(1);
+    expect(latest.availableStoneWorkPositions).toBe(0);
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'returning-to-route',
+    );
+
+    // Second villager cannot take stone while Villager 2 is returning
+    scene.selectVillager('villager-1');
+    const stoneRejectedReturning = scene.assignGatherStoneTask();
+    expect(stoneRejectedReturning.ok).toBe(false);
+    expect(stoneRejectedReturning.message).toMatch(/occupied/i);
+
+    // Finish 9 return cells (9 * 35 = 315 ticks) -> Villager 2 resumes its idle route and stone spot reopens
+    for (let tick = 0; tick < 9 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'walking-route',
+    );
+    expect(latest.availableStoneWorkPositions).toBe(1);
   });
 });

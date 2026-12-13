@@ -17,6 +17,14 @@ import {
   handlePlacementKeyboardCommand,
   inspectCellWithPlacedBuildings,
 } from './ui/placementUi';
+import {
+  INITIAL_TASK_STATUS_MESSAGE,
+  deriveVillagerTaskHint,
+  describeTaskTransition,
+  formatActivityLabel,
+  formatShortActivity,
+  handleTaskKeyboardCommand,
+} from './ui/taskUi';
 
 const INITIAL_FACINGS: readonly CardinalDirection[] = ['east', 'south', 'west'];
 
@@ -28,6 +36,7 @@ const INITIAL_VILLAGERS: readonly VillagerSnapshot[] = DEFAULT_VILLAGER_SPECS.ma
     facing: INITIAL_FACINGS[index] ?? 'east',
     activity: 'walking-route',
     hasActiveTask: false,
+    activeTaskKind: null,
     gatheringProgress: 0,
     assignedWorkCell: null,
   }),
@@ -42,6 +51,10 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   completedWaterTasks: 0,
   availableWellWorkPositions: DEFAULT_WELL_WORK_CELLS.length,
   totalWellWorkPositions: DEFAULT_WELL_WORK_CELLS.length,
+  stoneCount: 0,
+  completedStoneTasks: 0,
+  availableStoneWorkPositions: 1,
+  totalStoneWorkPositions: 1,
   placementActive: false,
   placementPreview: null,
   placedBuildings: [],
@@ -53,45 +66,6 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   viewportHeight: 540,
 };
 
-function formatShortActivity(villager: VillagerSnapshot): string {
-  switch (villager.activity) {
-    case 'walking-route':
-      return 'Walking';
-    case 'moving-to-well':
-      return 'To well';
-    case 'gathering-water':
-      return `Gathering ${Math.round(villager.gatheringProgress * 100)}%`;
-    case 'returning-to-route':
-      return 'Returning';
-  }
-}
-
-function formatActivityLabel(villager: VillagerSnapshot): string {
-  switch (villager.activity) {
-    case 'walking-route':
-      return `Walking idle route (Col ${villager.currentCell.col}, Row ${villager.currentCell.row})`;
-    case 'moving-to-well':
-      return villager.assignedWorkCell
-        ? `Walking to village well (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row})`
-        : 'Walking to village well';
-    case 'gathering-water': {
-      const percent = Math.round(villager.gatheringProgress * 100);
-      return villager.assignedWorkCell
-        ? `Gathering water at well (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row}) · ${percent}%`
-        : `Gathering water at village well · ${percent}%`;
-    }
-    case 'returning-to-route':
-      return `Returning to idle route (Col ${villager.currentCell.col}, Row ${villager.currentCell.row})`;
-  }
-}
-
-function formatJoinedLabels(labels: readonly string[]): string {
-  if (labels.length === 0) return 'Villager';
-  if (labels.length === 1) return labels[0];
-  if (labels.length === 2) return `${labels[0]} and ${labels[1]}`;
-  return `${labels.slice(0, -1).join(', ')}, and ${labels[labels.length - 1]}`;
-}
-
 export default function App() {
   const sampleMap = useMemo(() => createSampleMap(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
@@ -99,7 +73,7 @@ export default function App() {
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
   const [taskStatusMessage, setTaskStatusMessage] = useState<string>(
-    'Select Villager 1, Villager 2, or Villager 3 to assign a water-gathering task at the village well.',
+    INITIAL_TASK_STATUS_MESSAGE,
   );
   const [placementStatusMessage, setPlacementStatusMessage] = useState<string>(
     PLACEMENT_IDLE_MESSAGE,
@@ -132,58 +106,9 @@ export default function App() {
     const prev = prevSnapshotRef.current;
     prevSnapshotRef.current = snapshot;
 
-    const prevById = new Map(prev.villagers.map((item) => [item.id, item]));
-
-    if (snapshot.waterCount > prev.waterCount) {
-      const completedLabels = snapshot.villagers
-        .filter((item) => prevById.get(item.id)?.activity === 'gathering-water' && item.activity !== 'gathering-water')
-        .map((item) => item.label);
-      const who = formatJoinedLabels(completedLabels);
-      const verb = completedLabels.length > 1 ? 'are returning' : 'is returning';
-      setTaskStatusMessage(
-        `Water gathered! Water count is now ${snapshot.waterCount}. ${who} ${verb} to the village route.`,
-      );
-      return;
-    }
-
-    const startedMoving = snapshot.villagers.find(
-      (item) =>
-        item.activity === 'moving-to-well' &&
-        prevById.get(item.id)?.activity !== 'moving-to-well',
-    );
-    if (startedMoving) {
-      const spot = startedMoving.assignedWorkCell
-        ? ` (Col ${startedMoving.assignedWorkCell.col}, Row ${startedMoving.assignedWorkCell.row})`
-        : '';
-      setTaskStatusMessage(
-        `${startedMoving.label} is walking to the village well${spot} to gather water.`,
-      );
-      return;
-    }
-
-    const startedGathering = snapshot.villagers.find(
-      (item) =>
-        item.activity === 'gathering-water' &&
-        prevById.get(item.id)?.activity !== 'gathering-water',
-    );
-    if (startedGathering) {
-      setTaskStatusMessage(`${startedGathering.label} reached the well and is gathering water.`);
-      return;
-    }
-
-    if (snapshot.selectedVillagerId !== prev.selectedVillagerId) {
-      if (snapshot.selectedVillagerId !== null) {
-        const selected = snapshot.villagers.find(
-          (item) => item.id === snapshot.selectedVillagerId,
-        );
-        if (selected) {
-          setTaskStatusMessage(
-            `${selected.label} selected. Use Gather water or press G to collect water from the well.`,
-          );
-        }
-      } else {
-        setTaskStatusMessage('Villager deselected.');
-      }
+    const nextTaskMessage = describeTaskTransition(prev, snapshot);
+    if (nextTaskMessage) {
+      setTaskStatusMessage(nextTaskMessage);
     }
 
     const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
@@ -251,12 +176,21 @@ export default function App() {
   );
 
   const gatheringVillagers = useMemo(
-    () => snapshot.villagers.filter((item) => item.activity === 'gathering-water'),
+    () =>
+      snapshot.villagers.filter(
+        (item) =>
+          item.activity === 'gathering-water' || item.activity === 'gathering-stone',
+      ),
     [snapshot.villagers],
   );
 
-  const canAssignGatherWater =
+  const canAssignTask =
     selectedVillager !== null && !selectedVillager.hasActiveTask;
+
+  const taskHint = useMemo(
+    () => deriveVillagerTaskHint(snapshot, selectedVillager),
+    [snapshot, selectedVillager],
+  );
 
   const zoomPercent = Math.round(snapshot.zoom * 100);
   const isAtMinZoom = snapshot.zoom <= snapshot.minZoom + 0.01;
@@ -276,6 +210,13 @@ export default function App() {
     const controller = controllerRef.current;
     if (!controller) return;
     const result = controller.assignGatherWaterTask();
+    setTaskStatusMessage(result.message);
+  };
+
+  const handleAssignGatherStone = () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = controller.assignGatherStoneTask();
     setTaskStatusMessage(result.message);
   };
 
@@ -310,6 +251,19 @@ export default function App() {
       event.preventDefault();
       if (placementResult.announcement) {
         setPlacementStatusMessage(placementResult.announcement);
+      }
+      return;
+    }
+
+    const taskResult = handleTaskKeyboardCommand(
+      event.key,
+      event.metaKey || event.ctrlKey || event.altKey,
+      controller,
+    );
+    if (taskResult.handled) {
+      event.preventDefault();
+      if (taskResult.announcement) {
+        setTaskStatusMessage(taskResult.announcement);
       }
       return;
     }
@@ -384,13 +338,6 @@ export default function App() {
         event.preventDefault();
         controller.selectVillager('villager-3');
         break;
-      case 'g':
-      case 'G': {
-        event.preventDefault();
-        const result = controller.assignGatherWaterTask();
-        setTaskStatusMessage(result.message);
-        break;
-      }
       case 'Escape':
         if (snapshot.selectedVillagerId !== null) {
           event.preventDefault();
@@ -429,7 +376,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Building placement</span>
+        <span className="phase-badge">Cycle 1 · Stone gathering</span>
       </header>
 
       <main id="home" className="page-content">
@@ -466,6 +413,25 @@ export default function App() {
                 </svg>
                 <span>Water:</span>
                 <strong className="resource-value">{snapshot.waterCount}</strong>
+              </div>
+              <div
+                className="resource-counter resource-counter-stone"
+                aria-label={`Village stone count: ${snapshot.stoneCount}`}
+              >
+                <svg
+                  className="resource-icon resource-icon-stone"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="3,11.5 4.5,5.5 9,3.5 13.5,6.5 12,12.5 6.5,13.5"
+                    fill="currentColor"
+                  />
+                </svg>
+                <span>Stone:</span>
+                <strong className="resource-value">{snapshot.stoneCount}</strong>
               </div>
               <span className="preview-label">16×16 isometric map</span>
             </div>
@@ -521,6 +487,21 @@ export default function App() {
                       {snapshot.totalWellWorkPositions} open
                     </span>
                   </span>
+                  <span
+                    className={
+                      snapshot.availableStoneWorkPositions > 0
+                        ? 'status-badge status-badge-walkable'
+                        : 'status-badge status-badge-blocked'
+                    }
+                  >
+                    <span aria-hidden="true">
+                      {snapshot.availableStoneWorkPositions > 0 ? '●' : '✕'}
+                    </span>
+                    <span>
+                      Stone spot: {snapshot.availableStoneWorkPositions} /{' '}
+                      {snapshot.totalStoneWorkPositions} open
+                    </span>
+                  </span>
                 </div>
                 <p className="villager-activity">
                   {selectedVillager
@@ -570,19 +551,27 @@ export default function App() {
                 <div className="gathering-progress-list">
                   {gatheringVillagers.map((villager) => {
                     const percent = Math.round(villager.gatheringProgress * 100);
+                    const isStone = villager.activity === 'gathering-stone';
+                    const taskWord = isStone ? 'Stone' : 'Water';
                     return (
                       <div key={villager.id} className="task-progress-row">
-                        <span className="task-progress-owner">{villager.label}</span>
+                        <span className="task-progress-owner">
+                          {villager.label} · {taskWord}
+                        </span>
                         <div
                           className="task-progress-track"
                           role="progressbar"
-                          aria-label={`${villager.label} water gathering progress`}
+                          aria-label={`${villager.label} ${isStone ? 'stone' : 'water'} gathering progress`}
                           aria-valuemin={0}
                           aria-valuemax={100}
                           aria-valuenow={percent}
                         >
                           <div
-                            className="task-progress-fill"
+                            className={
+                              isStone
+                                ? 'task-progress-fill task-progress-fill-stone'
+                                : 'task-progress-fill'
+                            }
                             style={{ width: `${percent}%` }}
                           />
                         </div>
@@ -601,11 +590,20 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignGatherWater}
+                  disabled={!canAssignTask}
                   aria-describedby="villager-task-hint"
                   onClick={handleAssignGatherWater}
                 >
                   Gather water
+                </button>
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  disabled={!canAssignTask}
+                  aria-describedby="villager-task-hint"
+                  onClick={handleAssignGatherStone}
+                >
+                  Gather stone
                 </button>
                 <button
                   type="button"
@@ -618,13 +616,7 @@ export default function App() {
               </div>
 
               <p id="villager-task-hint" className="task-hint">
-                {selectedVillager
-                  ? selectedVillager.hasActiveTask
-                    ? `${selectedVillager.label} already has an active water-gathering task.`
-                    : snapshot.availableWellWorkPositions === 0
-                      ? `Both well work positions are currently occupied. Try assigning ${selectedVillager.label} again once a spot opens.`
-                      : `Assign Gather water to send ${selectedVillager.label} to an open work position at the village well.`
-                  : 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water.'}
+                {taskHint}
               </p>
 
               <p className="task-feedback" role="status" aria-live="polite">
@@ -884,13 +876,14 @@ export default function App() {
 
           <p id="map-controls-help" className="world-caption">
             Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
-            and press G or Gather water to draw water at one of two well-adjacent work spots.
-            Select Place structure (2×2) or press B to preview a 2×2 placeholder building site,
-            click or press Enter to place on valid ground, and press Escape to cancel. Drag or
-            use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or
-            press Arrow keys to inspect tiles, and press 0 to reset. Uses geometric
-            placeholders; building costs, multiple building types, general pathfinding,
-            save/load, and production art are not implemented yet.
+            and press G or Gather water to draw water at one of two well-adjacent work spots, or
+            press T or Gather stone to gather stone at the single-capacity upper limestone boulder
+            work spot. Select Place structure (2×2) or press B to preview a 2×2 placeholder
+            building site, click or press Enter to place on valid ground, and press Escape to
+            cancel. Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to
+            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses
+            geometric placeholders; building costs, construction work, multiple stone sources,
+            general pathfinding, save/load, and production art are not implemented yet.
           </p>
         </section>
       </main>
