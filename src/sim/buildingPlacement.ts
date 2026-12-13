@@ -54,6 +54,7 @@ export type PlacementRejectionReason =
   | 'out-of-bounds'
   | 'village-well'
   | 'well-work-position'
+  | 'stone-work-position'
   | 'occupied-building'
   | 'occupied-prop'
   | 'blocked-terrain'
@@ -109,6 +110,7 @@ export interface PlacementRouteParticipant {
     readonly currentCell: GridCell;
   };
   readonly wellWorkConnectors: readonly { readonly path: readonly GridCell[] }[];
+  readonly stoneWorkConnector?: { readonly path: readonly GridCell[] } | null;
   readonly activeTask: {
     readonly route: readonly GridCell[];
     readonly returnRoute: readonly GridCell[];
@@ -122,6 +124,7 @@ export interface PlacementRouteParticipant {
 export interface PlacementValidationContext {
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
+  readonly stoneWorkCell?: GridCell;
   readonly villagers: readonly PlacementRouteParticipant[];
   readonly buildingPlacement: BuildingPlacementState;
 }
@@ -130,6 +133,7 @@ const REASON_PRIORITY: readonly PlacementRejectionReason[] = [
   'out-of-bounds',
   'village-well',
   'well-work-position',
+  'stone-work-position',
   'occupied-building',
   'occupied-prop',
   'blocked-terrain',
@@ -158,6 +162,8 @@ function formatRejectionMessage(
       return `Cannot place at ${coords}: interferes with the village well.`;
     case 'well-work-position':
       return `Cannot place at ${coords}: blocks a village well work position.`;
+    case 'stone-work-position':
+      return `Cannot place at ${coords}: blocks the stone-gathering work position.`;
     case 'occupied-building':
       return `Cannot place at ${coords}: overlaps an already placed structure.`;
     case 'occupied-prop':
@@ -274,6 +280,11 @@ export function getVillagerReservedCellKeys(
         keys.add(cellKey(cell));
       }
     }
+    if (participant.stoneWorkConnector) {
+      for (const cell of participant.stoneWorkConnector.path) {
+        keys.add(cellKey(cell));
+      }
+    }
     if (participant.activeTask) {
       keys.add(cellKey(participant.activeTask.workCell));
       for (const cell of participant.activeTask.route) {
@@ -322,6 +333,7 @@ export function evaluateBuildingPlacement(
   }
 
   const wellWorkKeys = new Set(context.wellWorkCells.map(cellKey));
+  const stoneWorkKey = context.stoneWorkCell ? cellKey(context.stoneWorkCell) : null;
   const villagerReservedKeys = getVillagerReservedCellKeys(context.villagers);
   const foundReasons = new Set<PlacementRejectionReason>();
   const cellEvaluations: PlacementCellEvaluation[] = [];
@@ -341,6 +353,8 @@ export function evaluateBuildingPlacement(
       reason = 'village-well';
     } else if (wellWorkKeys.has(key)) {
       reason = 'well-work-position';
+    } else if (stoneWorkKey !== null && key === stoneWorkKey) {
+      reason = 'stone-work-position';
     } else if (
       getPlacedBuildingAtCell(context.buildingPlacement.placedBuildings, cell) !== null
     ) {

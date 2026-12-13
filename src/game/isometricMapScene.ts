@@ -42,10 +42,12 @@ import {
 } from '../sim/buildingPlacement';
 import {
   advanceVillageSimulationElapsed,
+  assignGatherStoneTask,
   assignGatherWaterTask,
   createVillageSimulation,
+  getAvailableStoneWorkCells,
   getAvailableWellWorkCells,
-  getGatherWaterProgress,
+  getTaskProgress,
   getVillagerById,
   type VillageSimulationState,
   type VillageVillagerState,
@@ -412,6 +414,47 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  assignGatherStoneTask(villagerId?: string): TaskCommandResult {
+    const targetId = villagerId ?? this.selectedVillagerId;
+    if (!targetId) {
+      return {
+        ok: false,
+        message: 'Select a villager before assigning a task.',
+      };
+    }
+
+    const result = assignGatherStoneTask(this.map, this.simulation, targetId);
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+      };
+    }
+
+    this.simulation = result.state;
+    const updatedVillager = getVillagerById(this.simulation, targetId);
+    if (updatedVillager && this.selectedVillagerId === targetId) {
+      this.selectedCell = updatedVillager.villager.currentCell;
+    }
+    this.syncVillagerVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    if (!updatedVillager) {
+      return { ok: true, message: 'Stone-gathering task assigned.' };
+    }
+
+    const workCell = updatedVillager.activeTask?.workCell;
+    const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
+    return {
+      ok: true,
+      message:
+        updatedVillager.activity === 'gathering-stone'
+          ? `${updatedVillager.label} is gathering stone at the limestone boulder${spotLabel}.`
+          : `${updatedVillager.label} is walking to the limestone boulder${spotLabel} to gather stone.`,
+    };
+  }
+
   enterPlacementMode(origin?: GridCell): void {
     const startOrigin = origin ? clampCell(origin, this.map.size) : this.selectedCell;
     this.selectedVillagerId = null;
@@ -534,7 +577,7 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.setDepth(getDepthKey(worldPos, 2));
 
       const isSelected = this.selectedVillagerId === entry.id;
-      const progress = getGatherWaterProgress(entry.activeTask);
+      const progress = getTaskProgress(entry.activeTask);
       const progressBucket = Math.floor(progress * 20);
       const visualKey = `${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
 
@@ -612,12 +655,17 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillStyle(0x76553d, 0.95);
     graphics.fillCircle(-facingOffset.x * 5, -13, 3);
 
-    // Water vessel cue while gathering at the well
+    // Water vessel or limestone block cue while gathering at a work spot
     if (activity === 'gathering-water') {
       graphics.fillStyle(0x3a5d53, 1);
       graphics.lineStyle(1.2, 0x263a31, 0.95);
       graphics.fillCircle(facingOffset.x * 9, -8, 4);
       graphics.strokeCircle(facingOffset.x * 9, -8, 4);
+    } else if (activity === 'gathering-stone') {
+      graphics.fillStyle(0xa79d89, 1);
+      graphics.lineStyle(1.2, 0x5c5344, 0.95);
+      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
+      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
     }
 
     // Head and highland wrap/cap
@@ -635,7 +683,7 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillStyle(0x2f271f, 0.95);
     graphics.fillCircle(facingOffset.x * 2.4, -27 + facingOffset.y * 1.4, 1.5);
 
-    if (activity === 'gathering-water') {
+    if (activity === 'gathering-water' || activity === 'gathering-stone') {
       const barWidth = 28;
       const barHeight = 5;
       const barX = -barWidth / 2;
@@ -647,7 +695,7 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.fillRect(barX, barY, barWidth, barHeight);
       graphics.strokeRect(barX, barY, barWidth, barHeight);
 
-      graphics.fillStyle(0x2c6e63, 1);
+      graphics.fillStyle(activity === 'gathering-stone' ? 0x76553d : 0x2c6e63, 1);
       graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
     }
   }
@@ -733,7 +781,7 @@ export class IsometricMapScene extends Phaser.Scene {
       .map((entry) => {
         const task = entry.activeTask;
         const workKey = task ? `${task.workCell.col},${task.workCell.row}` : 'none';
-        return `${entry.id}:${entry.activity}:${task?.routeIndex ?? -1}:${workKey}`;
+        return `${entry.id}:${entry.activity}:${task?.kind ?? 'none'}:${task?.routeIndex ?? -1}:${workKey}`;
       })
       .join(';');
   }
@@ -741,19 +789,26 @@ export class IsometricMapScene extends Phaser.Scene {
   private getSnapshotDisplayKey(): string {
     const villagerKey = this.simulation.villagers
       .map((entry) => {
-        const progressBucket = Math.floor(getGatherWaterProgress(entry.activeTask) * 20);
+        const progressBucket = Math.floor(getTaskProgress(entry.activeTask) * 20);
         const workCell = entry.activeTask?.workCell;
         const workKey = workCell ? `${workCell.col},${workCell.row}` : 'none';
-        return `${entry.id}:${entry.villager.currentCell.col},${entry.villager.currentCell.row}:${entry.villager.facing}:${entry.activity}:${workKey}:${progressBucket}`;
+        return `${entry.id}:${entry.villager.currentCell.col},${entry.villager.currentCell.row}:${entry.villager.facing}:${entry.activity}:${entry.activeTask?.kind ?? 'none'}:${workKey}:${progressBucket}`;
       })
       .join(';');
-    const availableCount = getAvailableWellWorkCells(this.map, this.simulation).length;
+    const availableWellCount = getAvailableWellWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
+    const availableStoneCount = getAvailableStoneWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
     const { mode, placedBuildings } = this.simulation.buildingPlacement;
     const candidateKey = mode.candidateOrigin
       ? `${mode.candidateOrigin.col},${mode.candidateOrigin.row}`
       : 'none';
     const feedbackKey = this.lastPlacementFeedback?.sequence ?? 0;
-    return `${villagerKey}|${this.simulation.resources.water}|${this.selectedVillagerId ?? 'none'}|${availableCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}`;
+    return `${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -780,7 +835,14 @@ export class IsometricMapScene extends Phaser.Scene {
   private emitSnapshot(): void {
     if (!this.sceneReady) return;
     const cam = this.cameras.main;
-    const availableCount = getAvailableWellWorkCells(this.map, this.simulation).length;
+    const availableWellCount = getAvailableWellWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
+    const availableStoneCount = getAvailableStoneWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
     const villagers: VillagerSnapshot[] = this.simulation.villagers.map((entry) => ({
       id: entry.id,
       label: entry.label,
@@ -788,7 +850,8 @@ export class IsometricMapScene extends Phaser.Scene {
       facing: entry.villager.facing,
       activity: entry.activity,
       hasActiveTask: entry.activeTask !== null,
-      gatheringProgress: getGatherWaterProgress(entry.activeTask),
+      activeTaskKind: entry.activeTask?.kind ?? null,
+      gatheringProgress: getTaskProgress(entry.activeTask),
       assignedWorkCell: entry.activeTask ? entry.activeTask.workCell : null,
     }));
 
@@ -801,8 +864,12 @@ export class IsometricMapScene extends Phaser.Scene {
       villagers,
       waterCount: this.simulation.resources.water,
       completedWaterTasks: this.simulation.completedWaterTasks,
-      availableWellWorkPositions: availableCount,
+      availableWellWorkPositions: availableWellCount,
       totalWellWorkPositions: this.simulation.wellWorkCells.length,
+      stoneCount: this.simulation.resources.stone,
+      completedStoneTasks: this.simulation.completedStoneTasks,
+      availableStoneWorkPositions: availableStoneCount,
+      totalStoneWorkPositions: 1,
       placementActive: this.simulation.buildingPlacement.mode.active,
       placementPreview: this.buildPlacementPreviewSnapshot(),
       placedBuildings: this.simulation.buildingPlacement.placedBuildings,
@@ -1208,7 +1275,11 @@ export class IsometricMapScene extends Phaser.Scene {
           this.drawTreePlaceholder(graphics, prop, anchorWorld);
           break;
         case 'boulder':
-          this.drawBoulderPlaceholder(graphics, anchorWorld);
+          this.drawBoulderPlaceholder(
+            graphics,
+            anchorWorld,
+            prop.id === this.simulation.stonePropId,
+          );
           break;
       }
     }
@@ -1401,6 +1472,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private drawBoulderPlaceholder(
     graphics: Phaser.GameObjects.Graphics,
     anchor: WorldPoint,
+    isStoneSource = false,
   ): void {
     graphics.fillStyle(0x554d40, 0.2);
     graphics.fillEllipse(anchor.x, anchor.y + 3, 36, 16);
@@ -1416,6 +1488,16 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.closePath();
     graphics.fillPath();
     graphics.strokePath();
+
+    if (isStoneSource) {
+      // Subtle geometric quarry chip and work-spot cue for the designated stone source
+      graphics.lineStyle(1.5, 0x76553d, 0.85);
+      graphics.strokeEllipse(anchor.x, anchor.y + 2, 46, 22);
+      graphics.fillStyle(0xc4b8a0, 1);
+      graphics.lineStyle(1.2, 0x5c5344, 0.9);
+      graphics.fillRect(anchor.x - 4, anchor.y - 4, 8, 6);
+      graphics.strokeRect(anchor.x - 4, anchor.y - 4, 8, 6);
+    }
   }
 
   private syncPlacedBuildingVisuals(): void {
@@ -1616,8 +1698,13 @@ export class IsometricMapScene extends Phaser.Scene {
       if (!activeTask) continue;
 
       const isSelected = this.selectedVillagerId === entry.id;
+      const isStoneTask = activeTask.kind === 'gather-stone';
       const palette = VILLAGER_PALETTES[entry.id] ?? DEFAULT_PALETTE;
-      const markerColor = isSelected ? 0x2c6e63 : palette.tunicColor;
+      const markerColor = isSelected
+        ? isStoneTask
+          ? 0x76553d
+          : 0x2c6e63
+        : palette.tunicColor;
 
       for (let i = activeTask.routeIndex; i < activeTask.route.length; i += 1) {
         const stepWorld = gridToWorld(activeTask.route[i]);
@@ -1629,7 +1716,17 @@ export class IsometricMapScene extends Phaser.Scene {
 
       const targetWorld = gridToWorld(activeTask.workCell);
       graphics.lineStyle(isSelected ? 2.5 : 1.75, markerColor, isSelected ? 0.95 : 0.78);
-      graphics.strokeEllipse(targetWorld.x, targetWorld.y, 34, 17);
+      if (isStoneTask) {
+        graphics.beginPath();
+        graphics.moveTo(targetWorld.x, targetWorld.y - 11);
+        graphics.lineTo(targetWorld.x + 20, targetWorld.y);
+        graphics.lineTo(targetWorld.x, targetWorld.y + 11);
+        graphics.lineTo(targetWorld.x - 20, targetWorld.y);
+        graphics.closePath();
+        graphics.strokePath();
+      } else {
+        graphics.strokeEllipse(targetWorld.x, targetWorld.y, 34, 17);
+      }
     }
 
     const { mode, placedBuildings } = this.simulation.buildingPlacement;

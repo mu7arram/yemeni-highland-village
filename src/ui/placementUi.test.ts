@@ -167,6 +167,7 @@ function createSceneController(snapshots: MapSnapshot[]): {
     selectVillager: (villagerId) => scene.selectVillager(villagerId),
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
+    assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
