@@ -28,7 +28,7 @@
 
 ## Blocked
 
-- None blocking Cycle 1. Manual concept/candidate exploration is approved under `D-009` using an age- and region-eligible Nano Banana model via text-only prompts in the Gemini app (`docs/DECISIONS.md`), while the Gemini API is not eligible for the current under-18 user and audience; production art still requires separate visual, cultural, and rights approval and provenance, and Vercel previews wait on user approval to connect Vercel.
+- None blocking Cycle 1. Manual concept/candidate exploration is approved under `D-009` using Nano Banana via text-only prompts in the Gemini app (`docs/DECISIONS.md`), with no generation API configured; production art still requires separate visual, cultural, and rights approval and provenance, and Vercel previews wait on user approval to connect Vercel.
 
 ## Not implemented
 
