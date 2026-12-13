@@ -12,9 +12,11 @@ import {
 } from '../world/sampleMap';
 
 export interface PlacementUiState {
-  readonly badgeTone: 'inactive' | 'valid' | 'invalid';
-  readonly badgeIcon: '○' | '✓' | '✕';
-  readonly badgeText: 'Inactive' | 'Valid 2×2 site' | 'Invalid site';
+  readonly badgeTone: 'inactive' | 'valid' | 'invalid' | 'insufficient-stone';
+  readonly badgeIcon: '○' | '✓' | '✕' | '!';
+  readonly badgeText: 'Inactive' | 'Valid 2×2 site' | 'Invalid site' | 'Needs 3 stone';
+  readonly stoneCostLabel: string;
+  readonly hasEnoughStone: boolean;
   readonly candidateSummary: string;
   readonly canConfirm: boolean;
   readonly liveAnnouncement: string;
@@ -30,16 +32,22 @@ export interface CellInspectionWithBuildings extends CellInspection {
 }
 
 export const PLACEMENT_IDLE_MESSAGE =
-  'Placement mode is off. Select Place structure (2×2) or press B when the map is focused to preview a 2×2 placeholder site.';
+  'Placement mode is off. Select Place structure (2×2) or press B when the map is focused to preview a 2×2 construction site (cost: 3 stone).';
 
 export const PLACEMENT_ENTER_MESSAGE =
-  'Placement mode active. Choose an open 2×2 site with the pointer or arrow keys, then click or press Enter to place.';
+  'Placement mode active. Choose an open 2×2 site with the pointer or arrow keys, then click or press Enter to place a construction site (cost: 3 stone).';
 
 export const PLACEMENT_EXIT_MESSAGE = 'Exited building placement mode.';
 
 /** Derives accessible status badges, summaries, and controls state from a map snapshot. */
 export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState {
   const preview = snapshot.placementPreview;
+  const cost = preview?.stoneCost ?? snapshot.buildingStoneCost;
+  const available = preview?.availableStone ?? snapshot.stoneCount;
+  const hasEnoughStone = preview ? preview.hasEnoughStone : available >= cost;
+  const stoneCostLabel = hasEnoughStone
+    ? `Cost: ${cost} stone (${available} available)`
+    : `Cost: ${cost} stone (${available} / ${cost} available)`;
 
   if (!snapshot.placementActive || preview === null) {
     const liveAnnouncement =
@@ -48,7 +56,9 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
       badgeTone: 'inactive',
       badgeIcon: '○',
       badgeText: 'Inactive',
-      candidateSummary: `${PLACEHOLDER_BUILDING_SPEC.label} · Placed: ${snapshot.placedBuildings.length}`,
+      stoneCostLabel,
+      hasEnoughStone,
+      candidateSummary: `${PLACEHOLDER_BUILDING_SPEC.label} · In progress: ${snapshot.unfinishedSiteCount} · Built: ${snapshot.completedBuildingCount}`,
       canConfirm: false,
       liveAnnouncement,
     };
@@ -63,8 +73,23 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
       badgeTone: 'valid',
       badgeIcon: '✓',
       badgeText: 'Valid 2×2 site',
+      stoneCostLabel,
+      hasEnoughStone: true,
       candidateSummary,
       canConfirm: true,
+      liveAnnouncement: preview.message,
+    };
+  }
+
+  if (preview.siteValid && !preview.hasEnoughStone) {
+    return {
+      badgeTone: 'insufficient-stone',
+      badgeIcon: '!',
+      badgeText: 'Needs 3 stone',
+      stoneCostLabel,
+      hasEnoughStone: false,
+      candidateSummary,
+      canConfirm: false,
       liveAnnouncement: preview.message,
     };
   }
@@ -73,6 +98,8 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
     badgeTone: 'invalid',
     badgeIcon: '✕',
     badgeText: 'Invalid site',
+    stoneCostLabel,
+    hasEnoughStone,
     candidateSummary,
     canConfirm: false,
     liveAnnouncement: preview.message,

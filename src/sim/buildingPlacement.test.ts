@@ -15,16 +15,35 @@ import {
 import {
   advanceVillageTicks,
   assignGatherWaterTask,
+  confirmVillageBuildingPlacement,
   createVillageSimulation,
+  placeVillageBuildingAt,
 } from './waterGathering';
+import {
+  CONSTRUCTION_STONE_COST,
+  DEFAULT_CONSTRUCTION_TICKS,
+} from './construction';
 
 describe('placeholder building placement simulation', () => {
-  it('evaluates valid 2x2 sites with explicit ground-contact anchors', () => {
+  it('evaluates valid 2x2 sites with explicit ground-contact anchors and stone availability', () => {
     const map = createSampleMap();
-    const sim = createVillageSimulation(map);
+    const simNoStone = createVillageSimulation(map);
 
+    const noStoneSite = evaluateBuildingPlacement(map, simNoStone, { col: 10, row: 8 });
+    expect(noStoneSite.siteValid).toBe(true);
+    expect(noStoneSite.hasEnoughStone).toBe(false);
+    expect(noStoneSite.valid).toBe(false);
+    expect(noStoneSite.primaryReason).toBe('insufficient-stone');
+    expect(noStoneSite.workPosition).toEqual({
+      workCell: { col: 11, row: 7 },
+      targetCell: { col: 11, row: 8 },
+    });
+
+    const sim = createVillageSimulation(map, { initialStone: CONSTRUCTION_STONE_COST });
     const middleSite = evaluateBuildingPlacement(map, sim, { col: 10, row: 8 });
     expect(middleSite.valid).toBe(true);
+    expect(middleSite.siteValid).toBe(true);
+    expect(middleSite.hasEnoughStone).toBe(true);
     expect(middleSite.primaryReason).toBeNull();
     expect(middleSite.reasons).toEqual([]);
     expect(middleSite.footprint).toEqual({ col: 10, row: 8, cols: 2, rows: 2 });
@@ -128,14 +147,15 @@ describe('placeholder building placement simulation', () => {
     expect(stoneConnectorOverlap.primaryReason).toBe('villager-route');
   });
 
-  it('supports entering/exiting placement mode, confirming valid placements, and rejecting overlapping buildings', () => {
+  it('supports entering/exiting placement mode, enforcing stone cost, confirming unfinished sites, and rejecting overlapping buildings', () => {
     const map = createSampleMap();
-    let sim = createVillageSimulation(map);
+    let sim = createVillageSimulation(map, { initialStone: 6 });
 
     // Confirming while inactive fails cleanly
     const inactiveConfirm = confirmCandidatePlacement(map, sim);
     expect(inactiveConfirm.ok).toBe(false);
     expect(inactiveConfirm.evaluation).toBeNull();
+    expect(inactiveConfirm.stoneDeducted).toBe(0);
 
     // Enter placement mode on an invalid site and verify clean cancellation
     sim = {
@@ -145,9 +165,11 @@ describe('placeholder building placement simulation', () => {
     expect(sim.buildingPlacement.mode.active).toBe(true);
     expect(sim.buildingPlacement.mode.candidateOrigin).toEqual({ col: 7, row: 7 });
 
-    const invalidConfirm = confirmCandidatePlacement(map, sim);
+    const invalidConfirm = confirmVillageBuildingPlacement(map, sim);
     expect(invalidConfirm.ok).toBe(false);
     expect(invalidConfirm.evaluation?.valid).toBe(false);
+    expect(invalidConfirm.state).toBe(sim);
+    expect(invalidConfirm.state.resources.stone).toBe(6);
     expect(sim.buildingPlacement.placedBuildings).toHaveLength(0);
 
     sim = {
@@ -170,7 +192,7 @@ describe('placeholder building placement simulation', () => {
       }),
     };
 
-    const placedOne = confirmCandidatePlacement(map, sim);
+    const placedOne = confirmVillageBuildingPlacement(map, sim);
     expect(placedOne.ok).toBe(true);
     if (!placedOne.ok) {
       throw new Error('Expected valid placement at (10, 8) to succeed.');
@@ -184,14 +206,18 @@ describe('placeholder building placement simulation', () => {
       anchor: { col: 10.5, row: 8.5 },
       blocksMovement: true,
       visualHeight: PLACEHOLDER_BUILDING_SPEC.visualHeight,
+      status: 'under-construction',
+      stoneCost: CONSTRUCTION_STONE_COST,
+      workCell: { col: 11, row: 7 },
+      workTargetCell: { col: 11, row: 8 },
+      workTicksCompleted: 0,
+      workTicksRequired: DEFAULT_CONSTRUCTION_TICKS,
     });
-    expect(placedOne.placementState.mode.active).toBe(false);
-    expect(placedOne.placementState.placedBuildings).toHaveLength(1);
+    expect(placedOne.state.resources.stone).toBe(3);
+    expect(placedOne.state.buildingPlacement.mode.active).toBe(false);
+    expect(placedOne.state.buildingPlacement.placedBuildings).toHaveLength(1);
 
-    sim = {
-      ...sim,
-      buildingPlacement: placedOne.placementState,
-    };
+    sim = placedOne.state;
 
     // Footprint lookup hits all 4 covered cells and misses adjacent cells
     expect(
@@ -207,7 +233,7 @@ describe('placeholder building placement simulation', () => {
       }),
     ).toBeNull();
 
-    // Overlapping placement (partial or full) is rejected with 'occupied-building'
+    // Overlapping placement (partial or full) is rejected with 'occupied-building' without deducting stone
     for (const overlapOrigin of [
       { col: 10, row: 8 },
       { col: 11, row: 8 },
@@ -215,20 +241,19 @@ describe('placeholder building placement simulation', () => {
     ]) {
       const overlapResult = placeBuildingAt(map, sim, overlapOrigin);
       expect(overlapResult.ok).toBe(false);
+      expect(overlapResult.stoneDeducted).toBe(0);
       expect(overlapResult.evaluation.primaryReason).toBe('occupied-building');
     }
 
-    // Adjacent open 2x2 site (12, 8) succeeds deterministically
-    const placedTwo = placeBuildingAt(map, sim, { col: 12, row: 8 });
+    // Adjacent open 2x2 site (12, 8) succeeds deterministically and consumes remaining 3 stone
+    const placedTwo = placeVillageBuildingAt(map, sim, { col: 12, row: 8 });
     expect(placedTwo.ok).toBe(true);
     if (!placedTwo.ok) {
       throw new Error('Expected adjacent placement at (12, 8) to succeed.');
     }
     expect(placedTwo.building.id).toBe('placeholder-building-2');
-    sim = {
-      ...sim,
-      buildingPlacement: placedTwo.placementState,
-    };
+    expect(placedTwo.state.resources.stone).toBe(0);
+    sim = placedTwo.state;
 
     // Water-gathering and deterministic tick progression remain unaffected
     const taskAssign = assignGatherWaterTask(map, sim, 'villager-1');

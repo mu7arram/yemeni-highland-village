@@ -2,6 +2,7 @@ import type {
   PlacedBuilding,
   PlacementRejectionReason,
 } from '../sim/buildingPlacement';
+import type { BuildingConstructionStatus } from '../sim/construction';
 import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
 
@@ -14,9 +15,14 @@ export interface VillagerSnapshot {
   readonly facing: CardinalDirection;
   readonly activity: VillagerActivity;
   readonly hasActiveTask: boolean;
-  readonly activeTaskKind: 'gather-water' | 'gather-stone' | null;
+  readonly activeTaskKind:
+    | 'gather-water'
+    | 'gather-stone'
+    | 'construct-building'
+    | null;
   readonly gatheringProgress: number;
   readonly assignedWorkCell: GridCell | null;
+  readonly assignedBuildingId: string | null;
 }
 
 export interface TaskCommandResult {
@@ -36,6 +42,10 @@ export interface PlacementPreviewSnapshot {
   readonly footprint: Footprint;
   readonly anchor: GridPoint;
   readonly valid: boolean;
+  readonly siteValid: boolean;
+  readonly stoneCost: number;
+  readonly availableStone: number;
+  readonly hasEnoughStone: boolean;
   readonly primaryReason: PlacementRejectionReason | null;
   readonly reasons: readonly PlacementRejectionReason[];
   readonly message: string;
@@ -45,6 +55,22 @@ export interface PlacementFeedbackSnapshot {
   readonly sequence: number;
   readonly outcome: 'placed' | 'rejected';
   readonly message: string;
+}
+
+export interface ConstructionSiteSnapshot {
+  readonly id: string;
+  readonly label: string;
+  readonly origin: GridCell;
+  readonly footprint: Footprint;
+  readonly workCell: GridCell;
+  readonly status: BuildingConstructionStatus;
+  readonly stoneCost: number;
+  readonly progress: number;
+  readonly workTicksCompleted: number;
+  readonly workTicksRequired: number;
+  readonly assignedBuilderId: string | null;
+  readonly assignedBuilderLabel: string | null;
+  readonly builderPhase: 'moving-to-site' | 'constructing' | null;
 }
 
 export interface MapSnapshot {
@@ -60,6 +86,10 @@ export interface MapSnapshot {
   readonly completedStoneTasks: number;
   readonly availableStoneWorkPositions: number;
   readonly totalStoneWorkPositions: number;
+  readonly buildingStoneCost: number;
+  readonly unfinishedSiteCount: number;
+  readonly completedBuildingCount: number;
+  readonly constructionSites: readonly ConstructionSiteSnapshot[];
   readonly placementActive: boolean;
   readonly placementPreview: PlacementPreviewSnapshot | null;
   readonly placedBuildings: readonly PlacedBuilding[];
@@ -83,6 +113,10 @@ export interface MapController {
   deselectVillager(): void;
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
   assignGatherStoneTask(villagerId?: string): TaskCommandResult;
+  assignConstructBuildingTask(
+    villagerId?: string,
+    buildingId?: string,
+  ): TaskCommandResult;
   enterPlacementMode(origin?: GridCell): void;
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;

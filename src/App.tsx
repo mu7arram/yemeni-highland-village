@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { createGame } from './game/createGame';
 import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBridge';
 import {
+  CONSTRUCTION_STONE_COST,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
 } from './sim/waterGathering';
@@ -39,6 +40,7 @@ const INITIAL_VILLAGERS: readonly VillagerSnapshot[] = DEFAULT_VILLAGER_SPECS.ma
     activeTaskKind: null,
     gatheringProgress: 0,
     assignedWorkCell: null,
+    assignedBuildingId: null,
   }),
 );
 
@@ -55,6 +57,10 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   completedStoneTasks: 0,
   availableStoneWorkPositions: 1,
   totalStoneWorkPositions: 1,
+  buildingStoneCost: CONSTRUCTION_STONE_COST,
+  unfinishedSiteCount: 0,
+  completedBuildingCount: 0,
+  constructionSites: [],
   placementActive: false,
   placementPreview: null,
   placedBuildings: [],
@@ -179,13 +185,31 @@ export default function App() {
     () =>
       snapshot.villagers.filter(
         (item) =>
-          item.activity === 'gathering-water' || item.activity === 'gathering-stone',
+          item.activity === 'gathering-water' ||
+          item.activity === 'gathering-stone' ||
+          item.activity === 'constructing',
       ),
     [snapshot.villagers],
   );
 
-  const canAssignTask =
-    selectedVillager !== null && !selectedVillager.hasActiveTask;
+  const canAssignGather =
+    selectedVillager !== null &&
+    (!selectedVillager.hasActiveTask ||
+      selectedVillager.activeTaskKind === 'construct-building');
+
+  const canAssignBuild =
+    selectedVillager !== null &&
+    (!selectedVillager.hasActiveTask ||
+      (selectedVillager.activeTaskKind === 'construct-building' &&
+        snapshot.unfinishedSiteCount > 1));
+
+  const openConstructionSitesCount = useMemo(
+    () =>
+      snapshot.constructionSites.filter(
+        (site) => site.status === 'under-construction' && site.assignedBuilderId === null,
+      ).length,
+    [snapshot.constructionSites],
+  );
 
   const taskHint = useMemo(
     () => deriveVillagerTaskHint(snapshot, selectedVillager),
@@ -217,6 +241,13 @@ export default function App() {
     const controller = controllerRef.current;
     if (!controller) return;
     const result = controller.assignGatherStoneTask();
+    setTaskStatusMessage(result.message);
+  };
+
+  const handleAssignConstructSite = (buildingId?: string) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = controller.assignConstructBuildingTask(undefined, buildingId);
     setTaskStatusMessage(result.message);
   };
 
@@ -376,7 +407,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Stone gathering</span>
+        <span className="phase-badge">Cycle 1 · Villager construction</span>
       </header>
 
       <main id="home" className="page-content">
@@ -502,6 +533,23 @@ export default function App() {
                       {snapshot.totalStoneWorkPositions} open
                     </span>
                   </span>
+                  {snapshot.unfinishedSiteCount > 0 ? (
+                    <span
+                      className={
+                        openConstructionSitesCount > 0
+                          ? 'status-badge status-badge-walkable'
+                          : 'status-badge status-badge-blocked'
+                      }
+                    >
+                      <span aria-hidden="true">
+                        {openConstructionSitesCount > 0 ? '●' : '✕'}
+                      </span>
+                      <span>
+                        Build sites: {openConstructionSitesCount} /{' '}
+                        {snapshot.unfinishedSiteCount} open
+                      </span>
+                    </span>
+                  ) : null}
                 </div>
                 <p className="villager-activity">
                   {selectedVillager
@@ -552,7 +600,17 @@ export default function App() {
                   {gatheringVillagers.map((villager) => {
                     const percent = Math.round(villager.gatheringProgress * 100);
                     const isStone = villager.activity === 'gathering-stone';
-                    const taskWord = isStone ? 'Stone' : 'Water';
+                    const isConstructing = villager.activity === 'constructing';
+                    const taskWord = isStone
+                      ? 'Stone'
+                      : isConstructing
+                        ? 'Build'
+                        : 'Water';
+                    const ariaTaskLabel = isStone
+                      ? 'stone gathering'
+                      : isConstructing
+                        ? 'construction'
+                        : 'water gathering';
                     return (
                       <div key={villager.id} className="task-progress-row">
                         <span className="task-progress-owner">
@@ -561,7 +619,7 @@ export default function App() {
                         <div
                           className="task-progress-track"
                           role="progressbar"
-                          aria-label={`${villager.label} ${isStone ? 'stone' : 'water'} gathering progress`}
+                          aria-label={`${villager.label} ${ariaTaskLabel} progress`}
                           aria-valuemin={0}
                           aria-valuemax={100}
                           aria-valuenow={percent}
@@ -570,7 +628,9 @@ export default function App() {
                             className={
                               isStone
                                 ? 'task-progress-fill task-progress-fill-stone'
-                                : 'task-progress-fill'
+                                : isConstructing
+                                  ? 'task-progress-fill task-progress-fill-build'
+                                  : 'task-progress-fill'
                             }
                             style={{ width: `${percent}%` }}
                           />
@@ -590,7 +650,7 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignTask}
+                  disabled={!canAssignGather}
                   aria-describedby="villager-task-hint"
                   onClick={handleAssignGatherWater}
                 >
@@ -599,11 +659,20 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignTask}
+                  disabled={!canAssignGather}
                   aria-describedby="villager-task-hint"
                   onClick={handleAssignGatherStone}
                 >
                   Gather stone
+                </button>
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  disabled={!canAssignBuild}
+                  aria-describedby="villager-task-hint"
+                  onClick={() => handleAssignConstructSite()}
+                >
+                  Build site
                 </button>
                 <button
                   type="button"
@@ -631,23 +700,38 @@ export default function App() {
               <div className="placement-header">
                 <div className="placement-identity">
                   <h3 id="placement-panel-heading" className="villager-name">
-                    Building placement
+                    Building placement &amp; construction
                   </h3>
                   <span
                     className={
                       placementUi.badgeTone === 'valid'
                         ? 'status-badge status-badge-walkable'
-                        : placementUi.badgeTone === 'invalid'
-                          ? 'status-badge status-badge-blocked'
-                          : 'status-badge status-badge-inactive'
+                        : placementUi.badgeTone === 'insufficient-stone'
+                          ? 'status-badge status-badge-warning'
+                          : placementUi.badgeTone === 'invalid'
+                            ? 'status-badge status-badge-blocked'
+                            : 'status-badge status-badge-inactive'
                     }
                   >
                     <span aria-hidden="true">{placementUi.badgeIcon}</span>
                     <span>{placementUi.badgeText}</span>
                   </span>
+                  <span
+                    className={
+                      placementUi.hasEnoughStone
+                        ? 'status-badge status-badge-walkable'
+                        : 'status-badge status-badge-warning'
+                    }
+                  >
+                    <span aria-hidden="true">
+                      {placementUi.hasEnoughStone ? '✓' : '!'}
+                    </span>
+                    <span>{placementUi.stoneCostLabel}</span>
+                  </span>
                 </div>
                 <span className="placement-count">
-                  Placed: {snapshot.placedBuildings.length}
+                  In progress: {snapshot.unfinishedSiteCount} · Built:{' '}
+                  {snapshot.completedBuildingCount}
                 </span>
               </div>
 
@@ -693,6 +777,7 @@ export default function App() {
                 id="placement-live-status"
                 className={
                   placementUi.badgeTone === 'invalid' ||
+                  placementUi.badgeTone === 'insufficient-stone' ||
                   (!snapshot.placementActive &&
                     snapshot.lastPlacementFeedback?.outcome === 'rejected')
                     ? 'placement-feedback placement-feedback-invalid'
@@ -707,6 +792,100 @@ export default function App() {
               >
                 {placementStatusMessage}
               </p>
+
+              {snapshot.constructionSites.length > 0 ? (
+                <ul
+                  className="construction-site-list"
+                  aria-label="Construction sites and placed structures"
+                >
+                  {snapshot.constructionSites.map((site) => {
+                    const percent = Math.round(site.progress * 100);
+                    const isCompleted = site.status === 'completed';
+                    const builderText = isCompleted
+                      ? 'Status: Completed structure'
+                      : site.assignedBuilderLabel
+                        ? `Builder: ${site.assignedBuilderLabel} (${site.builderPhase === 'constructing' ? 'building' : 'walking'} at Col ${site.workCell.col}, Row ${site.workCell.row})`
+                        : `Builder: Unassigned · Work spot: Col ${site.workCell.col}, Row ${site.workCell.row}`;
+
+                    return (
+                      <li key={site.id} className="construction-site-card">
+                        <div className="construction-site-top">
+                          <div className="construction-site-title">
+                            <strong>{site.label}</strong>
+                            <span className="construction-site-coords">
+                              Col {site.origin.col}, Row {site.origin.row}
+                            </span>
+                          </div>
+                          <span
+                            className={
+                              isCompleted
+                                ? 'status-badge status-badge-walkable'
+                                : site.assignedBuilderId
+                                  ? 'status-badge status-badge-warning'
+                                  : 'status-badge status-badge-inactive'
+                            }
+                          >
+                            <span aria-hidden="true">
+                              {isCompleted ? '✓' : site.assignedBuilderId ? '●' : '○'}
+                            </span>
+                            <span>
+                              {isCompleted
+                                ? 'Completed'
+                                : site.assignedBuilderId
+                                  ? 'Building'
+                                  : 'Needs builder'}
+                            </span>
+                          </span>
+                        </div>
+
+                        <p className="construction-site-meta">{builderText}</p>
+
+                        {!isCompleted ? (
+                          <div className="construction-site-controls">
+                            <div className="task-progress-row construction-site-progress">
+                              <div
+                                className="task-progress-track"
+                                role="progressbar"
+                                aria-label={`${site.label} construction progress`}
+                                aria-valuemin={0}
+                                aria-valuemax={100}
+                                aria-valuenow={percent}
+                              >
+                                <div
+                                  className="task-progress-fill task-progress-fill-build"
+                                  style={{ width: `${percent}%` }}
+                                />
+                              </div>
+                              <span className="task-progress-label">{percent}%</span>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="control-button"
+                              aria-label={
+                                selectedVillager !== null &&
+                                selectedVillager.id === site.assignedBuilderId
+                                  ? `${selectedVillager.label} assigned to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
+                                  : `Assign builder to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
+                              }
+                              disabled={
+                                selectedVillager !== null &&
+                                selectedVillager.id === site.assignedBuilderId
+                              }
+                              onClick={() => handleAssignConstructSite(site.id)}
+                            >
+                              {selectedVillager !== null &&
+                              selectedVillager.id === site.assignedBuilderId
+                                ? `${selectedVillager.label} assigned`
+                                : 'Assign builder'}
+                            </button>
+                          </div>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
             </section>
 
             <div className="map-status">
@@ -749,7 +928,15 @@ export default function App() {
                         {' '}
                         · {selectedInspection.placedBuilding.label} (
                         {selectedInspection.placedBuilding.footprint.cols}×
-                        {selectedInspection.placedBuilding.footprint.rows} footprint)
+                        {selectedInspection.placedBuilding.footprint.rows} footprint,{' '}
+                        {selectedInspection.placedBuilding.status === 'completed'
+                          ? 'Completed'
+                          : `Under construction ${Math.round(
+                              (selectedInspection.placedBuilding.workTicksCompleted /
+                                selectedInspection.placedBuilding.workTicksRequired) *
+                                100,
+                            )}%`}
+                        )
                       </span>
                     ) : null}
                   </p>
@@ -876,14 +1063,17 @@ export default function App() {
 
           <p id="map-controls-help" className="world-caption">
             Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
-            and press G or Gather water to draw water at one of two well-adjacent work spots, or
-            press T or Gather stone to gather stone at the single-capacity upper limestone boulder
-            work spot. Select Place structure (2×2) or press B to preview a 2×2 placeholder
-            building site, click or press Enter to place on valid ground, and press Escape to
-            cancel. Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to
-            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses
-            geometric placeholders; building costs, construction work, multiple stone sources,
-            general pathfinding, save/load, and production art are not implemented yet.
+            and press G or Gather water to draw water at one of two well-adjacent work spots, press
+            T or Gather stone to gather stone at the single-capacity upper limestone boulder work
+            spot, or press C or Build site to send one builder to an unfinished construction site.
+            Select Place structure (2×2) or press B to preview a 2×2 site (cost: 3 stone), click or
+            press Enter to place an unfinished site when valid and affordable, and press Escape to
+            cancel. Switching a builder to another task preserves construction progress without
+            refunding stone and opens the work spot for another villager. Drag or use WASD /
+            Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow keys
+            to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple building
+            types, multiple stone sources, construction animations, refunds/demolition, general
+            pathfinding, save/load, and production art are not implemented yet.
           </p>
         </section>
       </main>

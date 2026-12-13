@@ -471,10 +471,12 @@ describe('IsometricMapScene multi-villager and concurrent water-gathering integr
 });
 
 describe('IsometricMapScene placeholder building placement integration', () => {
-  it('previews valid/invalid footprints, rejects invalid sites, places grounded 2x2 buildings on click/confirm, and ignores dragged or canceled pointers', () => {
+  it('previews valid/invalid footprints, enforces 3 stone cost, places grounded 2x2 construction sites on click/confirm, and ignores dragged or canceled pointers', () => {
     const map = createSampleMap();
     const snapshots: MapSnapshot[] = [];
-    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      initialStone: 3,
+    });
 
     scene.create();
     const overlay = getOverlayGraphics(scene);
@@ -627,6 +629,9 @@ describe('IsometricMapScene placeholder building placement integration', () => {
     latest = snapshots[snapshots.length - 1];
     expect(latest.placementActive).toBe(false);
     expect(latest.placedBuildings).toHaveLength(1);
+    expect(latest.placedBuildings[0].status).toBe('under-construction');
+    expect(latest.unfinishedSiteCount).toBe(1);
+    expect(latest.stoneCount).toBe(0);
     expect(latest.lastPlacementFeedback?.outcome).toBe('placed');
 
     const placedVisual = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
@@ -763,5 +768,124 @@ describe('IsometricMapScene deterministic stone-gathering integration', () => {
       'walking-route',
     );
     expect(latest.availableStoneWorkPositions).toBe(1);
+  });
+});
+
+describe('IsometricMapScene villager-driven construction loop integration', () => {
+  it('connects stone gathering, 3-stone site placement, construction progress, builder switching, completion, and concurrent gathering', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      ticksPerCell: 2,
+      workTicksRequired: 4,
+      stoneWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 10,
+    });
+
+    scene.create();
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Insufficient stone at valid site (10, 8) rejects without changing state or resources
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(latest().placementPreview?.siteValid).toBe(true);
+    expect(latest().placementPreview?.hasEnoughStone).toBe(false);
+    expect(latest().placementPreview?.valid).toBe(false);
+    const insufficientConfirm = scene.confirmPlacement();
+    expect(insufficientConfirm.ok).toBe(false);
+    expect(insufficientConfirm.reasons).toContain('insufficient-stone');
+    expect(latest().placedBuildings).toHaveLength(0);
+    expect(latest().stoneCount).toBe(0);
+    scene.exitPlacementMode();
+
+    // Gather 3 stone with Villager 2
+    for (let round = 1; round <= 3; round += 1) {
+      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+      for (let tick = 0; tick < 80; tick += 1) {
+        scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      }
+      expect(latest().stoneCount).toBe(round);
+      expect(latest().villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+        'walking-route',
+      );
+    }
+
+    // Confirm valid site at (10, 8) -> deducts 3 stone and creates 1 unfinished site
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(latest().placementPreview?.valid).toBe(true);
+    const placed = scene.confirmPlacement();
+    expect(placed.ok).toBe(true);
+    expect(latest().stoneCount).toBe(0);
+    expect(latest().unfinishedSiteCount).toBe(1);
+    expect(latest().completedBuildingCount).toBe(0);
+    expect(latest().constructionSites[0].status).toBe('under-construction');
+
+    const siteGraphics = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
+    expect(
+      siteGraphics.calls.some(
+        (call) => call.method === 'lineStyle' && call.args[1] === 0x8c5a2b,
+      ),
+    ).toBe(true);
+
+    // Assign Villager 2 as builder and verify single-builder occupancy rejection
+    const assignBuilder2 = scene.assignConstructBuildingTask('villager-2');
+    expect(assignBuilder2.ok).toBe(true);
+    expect(latest().constructionSites[0].assignedBuilderId).toBe('villager-2');
+
+    const rejectedBuilder1 = scene.assignConstructBuildingTask('villager-1');
+    expect(rejectedBuilder1.ok).toBe(false);
+    expect(rejectedBuilder1.message).toMatch(/already assigned/i);
+
+    // Advance until Villager 2 arrives and completes 5 / 10 ticks of construction
+    let safety = 0;
+    while (
+      latest().villagers.find((v) => v.id === 'villager-2')?.activity !==
+        'constructing' &&
+      safety < 100
+    ) {
+      scene.update(safety * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      safety += 1;
+    }
+    expect(
+      latest().villagers.find((v) => v.id === 'villager-2')?.activity,
+    ).toBe('constructing');
+
+    for (let tick = 0; tick < 5; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().constructionSites[0].progress).toBeCloseTo(0.5, 2);
+    expect(latest().constructionSites[0].workTicksCompleted).toBe(5);
+
+    // Switch Villager 2 to Gather water -> progress preserved (5/10), no refund, site opens
+    const switched = scene.assignGatherWaterTask('villager-2');
+    expect(switched.ok).toBe(true);
+    expect(switched.message).toMatch(/progress preserved/i);
+    expect(latest().stoneCount).toBe(0);
+    expect(latest().constructionSites[0].workTicksCompleted).toBe(5);
+    expect(latest().constructionSites[0].assignedBuilderId).toBeNull();
+
+    // Assign Villager 1 to finish construction while Villager 3 gathers stone concurrently
+    expect(scene.assignConstructBuildingTask('villager-1').ok).toBe(true);
+    expect(scene.assignGatherStoneTask('villager-3').ok).toBe(true);
+
+    for (let tick = 0; tick < 120; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+
+    expect(latest().completedBuildingCount).toBe(1);
+    expect(latest().unfinishedSiteCount).toBe(0);
+    expect(latest().constructionSites[0].status).toBe('completed');
+    expect(latest().constructionSites[0].progress).toBe(1);
+    expect(latest().waterCount).toBe(1);
+    expect(latest().stoneCount).toBe(1);
+
+    // Completed building graphics were redrawn with the neutral placeholder structure top fill (0xd3d7da)
+    const lastClearIdx = siteGraphics.calls
+      .map((call) => call.method)
+      .lastIndexOf('clear');
+    expect(
+      siteGraphics.calls
+        .slice(lastClearIdx)
+        .some((call) => call.method === 'fillStyle' && call.args[0] === 0xd3d7da),
+    ).toBe(true);
   });
 });
