@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createGame } from './game/createGame';
 import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBridge';
+import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   CONSTRUCTION_STONE_COST,
   DEFAULT_VILLAGER_SPECS,
@@ -18,6 +19,14 @@ import {
   handlePlacementKeyboardCommand,
   inspectCellWithPlacedBuildings,
 } from './ui/placementUi';
+import {
+  createInitialSaveUiState,
+  deriveSaveUiViewModel,
+  inspectStoredVillageSave,
+  performLoadVillage,
+  performSaveVillage,
+  type SaveUiState,
+} from './ui/saveUi';
 import {
   INITIAL_TASK_STATUS_MESSAGE,
   deriveVillagerTaskHint,
@@ -45,6 +54,7 @@ const INITIAL_VILLAGERS: readonly VillagerSnapshot[] = DEFAULT_VILLAGER_SPECS.ma
 );
 
 const INITIAL_SNAPSHOT: MapSnapshot = {
+  sessionRevision: 0,
   selectedCell: DEFAULT_SELECTED_CELL,
   hoveredCell: null,
   selectedVillagerId: null,
@@ -74,8 +84,10 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
 
 export default function App() {
   const sampleMap = useMemo(() => createSampleMap(), []);
+  const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<MapController | null>(null);
+  const saveBusyRef = useRef(false);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
   const [taskStatusMessage, setTaskStatusMessage] = useState<string>(
@@ -83,6 +95,9 @@ export default function App() {
   );
   const [placementStatusMessage, setPlacementStatusMessage] = useState<string>(
     PLACEMENT_IDLE_MESSAGE,
+  );
+  const [saveUiState, setSaveUiState] = useState<SaveUiState>(() =>
+    createInitialSaveUiState(),
   );
   const prevSnapshotRef = useRef<MapSnapshot>(INITIAL_SNAPSHOT);
 
@@ -109,8 +124,26 @@ export default function App() {
   }, [sampleMap]);
 
   useEffect(() => {
+    let cancelled = false;
+    void inspectStoredVillageSave(saveStore, sampleMap).then((nextState) => {
+      if (!cancelled) {
+        setSaveUiState(nextState);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [saveStore, sampleMap]);
+
+  useEffect(() => {
     const prev = prevSnapshotRef.current;
     prevSnapshotRef.current = snapshot;
+
+    if (snapshot.sessionRevision !== prev.sessionRevision) {
+      setTaskStatusMessage(INITIAL_TASK_STATUS_MESSAGE);
+      setPlacementStatusMessage(PLACEMENT_IDLE_MESSAGE);
+      return;
+    }
 
     const nextTaskMessage = describeTaskTransition(prev, snapshot);
     if (nextTaskMessage) {
@@ -172,6 +205,7 @@ export default function App() {
   );
 
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
+  const saveUi = useMemo(() => deriveSaveUiViewModel(saveUiState), [saveUiState]);
 
   const selectedVillager = useMemo(
     () =>
@@ -266,6 +300,60 @@ export default function App() {
     if (!controller) return;
     const result = controller.confirmPlacement();
     setPlacementStatusMessage(result.message);
+  };
+
+  const handleSaveVillage = async () => {
+    const controller = controllerRef.current;
+    if (!controller || saveBusyRef.current) return;
+    saveBusyRef.current = true;
+    const snapshotState = saveUiState;
+    setSaveUiState((prev) => ({
+      ...prev,
+      busy: 'saving',
+      statusMessage: 'Saving village to local browser storage…',
+      feedbackTone: 'neutral',
+    }));
+    try {
+      const nextState = await performSaveVillage(saveStore, controller, snapshotState);
+      setSaveUiState(nextState);
+    } finally {
+      saveBusyRef.current = false;
+    }
+  };
+
+  const handleLoadVillage = async () => {
+    const controller = controllerRef.current;
+    if (!controller || saveBusyRef.current) return;
+    saveBusyRef.current = true;
+    setSaveUiState((prev) => ({
+      ...prev,
+      busy: 'loading',
+      statusMessage: 'Loading saved village from local browser storage…',
+      feedbackTone: 'neutral',
+    }));
+    try {
+      const nextState = await performLoadVillage(saveStore, controller);
+      setSaveUiState(nextState);
+    } finally {
+      saveBusyRef.current = false;
+    }
+  };
+
+  const handleRetrySaveCheck = async () => {
+    if (saveBusyRef.current) return;
+    saveBusyRef.current = true;
+    setSaveUiState((prev) => ({
+      ...prev,
+      busy: 'checking',
+      statusMessage: 'Checking local browser save storage…',
+      feedbackTone: 'neutral',
+    }));
+    try {
+      const nextState = await inspectStoredVillageSave(saveStore, sampleMap);
+      setSaveUiState(nextState);
+    } finally {
+      saveBusyRef.current = false;
+    }
   };
 
   const handleCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -407,7 +495,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Villager construction</span>
+        <span className="phase-badge">Cycle 1 · Local village save</span>
       </header>
 
       <main id="home" className="page-content">
@@ -888,6 +976,86 @@ export default function App() {
               ) : null}
             </section>
 
+            <section
+              className="save-panel"
+              aria-labelledby="save-panel-heading"
+            >
+              <div className="save-header">
+                <div className="save-identity">
+                  <h3 id="save-panel-heading" className="villager-name">
+                    Local village save
+                  </h3>
+                  <span
+                    className={
+                      saveUi.badgeTone === 'walkable'
+                        ? 'status-badge status-badge-walkable'
+                        : saveUi.badgeTone === 'warning'
+                          ? 'status-badge status-badge-warning'
+                          : saveUi.badgeTone === 'blocked'
+                            ? 'status-badge status-badge-blocked'
+                            : 'status-badge status-badge-inactive'
+                    }
+                  >
+                    <span aria-hidden="true">{saveUi.badgeIcon}</span>
+                    <span>{saveUi.badgeText}</span>
+                  </span>
+                </div>
+              </div>
+
+              <p className="save-summary">{saveUi.summaryText}</p>
+
+              <div
+                className="save-actions"
+                role="group"
+                aria-label="Local save and load controls"
+              >
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  disabled={!saveUi.canSave || Boolean(previewError)}
+                  aria-describedby="save-live-status"
+                  onClick={() => void handleSaveVillage()}
+                >
+                  {saveUiState.busy === 'saving' ? 'Saving…' : 'Save village'}
+                </button>
+                <button
+                  type="button"
+                  className="control-button"
+                  disabled={!saveUi.canLoad || Boolean(previewError)}
+                  aria-describedby="save-live-status"
+                  onClick={() => void handleLoadVillage()}
+                >
+                  {saveUiState.busy === 'loading' ? 'Loading…' : 'Load saved village'}
+                </button>
+                {saveUiState.availability === 'error' ? (
+                  <button
+                    type="button"
+                    className="control-button"
+                    disabled={!saveUi.canRetryCheck || Boolean(previewError)}
+                    aria-describedby="save-live-status"
+                    onClick={() => void handleRetrySaveCheck()}
+                  >
+                    {saveUiState.busy === 'checking' ? 'Checking…' : 'Retry storage check'}
+                  </button>
+                ) : null}
+              </div>
+
+              <p
+                id="save-live-status"
+                className={
+                  saveUi.feedbackTone === 'success'
+                    ? 'save-feedback save-feedback-success'
+                    : saveUi.feedbackTone === 'error'
+                      ? 'save-feedback save-feedback-error'
+                      : 'save-feedback'
+                }
+                role="status"
+                aria-live="polite"
+              >
+                {saveUiState.statusMessage}
+              </p>
+            </section>
+
             <div className="map-status">
               <div className="status-selected" role="status" aria-live="polite">
                 <div className="status-primary">
@@ -1069,11 +1237,13 @@ export default function App() {
             Select Place structure (2×2) or press B to preview a 2×2 site (cost: 3 stone), click or
             press Enter to place an unfinished site when valid and affordable, and press Escape to
             cancel. Switching a builder to another task preserves construction progress without
-            refunding stone and opens the work spot for another villager. Drag or use WASD /
-            Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow keys
-            to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple building
-            types, multiple stone sources, construction animations, refunds/demolition, general
-            pathfinding, save/load, and production art are not implemented yet.
+            refunding stone and opens the work spot for another villager. Use Save village and Load
+            saved village to persist resources, villagers, active tasks, construction progress, and
+            placed structures locally in this browser (IndexedDB for this site origin). Drag or use
+            WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow
+            keys to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple
+            building types, multiple stone sources, construction animations, refunds/demolition,
+            general pathfinding, and production art are not implemented yet.
           </p>
         </section>
       </main>

@@ -3,6 +3,7 @@ import type {
   PlacementRejectionReason,
 } from '../sim/buildingPlacement';
 import type { BuildingConstructionStatus } from '../sim/construction';
+import type { VillageSaveSummary, VillageSaveV1 } from '../sim/villageSave';
 import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
 
@@ -57,6 +58,12 @@ export interface PlacementFeedbackSnapshot {
   readonly message: string;
 }
 
+export interface LoadSaveCommandResult {
+  readonly ok: boolean;
+  readonly message: string;
+  readonly summary: VillageSaveSummary | null;
+}
+
 export interface ConstructionSiteSnapshot {
   readonly id: string;
   readonly label: string;
@@ -74,6 +81,7 @@ export interface ConstructionSiteSnapshot {
 }
 
 export interface MapSnapshot {
+  readonly sessionRevision: number;
   readonly selectedCell: GridCell;
   readonly hoveredCell: GridCell | null;
   readonly selectedVillagerId: string | null;
@@ -121,5 +129,7 @@ export interface MapController {
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;
   confirmPlacement(): PlacementCommandResult;
+  exportSave(savedAt?: string): VillageSaveV1;
+  loadSave(raw: unknown): LoadSaveCommandResult;
   destroy(): void;
 }

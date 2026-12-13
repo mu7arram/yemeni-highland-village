@@ -21,7 +21,12 @@ class MockGraphics {
   x = 0;
   y = 0;
   depth = 0;
+  destroyed = false;
   readonly calls: MockGraphicsCall[] = [];
+
+  destroy(): void {
+    this.destroyed = true;
+  }
 
   setName(value: string): this {
     this.name = value;
@@ -887,5 +892,152 @@ describe('IsometricMapScene villager-driven construction loop integration', () =
         .slice(lastClearIdx)
         .some((call) => call.method === 'fillStyle' && call.args[0] === 0xd3d7da),
     ).toBe(true);
+  });
+});
+
+describe('IsometricMapScene local save export and load integration', () => {
+  it('exports and restores resources, active tasks, unfinished construction progress, completed structures, and Phaser visuals', () => {
+    const map = createSampleMap();
+    const simOptions = {
+      ticksPerCell: 2,
+      workTicksRequired: 6,
+      stoneWorkTicksRequired: 4,
+      constructionWorkTicksRequired: 10,
+      initialWater: 2,
+      initialStone: 7,
+    };
+
+    const sourceSnapshots: MapSnapshot[] = [];
+    const sourceScene = new IsometricMapScene(
+      map,
+      (snapshot) => sourceSnapshots.push(snapshot),
+      simOptions,
+    );
+    sourceScene.create();
+
+    // Place and finish building #1 at (10, 8)
+    sourceScene.enterPlacementMode({ col: 10, row: 8 });
+    expect(sourceScene.confirmPlacement().ok).toBe(true);
+    expect(
+      sourceScene.assignConstructBuildingTask('villager-2', 'placeholder-building-1').ok,
+    ).toBe(true);
+    for (let tick = 0; tick < 80; tick += 1) {
+      sourceScene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(sourceSnapshots[sourceSnapshots.length - 1].completedBuildingCount).toBe(1);
+
+    // Place unfinished site #2 at (1, 1), advance partial construction to 4/10, and start water gathering
+    sourceScene.enterPlacementMode({ col: 1, row: 1 });
+    expect(sourceScene.confirmPlacement().ok).toBe(true);
+    expect(
+      sourceScene.assignConstructBuildingTask('villager-1', 'placeholder-building-2').ok,
+    ).toBe(true);
+    let safety = 0;
+    while (
+      sourceSnapshots[sourceSnapshots.length - 1].villagers.find(
+        (v) => v.id === 'villager-1',
+      )?.activity !== 'constructing' &&
+      safety < 120
+    ) {
+      sourceScene.update(safety * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      safety += 1;
+    }
+    for (let tick = 0; tick < 4; tick += 1) {
+      sourceScene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(sourceScene.assignGatherWaterTask('villager-3').ok).toBe(true);
+    sourceScene.update(SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+
+    const saved = sourceScene.exportSave('2026-12-13T18:15:00.000Z');
+    const sourceSnap = sourceSnapshots[sourceSnapshots.length - 1];
+
+    // Create a second scene with an extra building that should be cleared/destroyed on load
+    const targetSnapshots: MapSnapshot[] = [];
+    const targetScene = new IsometricMapScene(
+      map,
+      (snapshot) => targetSnapshots.push(snapshot),
+      simOptions,
+    );
+    targetScene.create();
+    targetScene.enterPlacementMode({ col: 1, row: 12 });
+    expect(targetScene.confirmPlacement().ok).toBe(true);
+    const staleBuildingGraphics = getPlacedBuildingGraphics(
+      targetScene,
+      'placeholder-building-1',
+    );
+    expect(staleBuildingGraphics.destroyed).toBe(false);
+
+    const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
+    expect(loadResult.ok).toBe(true);
+    expect(loadResult.summary).toEqual({
+      schemaVersion: 1,
+      savedAt: '2026-12-13T18:15:00.000Z',
+      water: sourceSnap.waterCount,
+      stone: sourceSnap.stoneCount,
+      unfinishedSiteCount: 1,
+      completedBuildingCount: 1,
+    });
+
+    // Stale pre-load building graphics were destroyed and replaced by saved buildings
+    expect(staleBuildingGraphics.destroyed).toBe(true);
+
+    const restoredSnap = targetSnapshots[targetSnapshots.length - 1];
+    expect(restoredSnap.sessionRevision).toBe(1);
+    expect(restoredSnap.waterCount).toBe(sourceSnap.waterCount);
+    expect(restoredSnap.stoneCount).toBe(sourceSnap.stoneCount);
+    expect(restoredSnap.completedBuildingCount).toBe(1);
+    expect(restoredSnap.unfinishedSiteCount).toBe(1);
+    expect(restoredSnap.constructionSites[1].workTicksCompleted).toBe(
+      sourceSnap.constructionSites[1].workTicksCompleted,
+    );
+    expect(restoredSnap.villagers).toEqual(sourceSnap.villagers);
+
+    // Completed and unfinished buildings both exist as non-destroyed graphics in the restored scene
+    const restoredGraphicsList = (
+      targetScene as unknown as { createdGraphics: MockGraphics[] }
+    ).createdGraphics;
+    const restoredSite1 = restoredGraphicsList.find(
+      (item) => item.name === 'placed-building-placeholder-building-1' && !item.destroyed,
+    );
+    const restoredSite2 = restoredGraphicsList.find(
+      (item) => item.name === 'placed-building-placeholder-building-2' && !item.destroyed,
+    );
+    expect(restoredSite1).toBeDefined();
+    expect(restoredSite2).toBeDefined();
+
+    // Subsequent ticks finish construction consistently
+    for (let tick = 0; tick < 30; tick += 1) {
+      targetScene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const afterTicks = targetSnapshots[targetSnapshots.length - 1];
+    expect(afterTicks.completedBuildingCount).toBe(2);
+    expect(afterTicks.unfinishedSiteCount).toBe(0);
+  });
+
+  it('rejects unsupported or malformed save data without mutating the current scene session', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      initialStone: 4,
+      initialWater: 2,
+    });
+    scene.create();
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(scene.confirmPlacement().ok).toBe(true);
+    const beforeSnap = snapshots[snapshots.length - 1];
+    const siteGraphics = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
+
+    const unsupportedResult = scene.loadSave({ schemaVersion: 99 });
+    expect(unsupportedResult.ok).toBe(false);
+    expect(unsupportedResult.summary).toBeNull();
+    expect(unsupportedResult.message).toMatch(/unsupported save format/i);
+
+    const malformedResult = scene.loadSave('corrupted');
+    expect(malformedResult.ok).toBe(false);
+
+    const afterSnap = snapshots[snapshots.length - 1];
+    expect(afterSnap).toEqual(beforeSnap);
+    expect(afterSnap.sessionRevision).toBe(0);
+    expect(siteGraphics.destroyed).toBe(false);
   });
 });
