@@ -17,9 +17,20 @@ import {
   type VillagerState,
 } from './villagerMovement';
 import {
+  confirmCandidatePlacement,
   createInitialBuildingPlacementState,
+  placeBuildingAt,
   type BuildingPlacementState,
+  type PlacedBuilding,
+  type PlacementEvaluation,
 } from './buildingPlacement';
+import {
+  CONSTRUCTION_STONE_COST,
+  DEFAULT_CONSTRUCTION_TICKS,
+  buildVillagerConnectorToWorkCell,
+  getPlacedFootprintCellKeys,
+  validateWalkablePathWithoutBuildings,
+} from './construction';
 import {
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
@@ -29,6 +40,8 @@ import {
 } from './stoneGathering';
 
 export {
+  CONSTRUCTION_STONE_COST,
+  DEFAULT_CONSTRUCTION_TICKS,
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
   STONE_PROP_ID,
@@ -57,10 +70,13 @@ export type VillagerActivity =
   | 'gathering-water'
   | 'moving-to-stone'
   | 'gathering-stone'
+  | 'moving-to-site'
+  | 'constructing'
   | 'returning-to-route';
 
 export type GatherWaterTaskPhase = 'moving-to-well' | 'gathering';
 export type GatherStoneTaskPhase = 'moving-to-stone' | 'gathering';
+export type ConstructBuildingTaskPhase = 'moving-to-site' | 'constructing';
 
 export interface WorkConnector {
   readonly workCell: GridCell;
@@ -76,7 +92,7 @@ export interface ReturnRouteState {
   readonly segmentTick: number;
   readonly resumeRouteIndex: number;
   readonly fromWorkCell: GridCell;
-  readonly taskKind: 'gather-water' | 'gather-stone';
+  readonly taskKind: 'gather-water' | 'gather-stone' | 'construct-building';
 }
 
 export interface GatherWaterTask {
@@ -109,7 +125,24 @@ export interface GatherStoneTask {
   readonly resumeRouteIndex: number;
 }
 
-export type VillagerTask = GatherWaterTask | GatherStoneTask;
+export interface ConstructBuildingTask {
+  readonly kind: 'construct-building';
+  readonly buildingId: string;
+  readonly targetCell: GridCell;
+  readonly workCell: GridCell;
+  readonly route: readonly GridCell[];
+  readonly routeIndex: number;
+  readonly segmentTick: number;
+  readonly connectorStartIndexInRoute: number;
+  readonly phase: ConstructBuildingTaskPhase;
+  readonly returnRoute: readonly GridCell[];
+  readonly resumeRouteIndex: number;
+}
+
+export type VillagerTask =
+  | GatherWaterTask
+  | GatherStoneTask
+  | ConstructBuildingTask;
 
 export interface VillageResources {
   readonly water: number;
@@ -132,6 +165,7 @@ export interface VillageSimulationState {
   readonly resources: VillageResources;
   readonly completedWaterTasks: number;
   readonly completedStoneTasks: number;
+  readonly completedBuildings: number;
   readonly wellPropId: string;
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
@@ -140,6 +174,7 @@ export interface VillageSimulationState {
   readonly stoneCell: GridCell;
   readonly stoneWorkCell: GridCell;
   readonly stoneWorkTicksRequired: number;
+  readonly constructionWorkTicksRequired: number;
   readonly buildingPlacement: BuildingPlacementState;
 }
 
@@ -155,12 +190,15 @@ export interface CreateVillageVillagerOptions {
 export interface CreateVillageSimulationOptions {
   readonly villagers?: readonly CreateVillageVillagerOptions[];
   readonly ticksPerCell?: number;
+  readonly initialWater?: number;
+  readonly initialStone?: number;
   readonly wellPropId?: string;
   readonly wellWorkCells?: readonly GridCell[];
   readonly workTicksRequired?: number;
   readonly stonePropId?: string;
   readonly stoneWorkCell?: GridCell;
   readonly stoneWorkTicksRequired?: number;
+  readonly constructionWorkTicksRequired?: number;
 }
 
 export type TaskAssignmentFailureReason =
@@ -170,7 +208,11 @@ export type TaskAssignmentFailureReason =
   | 'stone-source-not-found'
   | 'no-available-work-cell'
   | 'invalid-work-cell'
-  | 'invalid-work-route';
+  | 'invalid-work-route'
+  | 'no-construction-site'
+  | 'construction-site-not-found'
+  | 'construction-already-completed'
+  | 'construction-site-occupied';
 
 export type AssignTaskResult =
   | { readonly ok: true; readonly state: VillageSimulationState }
@@ -178,6 +220,22 @@ export type AssignTaskResult =
       readonly ok: false;
       readonly state: VillageSimulationState;
       readonly reason: TaskAssignmentFailureReason;
+      readonly message: string;
+    };
+
+export type VillagePlacementResult =
+  | {
+      readonly ok: true;
+      readonly state: VillageSimulationState;
+      readonly building: PlacedBuilding;
+      readonly evaluation: PlacementEvaluation;
+      readonly message: string;
+    }
+  | {
+      readonly ok: false;
+      readonly state: VillageSimulationState;
+      readonly building: null;
+      readonly evaluation: PlacementEvaluation | null;
       readonly message: string;
     };
 
@@ -190,6 +248,7 @@ export interface VillageElapsedStep {
 export interface BuiltWorkRoute {
   readonly route: readonly GridCell[];
   readonly segmentTick: number;
+  readonly connectorStartIndexInRoute: number;
 }
 
 /**
@@ -378,7 +437,7 @@ function sliceBackward(
 function buildShortestLoopSlice(
   villager: VillagerState,
   targetRouteIndex: number,
-): BuiltWorkRoute {
+): { readonly route: readonly GridCell[]; readonly segmentTick: number } {
   const loop = villager.route;
   const length = loop.length;
   const currentIndex = villager.routeIndex;
@@ -543,7 +602,7 @@ export function isStoneWorkCellAvailable(
   return getAvailableStoneWorkCells(map, state).length > 0;
 }
 
-/** Creates the initial deterministic simulation state for the villager group, well, and stone source. */
+/** Creates the initial deterministic simulation state for the villager group, well, stone source, and placement state. */
 export function createVillageSimulation(
   map: SampleMap,
   options: CreateVillageSimulationOptions = {},
@@ -555,6 +614,10 @@ export function createVillageSimulation(
   const rawStoneWorkCell = options.stoneWorkCell ?? DEFAULT_STONE_WORK_CELL;
   const stoneWorkTicksRequired =
     options.stoneWorkTicksRequired ?? DEFAULT_STONE_GATHER_TICKS;
+  const constructionWorkTicksRequired =
+    options.constructionWorkTicksRequired ?? DEFAULT_CONSTRUCTION_TICKS;
+  const initialWater = options.initialWater ?? 0;
+  const initialStone = options.initialStone ?? 0;
   const defaultTicksPerCell = options.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
   const rawVillagers = options.villagers ?? DEFAULT_VILLAGER_SPECS;
 
@@ -566,6 +629,24 @@ export function createVillageSimulation(
   if (!Number.isInteger(stoneWorkTicksRequired) || stoneWorkTicksRequired < 1) {
     throw new Error(
       `stoneWorkTicksRequired must be a positive integer, got ${stoneWorkTicksRequired}.`,
+    );
+  }
+  if (
+    !Number.isInteger(constructionWorkTicksRequired) ||
+    constructionWorkTicksRequired < 1
+  ) {
+    throw new Error(
+      `constructionWorkTicksRequired must be a positive integer, got ${constructionWorkTicksRequired}.`,
+    );
+  }
+  if (!Number.isInteger(initialWater) || initialWater < 0) {
+    throw new Error(
+      `initialWater must be a non-negative integer, got ${initialWater}.`,
+    );
+  }
+  if (!Number.isInteger(initialStone) || initialStone < 0) {
+    throw new Error(
+      `initialStone must be a non-negative integer, got ${initialStone}.`,
     );
   }
 
@@ -740,9 +821,10 @@ export function createVillageSimulation(
 
   return {
     villagers,
-    resources: { water: 0, stone: 0 },
+    resources: { water: initialWater, stone: initialStone },
     completedWaterTasks: 0,
     completedStoneTasks: 0,
+    completedBuildings: 0,
     wellPropId,
     wellCell,
     wellWorkCells,
@@ -751,18 +833,134 @@ export function createVillageSimulation(
     stoneCell,
     stoneWorkCell,
     stoneWorkTicksRequired,
+    constructionWorkTicksRequired,
     buildingPlacement: createInitialBuildingPlacementState(),
+  };
+}
+
+/** Looks up a placed building or unfinished construction site by id. */
+export function getConstructionSiteById(
+  state: VillageSimulationState,
+  buildingId: string,
+): PlacedBuilding | null {
+  return (
+    state.buildingPlacement.placedBuildings.find((item) => item.id === buildingId) ??
+    null
+  );
+}
+
+/** Returns all currently unfinished construction sites in placement order. */
+export function getUnfinishedConstructionSites(
+  state: VillageSimulationState,
+): PlacedBuilding[] {
+  return state.buildingPlacement.placedBuildings.filter(
+    (item) => item.status === 'under-construction',
+  );
+}
+
+/** Finds the villager currently assigned to construct the given building site, if any. */
+export function getConstructionSiteBuilder(
+  state: VillageSimulationState,
+  buildingId: string,
+): VillageVillagerState | null {
+  for (const entry of state.villagers) {
+    if (
+      entry.activeTask?.kind === 'construct-building' &&
+      entry.activeTask.buildingId === buildingId
+    ) {
+      return entry;
+    }
+  }
+  return null;
+}
+
+/** Returns normalized construction completion progress in `[0, 1]` for a placed building. */
+export function getConstructionProgress(building: PlacedBuilding): number {
+  if (building.status === 'completed') {
+    return 1;
+  }
+  return Math.min(1, building.workTicksCompleted / building.workTicksRequired);
+}
+
+/** Atomically validates a 2×2 site + 3 stone cost, deducts stone, and places an unfinished site. */
+export function placeVillageBuildingAt(
+  map: SampleMap,
+  state: VillageSimulationState,
+  origin: GridCell,
+): VillagePlacementResult {
+  const result = placeBuildingAt(map, state, origin);
+  if (!result.ok) {
+    return {
+      ok: false,
+      state,
+      building: null,
+      evaluation: result.evaluation,
+      message: result.message,
+    };
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      resources: {
+        ...state.resources,
+        stone: state.resources.stone - result.stoneDeducted,
+      },
+      buildingPlacement: result.placementState,
+    },
+    building: result.building,
+    evaluation: result.evaluation,
+    message: result.message,
+  };
+}
+
+/** Atomically confirms the active placement candidate + 3 stone cost, leaving state unchanged on failure. */
+export function confirmVillageBuildingPlacement(
+  map: SampleMap,
+  state: VillageSimulationState,
+): VillagePlacementResult {
+  const result = confirmCandidatePlacement(map, state);
+  if (!result.ok) {
+    return {
+      ok: false,
+      state,
+      building: null,
+      evaluation: result.evaluation,
+      message: result.message,
+    };
+  }
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      resources: {
+        ...state.resources,
+        stone: state.resources.stone - result.stoneDeducted,
+      },
+      buildingPlacement: result.placementState,
+    },
+    building: result.building,
+    evaluation: result.evaluation,
+    message: result.message,
   };
 }
 
 /**
  * Builds a validated, walkable open route from a villager's current idle or return
- * position along authored loop/connector segments to a specific well work cell.
+ * position along authored loop/connector segments to a specific work cell.
  */
 export function buildValidatedRouteToWorkCell(
   map: SampleMap,
   entry: VillageVillagerState,
-  connector: WellWorkConnector,
+  connector: WorkConnector,
+  placedFootprints: readonly {
+    readonly col: number;
+    readonly row: number;
+    readonly cols: number;
+    readonly rows: number;
+  }[] = [],
 ): BuiltWorkRoute | null {
   if (
     connector.routeIndex < 0 ||
@@ -774,6 +972,7 @@ export function buildValidatedRouteToWorkCell(
 
   let candidateRoute: GridCell[];
   let initialSegmentTick: number;
+  let connectorStartIndexInRoute: number;
 
   if (entry.returnState !== null) {
     const returnState = entry.returnState;
@@ -797,6 +996,7 @@ export function buildValidatedRouteToWorkCell(
         candidateRoute = backwardSlice;
         initialSegmentTick = entry.villager.ticksPerCell - returnState.segmentTick;
       }
+      connectorStartIndexInRoute = 0;
     } else {
       const remainingReturn = returnState.route
         .slice(returnState.routeIndex)
@@ -814,15 +1014,22 @@ export function buildValidatedRouteToWorkCell(
         ...connectorTail,
       ];
       initialSegmentTick = returnState.segmentTick;
+      connectorStartIndexInRoute =
+        remainingReturn.length - 1 + loopSlice.route.length - 1;
     }
   } else {
     const loopSlice = buildShortestLoopSlice(entry.villager, connector.routeIndex);
     const connectorTail = connector.path.slice(1).map(cloneCell);
     candidateRoute = [...loopSlice.route, ...connectorTail];
     initialSegmentTick = loopSlice.segmentTick;
+    connectorStartIndexInRoute = loopSlice.route.length - 1;
   }
 
-  const validation = validateWalkablePath(map, candidateRoute);
+  const validation = validateWalkablePathWithoutBuildings(
+    map,
+    placedFootprints,
+    candidateRoute,
+  );
   if (!validation.valid) {
     return null;
   }
@@ -830,6 +1037,99 @@ export function buildValidatedRouteToWorkCell(
   return {
     route: candidateRoute,
     segmentTick: initialSegmentTick,
+    connectorStartIndexInRoute,
+  };
+}
+
+function buildVirtualEntryForSwitchedBuilder(
+  entry: VillageVillagerState,
+): VillageVillagerState {
+  const task = entry.activeTask;
+  if (!task || task.kind !== 'construct-building') {
+    return entry;
+  }
+
+  if (task.phase === 'constructing') {
+    if (task.returnRoute.length <= 1) {
+      return resumeIdleRouteEntry(
+        entry,
+        task.resumeRouteIndex,
+        entry.villager.tickCount,
+      );
+    }
+    return {
+      ...entry,
+      activity: 'returning-to-route',
+      activeTask: null,
+      returnState: {
+        route: task.returnRoute,
+        routeIndex: 0,
+        segmentTick: 0,
+        resumeRouteIndex: task.resumeRouteIndex,
+        fromWorkCell: cloneCell(task.workCell),
+        taskKind: 'construct-building',
+      },
+    };
+  }
+
+  if (task.routeIndex < task.connectorStartIndexInRoute) {
+    const forwardSlice = task.route
+      .slice(task.routeIndex, task.connectorStartIndexInRoute + 1)
+      .map(cloneCell);
+    return {
+      ...entry,
+      activity: 'returning-to-route',
+      activeTask: null,
+      returnState: {
+        route: forwardSlice,
+        routeIndex: 0,
+        segmentTick: task.segmentTick,
+        resumeRouteIndex: task.resumeRouteIndex,
+        fromWorkCell: cloneCell(task.workCell),
+        taskKind: 'construct-building',
+      },
+    };
+  }
+
+  const stepsToWork = task.route.length - 1 - task.routeIndex;
+  if (task.segmentTick === 0) {
+    const returnSlice = task.returnRoute.slice(stepsToWork).map(cloneCell);
+    if (returnSlice.length <= 1) {
+      return resumeIdleRouteEntry(
+        entry,
+        task.resumeRouteIndex,
+        entry.villager.tickCount,
+      );
+    }
+    return {
+      ...entry,
+      activity: 'returning-to-route',
+      activeTask: null,
+      returnState: {
+        route: returnSlice,
+        routeIndex: 0,
+        segmentTick: 0,
+        resumeRouteIndex: task.resumeRouteIndex,
+        fromWorkCell: cloneCell(task.workCell),
+        taskKind: 'construct-building',
+      },
+    };
+  }
+
+  const returnSlice = task.returnRoute.slice(stepsToWork - 1).map(cloneCell);
+  const reversedSegmentTick = entry.villager.ticksPerCell - task.segmentTick;
+  return {
+    ...entry,
+    activity: 'returning-to-route',
+    activeTask: null,
+    returnState: {
+      route: returnSlice,
+      routeIndex: 0,
+      segmentTick: reversedSegmentTick,
+      resumeRouteIndex: task.resumeRouteIndex,
+      fromWorkCell: cloneCell(task.workCell),
+      taskKind: 'construct-building',
+    },
   };
 }
 
@@ -850,7 +1150,8 @@ export function assignGatherWaterTask(
   }
 
   const entry = state.villagers[villagerIndex];
-  if (entry.activeTask !== null) {
+  const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
+  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
     const activeLabel =
       entry.activeTask.kind === 'gather-stone' ? 'gathering stone' : 'gathering water';
     return {
@@ -860,6 +1161,10 @@ export function assignGatherWaterTask(
       message: `${entry.label} is already ${activeLabel}.`,
     };
   }
+
+  const effectiveEntry = isSwitchingFromConstruction
+    ? buildVirtualEntryForSwitchedBuilder(entry)
+    : entry;
 
   const wellProp = findWellProp(map, state.wellPropId);
   if (!wellProp) {
@@ -901,6 +1206,10 @@ export function assignGatherWaterTask(
     };
   }
 
+  const placedFootprints = state.buildingPlacement.placedBuildings.map(
+    (building) => building.footprint,
+  );
+
   interface CandidateAssignment {
     readonly connector: WellWorkConnector;
     readonly built: BuiltWorkRoute;
@@ -910,20 +1219,30 @@ export function assignGatherWaterTask(
 
   let bestCandidate: CandidateAssignment | null = null;
   for (const workCell of availableWorkCells) {
-    const connector = entry.wellWorkConnectors.find((item) =>
+    const connector = effectiveEntry.wellWorkConnectors.find((item) =>
       cellsEqual(item.workCell, workCell),
     );
     if (!connector) continue;
 
-    const built = buildValidatedRouteToWorkCell(map, entry, connector);
+    const built = buildValidatedRouteToWorkCell(
+      map,
+      effectiveEntry,
+      connector,
+      placedFootprints,
+    );
     if (!built) continue;
 
     const returnRoute = [...connector.path].reverse().map(cloneCell);
-    const returnValidation = validateWalkablePath(map, returnRoute);
+    const returnValidation = validateWalkablePathWithoutBuildings(
+      map,
+      placedFootprints,
+      returnRoute,
+    );
     if (!returnValidation.valid) continue;
 
     const travelTicks =
-      (built.route.length - 1) * entry.villager.ticksPerCell - built.segmentTick;
+      (built.route.length - 1) * effectiveEntry.villager.ticksPerCell -
+      built.segmentTick;
     if (!bestCandidate || travelTicks < bestCandidate.travelTicks) {
       bestCandidate = {
         connector,
@@ -944,7 +1263,7 @@ export function assignGatherWaterTask(
   }
 
   const { connector, built, returnRoute } = bestCandidate;
-  const updatedEntry = buildAssignedTaskEntry(entry, {
+  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
     kind: 'gather-water',
     targetPropId: state.wellPropId,
     targetCell: wellCell,
@@ -969,31 +1288,44 @@ export function assignGatherWaterTask(
 
 function buildAssignedTaskEntry(
   entry: VillageVillagerState,
-  options: {
-    readonly kind: 'gather-water' | 'gather-stone';
-    readonly targetPropId: string;
-    readonly targetCell: GridCell;
-    readonly connector: WorkConnector;
-    readonly built: BuiltWorkRoute;
-    readonly returnRoute: readonly GridCell[];
-    readonly workTicksRequired: number;
-  },
+  options:
+    | {
+        readonly kind: 'gather-water' | 'gather-stone';
+        readonly targetPropId: string;
+        readonly targetCell: GridCell;
+        readonly connector: WorkConnector;
+        readonly built: BuiltWorkRoute;
+        readonly returnRoute: readonly GridCell[];
+        readonly workTicksRequired: number;
+      }
+    | {
+        readonly kind: 'construct-building';
+        readonly buildingId: string;
+        readonly targetCell: GridCell;
+        readonly connector: WorkConnector;
+        readonly built: BuiltWorkRoute;
+        readonly returnRoute: readonly GridCell[];
+      },
 ): VillageVillagerState {
   const workCell = cloneCell(options.connector.workCell);
   const targetCell = cloneCell(options.targetCell);
-  const isStone = options.kind === 'gather-stone';
-  const gatheringActivity: VillagerActivity = isStone
-    ? 'gathering-stone'
-    : 'gathering-water';
-  const movingActivity: VillagerActivity = isStone
-    ? 'moving-to-stone'
-    : 'moving-to-well';
 
-  const makeTask = (
-    phase: 'gathering' | 'moving-to-well' | 'moving-to-stone',
-    segmentTick: number,
-  ): VillagerTask => {
-    if (isStone) {
+  const movingActivity: VillagerActivity =
+    options.kind === 'gather-stone'
+      ? 'moving-to-stone'
+      : options.kind === 'construct-building'
+        ? 'moving-to-site'
+        : 'moving-to-well';
+
+  const workActivity: VillagerActivity =
+    options.kind === 'gather-stone'
+      ? 'gathering-stone'
+      : options.kind === 'construct-building'
+        ? 'constructing'
+        : 'gathering-water';
+
+  const makeTask = (atWorkSpot: boolean, segmentTick: number): VillagerTask => {
+    if (options.kind === 'gather-stone') {
       return {
         kind: 'gather-stone',
         targetPropId: options.targetPropId,
@@ -1002,9 +1334,24 @@ function buildAssignedTaskEntry(
         route: options.built.route,
         routeIndex: 0,
         segmentTick,
-        phase: phase === 'gathering' ? 'gathering' : 'moving-to-stone',
+        phase: atWorkSpot ? 'gathering' : 'moving-to-stone',
         workTicksElapsed: 0,
         workTicksRequired: options.workTicksRequired,
+        returnRoute: options.returnRoute,
+        resumeRouteIndex: options.connector.routeIndex,
+      };
+    }
+    if (options.kind === 'construct-building') {
+      return {
+        kind: 'construct-building',
+        buildingId: options.buildingId,
+        targetCell,
+        workCell,
+        route: options.built.route,
+        routeIndex: 0,
+        segmentTick,
+        connectorStartIndexInRoute: options.built.connectorStartIndexInRoute,
+        phase: atWorkSpot ? 'constructing' : 'moving-to-site',
         returnRoute: options.returnRoute,
         resumeRouteIndex: options.connector.routeIndex,
       };
@@ -1017,7 +1364,7 @@ function buildAssignedTaskEntry(
       route: options.built.route,
       routeIndex: 0,
       segmentTick,
-      phase: phase === 'gathering' ? 'gathering' : 'moving-to-well',
+      phase: atWorkSpot ? 'gathering' : 'moving-to-well',
       workTicksElapsed: 0,
       workTicksRequired: options.workTicksRequired,
       returnRoute: options.returnRoute,
@@ -1028,7 +1375,7 @@ function buildAssignedTaskEntry(
   if (options.built.route.length === 1) {
     return {
       ...entry,
-      activity: gatheringActivity,
+      activity: workActivity,
       returnState: null,
       villager: {
         ...entry.villager,
@@ -1036,7 +1383,7 @@ function buildAssignedTaskEntry(
         currentCell: workCell,
         facing: getCardinalDirectionBetween(workCell, targetCell),
       },
-      activeTask: makeTask('gathering', 0),
+      activeTask: makeTask(true, 0),
     };
   }
 
@@ -1059,10 +1406,7 @@ function buildAssignedTaskEntry(
       currentCell: roundToCell(position),
       facing: getCardinalDirectionBetween(from, to),
     },
-    activeTask: makeTask(
-      isStone ? 'moving-to-stone' : 'moving-to-well',
-      options.built.segmentTick,
-    ),
+    activeTask: makeTask(false, options.built.segmentTick),
   };
 }
 
@@ -1083,7 +1427,8 @@ export function assignGatherStoneTask(
   }
 
   const entry = state.villagers[villagerIndex];
-  if (entry.activeTask !== null) {
+  const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
+  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
     const activeLabel =
       entry.activeTask.kind === 'gather-stone' ? 'gathering stone' : 'gathering water';
     return {
@@ -1093,6 +1438,10 @@ export function assignGatherStoneTask(
       message: `${entry.label} is already ${activeLabel}.`,
     };
   }
+
+  const effectiveEntry = isSwitchingFromConstruction
+    ? buildVirtualEntryForSwitchedBuilder(entry)
+    : entry;
 
   const stoneProp = findStoneProp(map, state.stonePropId);
   if (!stoneProp) {
@@ -1128,7 +1477,7 @@ export function assignGatherStoneTask(
     };
   }
 
-  const connector = entry.stoneWorkConnector;
+  const connector = effectiveEntry.stoneWorkConnector;
   if (!connector || !cellsEqual(connector.workCell, state.stoneWorkCell)) {
     return {
       ok: false,
@@ -1138,9 +1487,21 @@ export function assignGatherStoneTask(
     };
   }
 
-  const built = buildValidatedRouteToWorkCell(map, entry, connector);
+  const placedFootprints = state.buildingPlacement.placedBuildings.map(
+    (building) => building.footprint,
+  );
+  const built = buildValidatedRouteToWorkCell(
+    map,
+    effectiveEntry,
+    connector,
+    placedFootprints,
+  );
   const returnRoute = [...connector.path].reverse().map(cloneCell);
-  const returnValidation = validateWalkablePath(map, returnRoute);
+  const returnValidation = validateWalkablePathWithoutBuildings(
+    map,
+    placedFootprints,
+    returnRoute,
+  );
   if (!built || !returnValidation.valid) {
     return {
       ok: false,
@@ -1150,7 +1511,7 @@ export function assignGatherStoneTask(
     };
   }
 
-  const updatedEntry = buildAssignedTaskEntry(entry, {
+  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
     kind: 'gather-stone',
     targetPropId: state.stonePropId,
     targetCell: stoneCell,
@@ -1173,9 +1534,199 @@ export function assignGatherStoneTask(
   };
 }
 
-/** Returns normalized task completion progress in `[0, 1]` while gathering at a work position. */
-export function getTaskProgress(task: VillagerTask | null): number {
-  if (!task || task.phase !== 'gathering') {
+/** Assigns one villager to travel to and construct an unfinished 2×2 building site. */
+export function assignConstructBuildingTask(
+  map: SampleMap,
+  state: VillageSimulationState,
+  villagerId: string,
+  buildingId?: string,
+): AssignTaskResult {
+  const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
+  if (villagerIndex < 0) {
+    return {
+      ok: false,
+      state,
+      reason: 'villager-not-found',
+      message: `Villager "${villagerId}" was not found.`,
+    };
+  }
+
+  const entry = state.villagers[villagerIndex];
+
+  let targetSite: PlacedBuilding;
+  if (buildingId !== undefined) {
+    const foundSite = getConstructionSiteById(state, buildingId);
+    if (!foundSite) {
+      return {
+        ok: false,
+        state,
+        reason: 'construction-site-not-found',
+        message: `Construction site "${buildingId}" was not found.`,
+      };
+    }
+    if (foundSite.status === 'completed') {
+      return {
+        ok: false,
+        state,
+        reason: 'construction-already-completed',
+        message: `${foundSite.label} at Col ${foundSite.footprint.col}, Row ${foundSite.footprint.row} is already completed.`,
+      };
+    }
+    targetSite = foundSite;
+  } else {
+    const unfinishedSites = getUnfinishedConstructionSites(state);
+    if (unfinishedSites.length === 0) {
+      return {
+        ok: false,
+        state,
+        reason: 'no-construction-site',
+        message:
+          'No unfinished construction sites need a builder. Place a 2×2 site first.',
+      };
+    }
+
+    const openSite = unfinishedSites.find(
+      (site) => getConstructionSiteBuilder(state, site.id) === null,
+    );
+    if (!openSite) {
+      if (entry.activeTask?.kind === 'construct-building') {
+        return {
+          ok: false,
+          state,
+          reason: 'task-already-active',
+          message: `${entry.label} is already building the construction site.`,
+        };
+      }
+      const firstSite = unfinishedSites[0];
+      const holder = getConstructionSiteBuilder(state, firstSite.id);
+      return {
+        ok: false,
+        state,
+        reason: 'construction-site-occupied',
+        message: holder
+          ? `${holder.label} is already assigned to the construction site at Col ${firstSite.footprint.col}, Row ${firstSite.footprint.row}.`
+          : `The construction site at Col ${firstSite.footprint.col}, Row ${firstSite.footprint.row} already has a builder.`,
+      };
+    }
+    targetSite = openSite;
+  }
+
+  if (
+    entry.activeTask?.kind === 'construct-building' &&
+    entry.activeTask.buildingId === targetSite.id
+  ) {
+    return {
+      ok: false,
+      state,
+      reason: 'task-already-active',
+      message: `${entry.label} is already assigned to this construction site.`,
+    };
+  }
+
+  const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
+  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
+    const activeLabel =
+      entry.activeTask.kind === 'gather-stone' ? 'gathering stone' : 'gathering water';
+    return {
+      ok: false,
+      state,
+      reason: 'task-already-active',
+      message: `${entry.label} is already ${activeLabel}.`,
+    };
+  }
+
+  const existingBuilder = getConstructionSiteBuilder(state, targetSite.id);
+  if (existingBuilder && existingBuilder.id !== villagerId) {
+    return {
+      ok: false,
+      state,
+      reason: 'construction-site-occupied',
+      message: `${existingBuilder.label} is already assigned to the construction site at Col ${targetSite.footprint.col}, Row ${targetSite.footprint.row}.`,
+    };
+  }
+
+  const effectiveEntry = isSwitchingFromConstruction
+    ? buildVirtualEntryForSwitchedBuilder(entry)
+    : entry;
+
+  const placedFootprints = state.buildingPlacement.placedBuildings.map(
+    (building) => building.footprint,
+  );
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+  const connector = buildVillagerConnectorToWorkCell(
+    map,
+    blockedKeys,
+    effectiveEntry,
+    targetSite.workCell,
+  );
+  if (!connector) {
+    return {
+      ok: false,
+      state,
+      reason: 'invalid-work-route',
+      message: `No validated walkable route reaches the construction site at Col ${targetSite.footprint.col}, Row ${targetSite.footprint.row} for ${entry.label}.`,
+    };
+  }
+
+  const built = buildValidatedRouteToWorkCell(
+    map,
+    effectiveEntry,
+    connector,
+    placedFootprints,
+  );
+  const returnRoute = [...connector.path].reverse().map(cloneCell);
+  const returnValidation = validateWalkablePathWithoutBuildings(
+    map,
+    placedFootprints,
+    returnRoute,
+  );
+  if (!built || !returnValidation.valid) {
+    return {
+      ok: false,
+      state,
+      reason: 'invalid-work-route',
+      message: `No validated walkable route reaches the construction site at Col ${targetSite.footprint.col}, Row ${targetSite.footprint.row} for ${entry.label}.`,
+    };
+  }
+
+  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
+    kind: 'construct-building',
+    buildingId: targetSite.id,
+    targetCell: targetSite.workTargetCell,
+    connector,
+    built,
+    returnRoute,
+  });
+
+  const nextVillagers = state.villagers.map((item, idx) =>
+    idx === villagerIndex ? updatedEntry : item,
+  );
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      villagers: nextVillagers,
+    },
+  };
+}
+
+/** Returns normalized task completion progress in `[0, 1]` while working at a work position. */
+export function getTaskProgress(
+  task: VillagerTask | null,
+  placedBuildings?: readonly PlacedBuilding[],
+): number {
+  if (!task) {
+    return 0;
+  }
+  if (task.kind === 'construct-building') {
+    if (task.phase !== 'constructing' || !placedBuildings) {
+      return 0;
+    }
+    const site = placedBuildings.find((item) => item.id === task.buildingId);
+    return site ? getConstructionProgress(site) : 0;
+  }
+  if (task.phase !== 'gathering') {
     return 0;
   }
   return Math.min(1, task.workTicksElapsed / task.workTicksRequired);
@@ -1227,13 +1778,162 @@ function resumeIdleRouteEntry(
   };
 }
 
-function advanceVillagerEntryTick(entry: VillageVillagerState): {
+function transitionTaskToReturn(
+  entry: VillageVillagerState,
+  task: VillagerTask,
+  nextTickCount: number,
+): VillageVillagerState {
+  if (task.returnRoute.length <= 1) {
+    return resumeIdleRouteEntry(entry, task.resumeRouteIndex, nextTickCount);
+  }
+
+  const startCell = task.returnRoute[0];
+  const nextCell = task.returnRoute[1];
+  return {
+    ...entry,
+    activity: 'returning-to-route',
+    activeTask: null,
+    returnState: {
+      route: task.returnRoute,
+      routeIndex: 0,
+      segmentTick: 0,
+      resumeRouteIndex: task.resumeRouteIndex,
+      fromWorkCell: cloneCell(task.workCell),
+      taskKind: task.kind,
+    },
+    villager: {
+      ...entry.villager,
+      tickCount: nextTickCount,
+      position: cloneCell(startCell),
+      currentCell: cloneCell(startCell),
+      facing: getCardinalDirectionBetween(startCell, nextCell),
+    },
+  };
+}
+
+function advanceVillagerEntryTick(
+  entry: VillageVillagerState,
+  buildingsById: ReadonlyMap<string, PlacedBuilding>,
+): {
   readonly entry: VillageVillagerState;
   readonly completedWater: number;
   readonly completedStone: number;
+  readonly constructionWorkBuildingId: string | null;
 } {
   const task = entry.activeTask;
   if (task) {
+    if (task.kind === 'construct-building') {
+      if (task.phase === 'moving-to-site') {
+        let nextRouteIndex = task.routeIndex;
+        let nextSegmentTick = task.segmentTick + 1;
+
+        if (nextSegmentTick >= entry.villager.ticksPerCell) {
+          nextRouteIndex += 1;
+          nextSegmentTick = 0;
+        }
+
+        if (nextRouteIndex >= task.route.length - 1) {
+          const workCell = cloneCell(task.workCell);
+          const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
+
+          return {
+            completedWater: 0,
+            completedStone: 0,
+            constructionWorkBuildingId: null,
+            entry: {
+              ...entry,
+              activity: 'constructing',
+              villager: {
+                ...entry.villager,
+                tickCount: entry.villager.tickCount + 1,
+                position: cloneCell(workCell),
+                currentCell: workCell,
+                facing: facingTarget,
+              },
+              activeTask: {
+                ...task,
+                routeIndex: task.route.length - 1,
+                segmentTick: 0,
+                phase: 'constructing',
+              },
+            },
+          };
+        }
+
+        const from = task.route[nextRouteIndex];
+        const to = task.route[nextRouteIndex + 1];
+        const position = interpolateSegmentPosition(
+          from,
+          to,
+          nextSegmentTick,
+          entry.villager.ticksPerCell,
+        );
+
+        return {
+          completedWater: 0,
+          completedStone: 0,
+          constructionWorkBuildingId: null,
+          entry: {
+            ...entry,
+            activity: 'moving-to-site',
+            villager: {
+              ...entry.villager,
+              tickCount: entry.villager.tickCount + 1,
+              position,
+              currentCell: roundToCell(position),
+              facing: getCardinalDirectionBetween(from, to),
+            },
+            activeTask: {
+              ...task,
+              routeIndex: nextRouteIndex,
+              segmentTick: nextSegmentTick,
+            },
+          },
+        };
+      }
+
+      const site = buildingsById.get(task.buildingId);
+      const nextTickCount = entry.villager.tickCount + 1;
+      if (!site || site.status === 'completed') {
+        return {
+          completedWater: 0,
+          completedStone: 0,
+          constructionWorkBuildingId: null,
+          entry: transitionTaskToReturn(entry, task, nextTickCount),
+        };
+      }
+
+      const nextWorkTicks = site.workTicksCompleted + 1;
+      if (nextWorkTicks >= site.workTicksRequired) {
+        return {
+          completedWater: 0,
+          completedStone: 0,
+          constructionWorkBuildingId: site.id,
+          entry: transitionTaskToReturn(entry, task, nextTickCount),
+        };
+      }
+
+      const workCell = cloneCell(task.workCell);
+      const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
+
+      return {
+        completedWater: 0,
+        completedStone: 0,
+        constructionWorkBuildingId: site.id,
+        entry: {
+          ...entry,
+          activity: 'constructing',
+          villager: {
+            ...entry.villager,
+            tickCount: nextTickCount,
+            position: cloneCell(workCell),
+            currentCell: workCell,
+            facing: facingTarget,
+          },
+        },
+      };
+    }
+
     const isStone = task.kind === 'gather-stone';
     const movingActivity: VillagerActivity = isStone
       ? 'moving-to-stone'
@@ -1258,6 +1958,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
         return {
           completedWater: 0,
           completedStone: 0,
+          constructionWorkBuildingId: null,
           entry: {
             ...entry,
             activity: gatheringActivity,
@@ -1291,6 +1992,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
       return {
         completedWater: 0,
         completedStone: 0,
+        constructionWorkBuildingId: null,
         entry: {
           ...entry,
           activity: movingActivity,
@@ -1316,39 +2018,11 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
       const completedWater = isStone ? 0 : 1;
       const completedStone = isStone ? 1 : 0;
 
-      if (task.returnRoute.length <= 1) {
-        return {
-          completedWater,
-          completedStone,
-          entry: resumeIdleRouteEntry(entry, task.resumeRouteIndex, nextTickCount),
-        };
-      }
-
-      const startCell = task.returnRoute[0];
-      const nextCell = task.returnRoute[1];
       return {
         completedWater,
         completedStone,
-        entry: {
-          ...entry,
-          activity: 'returning-to-route',
-          activeTask: null,
-          returnState: {
-            route: task.returnRoute,
-            routeIndex: 0,
-            segmentTick: 0,
-            resumeRouteIndex: task.resumeRouteIndex,
-            fromWorkCell: cloneCell(task.workCell),
-            taskKind: task.kind,
-          },
-          villager: {
-            ...entry.villager,
-            tickCount: nextTickCount,
-            position: cloneCell(startCell),
-            currentCell: cloneCell(startCell),
-            facing: getCardinalDirectionBetween(startCell, nextCell),
-          },
-        },
+        constructionWorkBuildingId: null,
+        entry: transitionTaskToReturn(entry, task, nextTickCount),
       };
     }
 
@@ -1358,6 +2032,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
     return {
       completedWater: 0,
       completedStone: 0,
+      constructionWorkBuildingId: null,
       entry: {
         ...entry,
         activity: gatheringActivity,
@@ -1391,6 +2066,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
       return {
         completedWater: 0,
         completedStone: 0,
+        constructionWorkBuildingId: null,
         entry: resumeIdleRouteEntry(entry, returnState.resumeRouteIndex, nextTickCount),
       };
     }
@@ -1407,6 +2083,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
     return {
       completedWater: 0,
       completedStone: 0,
+      constructionWorkBuildingId: null,
       entry: {
         ...entry,
         activity: 'returning-to-route',
@@ -1429,6 +2106,7 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
   return {
     completedWater: 0,
     completedStone: 0,
+    constructionWorkBuildingId: null,
     entry: {
       ...entry,
       activity: 'walking-route',
@@ -1441,16 +2119,54 @@ function advanceVillagerEntryTick(entry: VillageVillagerState): {
 export function advanceVillageTick(
   state: VillageSimulationState,
 ): VillageSimulationState {
+  const buildingsById = new Map(
+    state.buildingPlacement.placedBuildings.map((building) => [building.id, building]),
+  );
+
   let completedWaterThisTick = 0;
   let completedStoneThisTick = 0;
+  const workTicksByBuildingId = new Map<string, number>();
   const nextVillagers: VillageVillagerState[] = [];
 
   for (const entry of state.villagers) {
-    const stepped = advanceVillagerEntryTick(entry);
+    const stepped = advanceVillagerEntryTick(entry, buildingsById);
     completedWaterThisTick += stepped.completedWater;
     completedStoneThisTick += stepped.completedStone;
+    if (stepped.constructionWorkBuildingId !== null) {
+      workTicksByBuildingId.set(
+        stepped.constructionWorkBuildingId,
+        (workTicksByBuildingId.get(stepped.constructionWorkBuildingId) ?? 0) + 1,
+      );
+    }
     nextVillagers.push(stepped.entry);
   }
+
+  let completedBuildingsThisTick = 0;
+  const nextPlacedBuildings =
+    workTicksByBuildingId.size === 0
+      ? state.buildingPlacement.placedBuildings
+      : state.buildingPlacement.placedBuildings.map((building) => {
+          const addedTicks = workTicksByBuildingId.get(building.id) ?? 0;
+          if (addedTicks === 0 || building.status === 'completed') {
+            return building;
+          }
+          const nextTicks = Math.min(
+            building.workTicksRequired,
+            building.workTicksCompleted + addedTicks,
+          );
+          if (nextTicks >= building.workTicksRequired) {
+            completedBuildingsThisTick += 1;
+            return {
+              ...building,
+              status: 'completed' as const,
+              workTicksCompleted: building.workTicksRequired,
+            };
+          }
+          return {
+            ...building,
+            workTicksCompleted: nextTicks,
+          };
+        });
 
   const hasResourceGain =
     completedWaterThisTick > 0 || completedStoneThisTick > 0;
@@ -1466,6 +2182,14 @@ export function advanceVillageTick(
       : state.resources,
     completedWaterTasks: state.completedWaterTasks + completedWaterThisTick,
     completedStoneTasks: state.completedStoneTasks + completedStoneThisTick,
+    completedBuildings: state.completedBuildings + completedBuildingsThisTick,
+    buildingPlacement:
+      workTicksByBuildingId.size === 0
+        ? state.buildingPlacement
+        : {
+            ...state.buildingPlacement,
+            placedBuildings: nextPlacedBuildings,
+          },
   };
 }
 

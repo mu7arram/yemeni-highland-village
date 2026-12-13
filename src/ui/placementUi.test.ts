@@ -141,6 +141,7 @@ vi.mock('phaser', () => {
   };
 });
 
+import type { CreateVillageSimulationOptions } from '../sim/waterGathering';
 import { IsometricMapScene } from '../game/isometricMapScene';
 import {
   derivePlacementUiState,
@@ -148,12 +149,19 @@ import {
   inspectCellWithPlacedBuildings,
 } from './placementUi';
 
-function createSceneController(snapshots: MapSnapshot[]): {
+function createSceneController(
+  snapshots: MapSnapshot[],
+  simulationOptions: CreateVillageSimulationOptions = {},
+): {
   readonly scene: IsometricMapScene;
   readonly controller: MapController;
 } {
   const map = createSampleMap();
-  const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+  const scene = new IsometricMapScene(
+    map,
+    (snapshot) => snapshots.push(snapshot),
+    simulationOptions,
+  );
   scene.create();
 
   const controller: MapController = {
@@ -168,6 +176,8 @@ function createSceneController(snapshots: MapSnapshot[]): {
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
+    assignConstructBuildingTask: (villagerId, buildingId) =>
+      scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
@@ -179,10 +189,41 @@ function createSceneController(snapshots: MapSnapshot[]): {
 }
 
 describe('building placement UI state and keyboard integration', () => {
-  it('derives accessible valid/invalid states, announces rejections, places via Enter, and inspects placed buildings', () => {
+  it('exposes insufficient stone state at valid sites and leaves resources unchanged on rejected confirm', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { controller } = createSceneController(snapshots, { initialStone: 0 });
+    const latest = () => snapshots[snapshots.length - 1];
+
+    const idleUi = derivePlacementUiState(latest());
+    expect(idleUi.badgeTone).toBe('inactive');
+    expect(idleUi.hasEnoughStone).toBe(false);
+    expect(idleUi.stoneCostLabel).toBe('Cost: 3 stone (0 / 3 available)');
+
+    handlePlacementKeyboardCommand('b', false, latest(), controller);
+    controller.moveSelection('east');
+    controller.moveSelection('east');
+    controller.moveSelection('east');
+    controller.moveSelection('south');
+
+    const needStoneUi = derivePlacementUiState(latest());
+    expect(needStoneUi.badgeTone).toBe('insufficient-stone');
+    expect(needStoneUi.badgeIcon).toBe('!');
+    expect(needStoneUi.badgeText).toBe('Needs 3 stone');
+    expect(needStoneUi.canConfirm).toBe(false);
+    expect(needStoneUi.liveAnnouncement).toMatch(/requires 3 stone/i);
+
+    const rejected = handlePlacementKeyboardCommand('Enter', false, latest(), controller);
+    expect(rejected.handled).toBe(true);
+    expect(rejected.announcement).toMatch(/requires 3 stone/i);
+    expect(latest().placedBuildings).toHaveLength(0);
+    expect(latest().stoneCount).toBe(0);
+    expect(latest().placementActive).toBe(true);
+  });
+
+  it('derives accessible valid/invalid states, deducts 3 stone on Enter, and inspects construction sites', () => {
     const map = createSampleMap();
     const snapshots: MapSnapshot[] = [];
-    const { controller } = createSceneController(snapshots);
+    const { controller } = createSceneController(snapshots, { initialStone: 3 });
 
     const latest = () => snapshots[snapshots.length - 1];
 
@@ -190,6 +231,8 @@ describe('building placement UI state and keyboard integration', () => {
     const idleUi = derivePlacementUiState(latest());
     expect(idleUi.badgeTone).toBe('inactive');
     expect(idleUi.badgeIcon).toBe('○');
+    expect(idleUi.hasEnoughStone).toBe(true);
+    expect(idleUi.stoneCostLabel).toBe('Cost: 3 stone (3 available)');
     expect(idleUi.canConfirm).toBe(false);
 
     // Enter placement mode via B shortcut on default (7, 7) footpath tile -> invalid
@@ -204,7 +247,7 @@ describe('building placement UI state and keyboard integration', () => {
     expect(invalidUi.canConfirm).toBe(false);
     expect(invalidUi.liveAnnouncement).toMatch(/footpath/i);
 
-    // Pressing Enter on invalid site emits rejection feedback and adds no building
+    // Pressing Enter on invalid site emits rejection feedback, adds no building, and keeps 3 stone
     const rejectedConfirm = handlePlacementKeyboardCommand(
       'Enter',
       false,
@@ -215,6 +258,7 @@ describe('building placement UI state and keyboard integration', () => {
     expect(rejectedConfirm.announcement).toMatch(/cannot place/i);
     expect(latest().lastPlacementFeedback?.outcome).toBe('rejected');
     expect(latest().placedBuildings).toHaveLength(0);
+    expect(latest().stoneCount).toBe(3);
     expect(latest().placementActive).toBe(true);
 
     // Move to valid open 2x2 site (10, 8) using navigation steps: 3 east, 1 south
@@ -230,7 +274,7 @@ describe('building placement UI state and keyboard integration', () => {
     expect(validUi.candidateSummary).toContain('Col 10–11, Row 8–9');
     expect(validUi.canConfirm).toBe(true);
 
-    // Confirm via Enter -> places building, updates count, exits placement mode
+    // Confirm via Enter -> places unfinished site, deducts 3 stone, exits placement mode
     const placedConfirm = handlePlacementKeyboardCommand(
       'Enter',
       false,
@@ -238,16 +282,19 @@ describe('building placement UI state and keyboard integration', () => {
       controller,
     );
     expect(placedConfirm.handled).toBe(true);
-    expect(placedConfirm.announcement).toMatch(/placed/i);
+    expect(placedConfirm.announcement).toMatch(/construction site/i);
     expect(latest().placementActive).toBe(false);
     expect(latest().placedBuildings).toHaveLength(1);
+    expect(latest().unfinishedSiteCount).toBe(1);
+    expect(latest().completedBuildingCount).toBe(0);
+    expect(latest().stoneCount).toBe(0);
     expect(latest().lastPlacementFeedback?.outcome).toBe('placed');
 
     const afterPlaceUi = derivePlacementUiState(latest());
     expect(afterPlaceUi.badgeTone).toBe('inactive');
-    expect(afterPlaceUi.candidateSummary).toContain('Placed: 1');
+    expect(afterPlaceUi.candidateSummary).toContain('In progress: 1 · Built: 0');
 
-    // Inspecting any cell in the placed 2x2 footprint reports blocked + structure metadata
+    // Inspecting any cell in the placed 2x2 footprint reports blocked + unfinished structure metadata
     const inspection = inspectCellWithPlacedBuildings(
       map,
       latest().placedBuildings,
@@ -255,6 +302,7 @@ describe('building placement UI state and keyboard integration', () => {
     );
     expect(inspection?.walkable).toBe(false);
     expect(inspection?.placedBuilding?.id).toBe('placeholder-building-1');
+    expect(inspection?.placedBuilding?.status).toBe('under-construction');
 
     // Re-enter via B and cancel via Escape without altering placed count
     handlePlacementKeyboardCommand('B', false, latest(), controller);

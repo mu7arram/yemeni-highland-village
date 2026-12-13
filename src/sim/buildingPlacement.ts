@@ -7,6 +7,13 @@ import {
   type GridPoint,
 } from '../world/iso';
 import { getCellAt, getPropAtCell, type SampleMap } from '../world/sampleMap';
+import {
+  CONSTRUCTION_STONE_COST,
+  DEFAULT_CONSTRUCTION_TICKS,
+  resolveConstructionWorkPosition,
+  type BuildingConstructionStatus,
+  type ConstructionWorkPosition,
+} from './construction';
 
 export const PLACEHOLDER_BUILDING_KIND = 'placeholder-structure' as const;
 
@@ -20,6 +27,8 @@ export interface PlaceholderBuildingSpec {
     readonly rows: number;
   };
   readonly visualHeight: number;
+  readonly stoneCost: number;
+  readonly workTicksRequired: number;
 }
 
 export const PLACEHOLDER_BUILDING_SPEC: PlaceholderBuildingSpec = {
@@ -27,6 +36,8 @@ export const PLACEHOLDER_BUILDING_SPEC: PlaceholderBuildingSpec = {
   label: 'Placeholder Structure (2×2)',
   footprintSize: PLACEHOLDER_FOOTPRINT_SIZE,
   visualHeight: 40,
+  stoneCost: CONSTRUCTION_STONE_COST,
+  workTicksRequired: DEFAULT_CONSTRUCTION_TICKS,
 };
 
 export interface PlacedBuilding {
@@ -37,6 +48,12 @@ export interface PlacedBuilding {
   readonly anchor: GridPoint;
   readonly blocksMovement: true;
   readonly visualHeight: number;
+  readonly status: BuildingConstructionStatus;
+  readonly stoneCost: number;
+  readonly workCell: GridCell;
+  readonly workTargetCell: GridCell;
+  readonly workTicksCompleted: number;
+  readonly workTicksRequired: number;
 }
 
 export interface PlacementModeState {
@@ -55,11 +72,14 @@ export type PlacementRejectionReason =
   | 'village-well'
   | 'well-work-position'
   | 'stone-work-position'
+  | 'construction-work-position'
   | 'occupied-building'
   | 'occupied-prop'
   | 'blocked-terrain'
   | 'village-path'
-  | 'villager-route';
+  | 'villager-route'
+  | 'no-work-access'
+  | 'insufficient-stone';
 
 export interface PlacementCellEvaluation {
   readonly cell: GridCell;
@@ -72,6 +92,11 @@ export interface PlacementEvaluation {
   readonly footprint: Footprint;
   readonly anchor: GridPoint;
   readonly valid: boolean;
+  readonly siteValid: boolean;
+  readonly stoneCost: number;
+  readonly availableStone: number;
+  readonly hasEnoughStone: boolean;
+  readonly workPosition: ConstructionWorkPosition | null;
   readonly cells: readonly PlacementCellEvaluation[];
   readonly reasons: readonly PlacementRejectionReason[];
   readonly primaryReason: PlacementRejectionReason | null;
@@ -84,6 +109,7 @@ export type PlaceBuildingResult =
       readonly placementState: BuildingPlacementState;
       readonly building: PlacedBuilding;
       readonly evaluation: PlacementEvaluation;
+      readonly stoneDeducted: number;
       readonly message: string;
     }
   | {
@@ -91,6 +117,7 @@ export type PlaceBuildingResult =
       readonly placementState: BuildingPlacementState;
       readonly building: null;
       readonly evaluation: PlacementEvaluation;
+      readonly stoneDeducted: 0;
       readonly message: string;
     };
 
@@ -101,6 +128,7 @@ export type ConfirmPlacementResult =
       readonly placementState: BuildingPlacementState;
       readonly building: null;
       readonly evaluation: null;
+      readonly stoneDeducted: 0;
       readonly message: string;
     };
 
@@ -127,6 +155,8 @@ export interface PlacementValidationContext {
   readonly stoneWorkCell?: GridCell;
   readonly villagers: readonly PlacementRouteParticipant[];
   readonly buildingPlacement: BuildingPlacementState;
+  readonly resources?: { readonly stone: number };
+  readonly constructionWorkTicksRequired?: number;
 }
 
 const REASON_PRIORITY: readonly PlacementRejectionReason[] = [
@@ -134,11 +164,14 @@ const REASON_PRIORITY: readonly PlacementRejectionReason[] = [
   'village-well',
   'well-work-position',
   'stone-work-position',
+  'construction-work-position',
   'occupied-building',
   'occupied-prop',
   'blocked-terrain',
   'village-path',
   'villager-route',
+  'no-work-access',
+  'insufficient-stone',
 ];
 
 function cellKey(cell: GridCell): string {
@@ -153,6 +186,8 @@ function formatRejectionMessage(
   origin: GridCell,
   reason: PlacementRejectionReason,
   map: SampleMap,
+  availableStone: number,
+  stoneCost: number,
 ): string {
   const coords = `Col ${origin.col}, Row ${origin.row}`;
   switch (reason) {
@@ -164,6 +199,8 @@ function formatRejectionMessage(
       return `Cannot place at ${coords}: blocks a village well work position.`;
     case 'stone-work-position':
       return `Cannot place at ${coords}: blocks the stone-gathering work position.`;
+    case 'construction-work-position':
+      return `Cannot place at ${coords}: blocks an active construction site work position.`;
     case 'occupied-building':
       return `Cannot place at ${coords}: overlaps an already placed structure.`;
     case 'occupied-prop':
@@ -174,6 +211,12 @@ function formatRejectionMessage(
       return `Cannot place at ${coords}: interferes with the existing village footpath.`;
     case 'villager-route':
       return `Cannot place at ${coords}: interferes with an active villager walking route.`;
+    case 'no-work-access':
+      return `Cannot place at ${coords}: no reachable adjacent construction work position is available.`;
+    case 'insufficient-stone': {
+      const needed = Math.max(0, stoneCost - availableStone);
+      return `Cannot place at ${coords}: requires ${stoneCost} stone (${availableStone} available, need ${needed} more).`;
+    }
   }
 }
 
@@ -303,7 +346,7 @@ export function getVillagerReservedCellKeys(
   return keys;
 }
 
-/** Evaluates whether the 2×2 placeholder structure can be placed at `origin`. */
+/** Evaluates whether the 2×2 placeholder structure can be placed at `origin` and whether stone is available. */
 export function evaluateBuildingPlacement(
   map: SampleMap,
   context: PlacementValidationContext,
@@ -313,6 +356,9 @@ export function evaluateBuildingPlacement(
   const footprint = buildCandidateFootprint(safeOrigin);
   const anchor = getFootprintAnchor(footprint);
   const footprintCells = getFootprintCells(footprint);
+  const stoneCost = PLACEHOLDER_BUILDING_SPEC.stoneCost;
+  const availableStone = Math.max(0, context.resources?.stone ?? 0);
+  const hasEnoughStone = availableStone >= stoneCost;
 
   if (!Number.isInteger(safeOrigin.col) || !Number.isInteger(safeOrigin.row)) {
     const cells: PlacementCellEvaluation[] = footprintCells.map((cell) => ({
@@ -320,20 +366,40 @@ export function evaluateBuildingPlacement(
       valid: false,
       reason: 'out-of-bounds',
     }));
+    const reasons: PlacementRejectionReason[] = hasEnoughStone
+      ? ['out-of-bounds']
+      : ['out-of-bounds', 'insufficient-stone'];
     return {
       origin: safeOrigin,
       footprint,
       anchor,
       valid: false,
+      siteValid: false,
+      stoneCost,
+      availableStone,
+      hasEnoughStone,
+      workPosition: null,
       cells,
-      reasons: ['out-of-bounds'],
+      reasons,
       primaryReason: 'out-of-bounds',
-      message: formatRejectionMessage(safeOrigin, 'out-of-bounds', map),
+      message: formatRejectionMessage(
+        safeOrigin,
+        'out-of-bounds',
+        map,
+        availableStone,
+        stoneCost,
+      ),
     };
   }
 
   const wellWorkKeys = new Set(context.wellWorkCells.map(cellKey));
   const stoneWorkKey = context.stoneWorkCell ? cellKey(context.stoneWorkCell) : null;
+  const constructionWorkKeys = new Set<string>();
+  for (const existing of context.buildingPlacement.placedBuildings) {
+    if (existing.status === 'under-construction') {
+      constructionWorkKeys.add(cellKey(existing.workCell));
+    }
+  }
   const villagerReservedKeys = getVillagerReservedCellKeys(context.villagers);
   const foundReasons = new Set<PlacementRejectionReason>();
   const cellEvaluations: PlacementCellEvaluation[] = [];
@@ -355,6 +421,8 @@ export function evaluateBuildingPlacement(
       reason = 'well-work-position';
     } else if (stoneWorkKey !== null && key === stoneWorkKey) {
       reason = 'stone-work-position';
+    } else if (constructionWorkKeys.has(key)) {
+      reason = 'construction-work-position';
     } else if (
       getPlacedBuildingAtCell(context.buildingPlacement.placedBuildings, cell) !== null
     ) {
@@ -380,6 +448,34 @@ export function evaluateBuildingPlacement(
     });
   }
 
+  let workPosition: ConstructionWorkPosition | null = null;
+  if (foundReasons.size === 0) {
+    const idleLoopCellKeys = new Set<string>();
+    for (const participant of context.villagers) {
+      for (const routeCell of participant.villager.route) {
+        idleLoopCellKeys.add(cellKey(routeCell));
+      }
+    }
+
+    workPosition = resolveConstructionWorkPosition(map, {
+      footprint,
+      placedBuildings: context.buildingPlacement.placedBuildings,
+      wellCell: context.wellCell,
+      wellWorkCells: context.wellWorkCells,
+      stoneWorkCell: context.stoneWorkCell,
+      idleLoopCellKeys,
+    });
+
+    if (workPosition === null) {
+      foundReasons.add('no-work-access');
+    }
+  }
+
+  const siteValid = foundReasons.size === 0;
+  if (!hasEnoughStone) {
+    foundReasons.add('insufficient-stone');
+  }
+
   const reasons = REASON_PRIORITY.filter((reason) => foundReasons.has(reason));
   const primaryReason = reasons[0] ?? null;
   const valid = primaryReason === null;
@@ -389,31 +485,46 @@ export function evaluateBuildingPlacement(
     footprint,
     anchor,
     valid,
+    siteValid,
+    stoneCost,
+    availableStone,
+    hasEnoughStone,
+    workPosition,
     cells: cellEvaluations,
     reasons,
     primaryReason,
     message: valid
-      ? `Valid 2×2 site at Col ${safeOrigin.col}, Row ${safeOrigin.row}.`
-      : formatRejectionMessage(safeOrigin, primaryReason, map),
+      ? `Valid 2×2 site at Col ${safeOrigin.col}, Row ${safeOrigin.row} (cost: ${stoneCost} stone).`
+      : formatRejectionMessage(
+          safeOrigin,
+          primaryReason,
+          map,
+          availableStone,
+          stoneCost,
+        ),
   };
 }
 
-/** Places one 2×2 placeholder structure at `origin` when the footprint is valid. */
+/** Places one 2×2 unfinished construction site at `origin` when valid and stone is available. */
 export function placeBuildingAt(
   map: SampleMap,
   context: PlacementValidationContext,
   origin: GridCell,
 ): PlaceBuildingResult {
   const evaluation = evaluateBuildingPlacement(map, context, origin);
-  if (!evaluation.valid) {
+  if (!evaluation.valid || evaluation.workPosition === null) {
     return {
       ok: false,
       placementState: context.buildingPlacement,
       building: null,
       evaluation,
+      stoneDeducted: 0,
       message: evaluation.message,
     };
   }
+
+  const workTicksRequired =
+    context.constructionWorkTicksRequired ?? PLACEHOLDER_BUILDING_SPEC.workTicksRequired;
 
   const building: PlacedBuilding = {
     id: `placeholder-building-${context.buildingPlacement.nextBuildingNumber}`,
@@ -423,6 +534,12 @@ export function placeBuildingAt(
     anchor: evaluation.anchor,
     blocksMovement: true,
     visualHeight: PLACEHOLDER_BUILDING_SPEC.visualHeight,
+    status: 'under-construction',
+    stoneCost: evaluation.stoneCost,
+    workCell: cloneCell(evaluation.workPosition.workCell),
+    workTargetCell: cloneCell(evaluation.workPosition.targetCell),
+    workTicksCompleted: 0,
+    workTicksRequired,
   };
 
   const placementState: BuildingPlacementState = {
@@ -439,7 +556,8 @@ export function placeBuildingAt(
     placementState,
     building,
     evaluation,
-    message: `Placed ${building.label} at Col ${evaluation.origin.col}, Row ${evaluation.origin.row}.`,
+    stoneDeducted: evaluation.stoneCost,
+    message: `Placed construction site for ${building.label} at Col ${evaluation.origin.col}, Row ${evaluation.origin.row} (−${evaluation.stoneCost} stone). Assign a villager to build.`,
   };
 }
 
@@ -455,6 +573,7 @@ export function confirmCandidatePlacement(
       placementState: context.buildingPlacement,
       building: null,
       evaluation: null,
+      stoneDeducted: 0,
       message: 'Enter placement mode and choose a candidate tile before placing.',
     };
   }

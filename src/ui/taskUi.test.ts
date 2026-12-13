@@ -146,6 +146,8 @@ vi.mock('phaser', () => {
   };
 });
 
+import { DEFAULT_CONSTRUCTION_TICKS } from '../sim/construction';
+import type { CreateVillageSimulationOptions } from '../sim/waterGathering';
 import { IsometricMapScene } from '../game/isometricMapScene';
 import {
   deriveVillagerTaskHint,
@@ -155,12 +157,19 @@ import {
   handleTaskKeyboardCommand,
 } from './taskUi';
 
-function createSceneController(snapshots: MapSnapshot[]): {
+function createSceneController(
+  snapshots: MapSnapshot[],
+  simulationOptions: CreateVillageSimulationOptions = {},
+): {
   readonly scene: IsometricMapScene;
   readonly controller: MapController;
 } {
   const map = createSampleMap();
-  const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+  const scene = new IsometricMapScene(
+    map,
+    (snapshot) => snapshots.push(snapshot),
+    simulationOptions,
+  );
   scene.create();
 
   const controller: MapController = {
@@ -175,6 +184,8 @@ function createSceneController(snapshots: MapSnapshot[]): {
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
+    assignConstructBuildingTask: (villagerId, buildingId) =>
+      scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
@@ -290,5 +301,108 @@ describe('villager stone and water task UI integration', () => {
     const acceptedAfterReturn = handleTaskKeyboardCommand('t', false, controller);
     expect(acceptedAfterReturn.handled).toBe(true);
     expect(acceptedAfterReturn.announcement).toMatch(/limestone boulder/i);
+  });
+
+  it('handles C shortcut for construction, switching announcements, single-builder rejection, and completion', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { scene, controller } = createSceneController(snapshots, {
+      initialStone: 3,
+      constructionWorkTicksRequired: 20,
+    });
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Modifier-held C shortcut is ignored
+    expect(handleTaskKeyboardCommand('c', true, controller)).toEqual({
+      handled: false,
+      announcement: null,
+    });
+
+    // Place a 2x2 construction site at (10, 8)
+    controller.enterPlacementMode({ col: 10, row: 8 });
+    expect(controller.confirmPlacement().ok).toBe(true);
+    expect(latest().unfinishedSiteCount).toBe(1);
+
+    // Select Villager 2 and press C to assign construction
+    controller.selectVillager('villager-2');
+    const selectedSnap = latest();
+    expect(deriveVillagerTaskHint(selectedSnap, selectedSnap.villagers[1])).toMatch(
+      /Build site \(C\)/i,
+    );
+
+    const assignBuild = handleTaskKeyboardCommand('c', false, controller);
+    expect(assignBuild.handled).toBe(true);
+    expect(assignBuild.announcement).toMatch(/construction site/i);
+
+    const movingSnap = latest();
+    expect(describeTaskTransition(selectedSnap, movingSnap)).toMatch(
+      /walking to the construction site/i,
+    );
+    const v2Moving = movingSnap.villagers.find((v) => v.id === 'villager-2')!;
+    expect(formatShortActivity(v2Moving)).toBe('To site');
+    expect(formatActivityLabel(v2Moving)).toMatch(/Col 11, Row 7/);
+
+    // Selecting Villager 1 and pressing C rejects cleanly without queuing
+    controller.selectVillager('villager-1');
+    const rejectedSecond = handleTaskKeyboardCommand('C', false, controller);
+    expect(rejectedSecond.handled).toBe(true);
+    expect(rejectedSecond.announcement).toMatch(/already assigned/i);
+
+    // Advance 3 cells (3 * 35 ticks) -> Villager 2 reaches (11, 7) and starts constructing
+    for (let tick = 0; tick < 3 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const arrivedSnap = latest();
+    const v2Building = arrivedSnap.villagers.find((v) => v.id === 'villager-2')!;
+    expect(v2Building.activity).toBe('constructing');
+    expect(formatShortActivity(v2Building)).toBe('Building 0%');
+    expect(formatActivityLabel(v2Building)).toMatch(/Constructing site/);
+
+    // Advance 10 ticks -> 50% progress
+    for (let tick = 0; tick < 10; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const midBuildSnap = latest();
+    expect(midBuildSnap.constructionSites[0].progress).toBeCloseTo(0.5, 2);
+    expect(
+      deriveVillagerTaskHint(
+        midBuildSnap,
+        midBuildSnap.villagers.find((v) => v.id === 'villager-2')!,
+      ),
+    ).toMatch(/switch tasks while keeping site progress/i);
+
+    // Switch Villager 2 to Gather water via G -> progress preserved, announcement mentions preserved progress
+    controller.selectVillager('villager-2');
+    const beforeSwitch = latest();
+    const switchToWater = handleTaskKeyboardCommand('g', false, controller);
+    expect(switchToWater.handled).toBe(true);
+    expect(switchToWater.announcement).toMatch(/construction progress preserved/i);
+    const afterSwitch = latest();
+    expect(describeTaskTransition(beforeSwitch, afterSwitch)).toMatch(
+      /progress is preserved/i,
+    );
+    expect(afterSwitch.constructionSites[0].assignedBuilderId).toBeNull();
+    expect(afterSwitch.constructionSites[0].workTicksCompleted).toBe(10);
+
+    // Assign Villager 3 via C to finish the remaining 10 ticks of construction
+    controller.selectVillager('villager-3');
+    const assignTakeover = handleTaskKeyboardCommand('c', false, controller);
+    expect(assignTakeover.handled).toBe(true);
+    expect(assignTakeover.announcement).toMatch(/construction site/i);
+
+    let prevSnap = latest();
+    for (let tick = 0; tick < 12 * DEFAULT_TICKS_PER_CELL + DEFAULT_CONSTRUCTION_TICKS; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      if (latest().completedBuildingCount === 1) {
+        break;
+      }
+      prevSnap = latest();
+    }
+
+    const doneSnap = latest();
+    expect(doneSnap.completedBuildingCount).toBe(1);
+    expect(doneSnap.unfinishedSiteCount).toBe(0);
+    expect(describeTaskTransition(prevSnap, doneSnap)).toMatch(
+      /Construction complete!/i,
+    );
   });
 });

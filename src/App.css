@@ -326,6 +326,10 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   background: #76553d;
 }
 
+.task-progress-fill-build {
+  background: #8c5a2b;
+}
+
 .task-progress-label {
   min-inline-size: 2.5rem;
   font-size: 0.8rem;
@@ -435,6 +439,72 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   border: 1.5px solid #7c725e;
   background: #fbf9f3;
   color: #3d4d44;
+}
+
+.status-badge-warning {
+  border: 1.5px solid #8c5a2b;
+  background: #f7ecda;
+  color: #5b330d;
+}
+
+.construction-site-list {
+  display: grid;
+  gap: 0.55rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.construction-site-card {
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid #c7bba5;
+  border-radius: 0.6rem;
+  background: #fbf9f3;
+}
+
+.construction-site-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem 0.65rem;
+}
+
+.construction-site-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.6rem;
+  color: #263a31;
+  font-size: 0.86rem;
+}
+
+.construction-site-coords {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: #455048;
+}
+
+.construction-site-meta {
+  margin: 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #455048;
+  line-height: 1.4;
+}
+
+.construction-site-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.construction-site-progress {
+  flex: 1 1 12rem;
 }
 
 .map-status {
