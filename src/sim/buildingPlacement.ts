@@ -6,7 +6,12 @@ import {
   type GridCell,
   type GridPoint,
 } from '../world/iso';
-import { getCellAt, getPropAtCell, type SampleMap } from '../world/sampleMap';
+import {
+  getCellAt,
+  getPropAtCell,
+  withGrowingPlotAt,
+  type SampleMap,
+} from '../world/sampleMap';
 import {
   CONSTRUCTION_STONE_COST,
   DEFAULT_CONSTRUCTION_TICKS,
@@ -155,6 +160,8 @@ export interface PlacementValidationContext {
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
   readonly stoneWorkCell?: GridCell;
+  readonly foodPlotPropId?: string;
+  readonly foodPlotCell?: GridCell;
   readonly foodWorkCell?: GridCell;
   readonly villagers: readonly PlacementRouteParticipant[];
   readonly buildingPlacement: BuildingPlacementState;
@@ -403,6 +410,10 @@ export function evaluateBuildingPlacement(
     };
   }
 
+  const effectiveMap = context.foodPlotCell
+    ? withGrowingPlotAt(map, context.foodPlotCell, context.foodPlotPropId)
+    : map;
+
   const wellWorkKeys = new Set(context.wellWorkCells.map(cellKey));
   const stoneWorkKey = context.stoneWorkCell ? cellKey(context.stoneWorkCell) : null;
   const foodWorkKey = context.foodWorkCell ? cellKey(context.foodWorkCell) : null;
@@ -419,10 +430,14 @@ export function evaluateBuildingPlacement(
   for (const cell of footprintCells) {
     let reason: PlacementRejectionReason | null = null;
     const key = cellKey(cell);
-    const prop = isInBounds(cell, map.size) ? getPropAtCell(map, cell) : null;
-    const mapCell = isInBounds(cell, map.size) ? getCellAt(map, cell) : null;
+    const prop = isInBounds(cell, effectiveMap.size)
+      ? getPropAtCell(effectiveMap, cell)
+      : null;
+    const mapCell = isInBounds(cell, effectiveMap.size)
+      ? getCellAt(effectiveMap, cell)
+      : null;
 
-    if (!isInBounds(cell, map.size)) {
+    if (!isInBounds(cell, effectiveMap.size)) {
       reason = 'out-of-bounds';
     } else if (
       (cell.col === context.wellCell.col && cell.row === context.wellCell.row) ||
@@ -471,7 +486,7 @@ export function evaluateBuildingPlacement(
       }
     }
 
-    workPosition = resolveConstructionWorkPosition(map, {
+    workPosition = resolveConstructionWorkPosition(effectiveMap, {
       footprint,
       placedBuildings: context.buildingPlacement.placedBuildings,
       wellCell: context.wellCell,

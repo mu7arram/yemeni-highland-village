@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_SELECTED_CELL,
   getPropAtCell,
+  withGrowingPlotAt,
   type MapCell,
   type MapProp,
   type SampleMap,
@@ -55,6 +56,7 @@ import {
   assignTendPlotTask,
   confirmVillageBuildingPlacement,
   createVillageSimulation,
+  findFoodPlotProp,
   getAvailableFoodWorkCells,
   getAvailableStoneWorkCells,
   getAvailableWellWorkCells,
@@ -165,6 +167,8 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly renderedVillagerKeys = new Map<string, string>();
   private readonly placedBuildingGraphics = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly renderedBuildingKeys = new Map<string, string>();
+  private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
+  private renderedFoodPlotKey: string | null = null;
   private placementFeedbackSeq = 0;
   private lastPlacementFeedback: PlacementFeedbackSnapshot | null = null;
   private lastSnapshotKey: string | null = null;
@@ -201,6 +205,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedVillagerKeys.clear();
     this.placedBuildingGraphics.clear();
     this.renderedBuildingKeys.clear();
+    this.foodPlotGraphics = null;
+    this.renderedFoodPlotKey = null;
     this.placementFeedbackSeq = 0;
     this.lastPlacementFeedback = null;
     this.lastSnapshotKey = null;
@@ -210,6 +216,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.drawGroundLayer();
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
+    this.syncFoodPlotVisual();
     this.syncPlacedBuildingVisuals();
     this.createVillagerVisuals();
 
@@ -721,6 +728,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.placedBuildingGraphics.clear();
     this.renderedBuildingKeys.clear();
+    this.syncFoodPlotVisual();
     this.syncPlacedBuildingVisuals();
 
     const activeVillagerIds = new Set(this.simulation.villagers.map((entry) => entry.id));
@@ -763,6 +771,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedVillagerKeys.clear();
     this.placedBuildingGraphics.clear();
     this.renderedBuildingKeys.clear();
+    this.foodPlotGraphics = null;
+    this.renderedFoodPlotKey = null;
     this.placementFeedbackSeq = 0;
     this.lastPlacementFeedback = null;
     this.overlayGraphics = null;
@@ -1180,6 +1190,8 @@ export class IsometricMapScene extends Phaser.Scene {
       completedFoodTasks: this.simulation.completedFoodTasks,
       availableFoodWorkPositions: availableFoodCount,
       totalFoodWorkPositions: 1,
+      foodPlotCell: this.simulation.foodPlotCell,
+      foodWorkCell: this.simulation.foodWorkCell,
       buildingStoneCost: CONSTRUCTION_STONE_COST,
       unfinishedSiteCount,
       completedBuildingCount: this.simulation.completedBuildings,
@@ -1567,8 +1579,19 @@ export class IsometricMapScene extends Phaser.Scene {
     }
   }
 
+  private getEffectiveMap(): SampleMap {
+    return withGrowingPlotAt(
+      this.map,
+      this.simulation.foodPlotCell,
+      this.simulation.foodPlotPropId,
+    );
+  }
+
   private drawPlaceholderProps(): void {
     for (const prop of this.map.props) {
+      if (prop.kind === 'growing-plot') {
+        continue;
+      }
       const anchorWorld = getFootprintAnchorWorld(prop.footprint);
       const graphics = this.add.graphics();
       graphics.setDepth(getDepthKey(anchorWorld, 1));
@@ -1595,11 +1618,44 @@ export class IsometricMapScene extends Phaser.Scene {
             prop.id === this.simulation.stonePropId,
           );
           break;
-        case 'growing-plot':
-          this.drawGrowingPlotPlaceholder(graphics, prop);
-          break;
       }
     }
+  }
+
+  private syncFoodPlotVisual(): void {
+    const effectiveMap = this.getEffectiveMap();
+    const plotProp = findFoodPlotProp(effectiveMap, this.simulation.foodPlotPropId);
+    if (!plotProp) {
+      if (this.foodPlotGraphics) {
+        this.foodPlotGraphics.destroy();
+        this.foodPlotGraphics = null;
+      }
+      this.renderedFoodPlotKey = null;
+      return;
+    }
+
+    const renderKey = `${plotProp.id}:${plotProp.footprint.col},${plotProp.footprint.row}`;
+    if (this.foodPlotGraphics && this.renderedFoodPlotKey === renderKey) {
+      return;
+    }
+
+    if (!this.foodPlotGraphics) {
+      this.foodPlotGraphics = this.add.graphics();
+      this.foodPlotGraphics.setName('food-plot-visual');
+    }
+
+    const anchorWorld = getFootprintAnchorWorld(plotProp.footprint);
+    this.foodPlotGraphics.clear();
+    this.foodPlotGraphics.setDepth(getDepthKey(anchorWorld, 1));
+    this.drawFootprintOutline(
+      this.foodPlotGraphics,
+      plotProp.footprint,
+      0x76553d,
+      0.35,
+      1.5,
+    );
+    this.drawGrowingPlotPlaceholder(this.foodPlotGraphics, plotProp);
+    this.renderedFoodPlotKey = renderKey;
   }
 
   private getFootprintCorners(
@@ -2302,7 +2358,7 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.strokePath();
     }
 
-    const selectedProp = getPropAtCell(this.map, this.selectedCell);
+    const selectedProp = getPropAtCell(this.getEffectiveMap(), this.selectedCell);
     if (
       selectedProp &&
       (selectedProp.footprint.cols > 1 || selectedProp.footprint.rows > 1)

@@ -4,7 +4,12 @@ import {
   type GridCell,
   type GridPoint,
 } from '../world/iso';
-import { getCellAt, type MapProp, type SampleMap } from '../world/sampleMap';
+import {
+  getCellAt,
+  withGrowingPlotAt,
+  type MapProp,
+  type SampleMap,
+} from '../world/sampleMap';
 import {
   DEFAULT_TICKS_PER_CELL,
   MAX_FRAME_DELTA_MS,
@@ -19,6 +24,7 @@ import {
 import {
   confirmCandidatePlacement,
   createInitialBuildingPlacementState,
+  getPlacedBuildingAtCell,
   placeBuildingAt,
   type BuildingPlacementState,
   type PlacedBuilding,
@@ -40,27 +46,33 @@ import {
 } from './stoneGathering';
 import {
   DEFAULT_FOOD_HARVEST_YIELD,
+  DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_TEND_TICKS,
   DEFAULT_FOOD_WORK_CELL,
+  FOOD_PLOT_MIGRATION_CANDIDATES,
   FOOD_PLOT_PROP_ID,
   findFoodPlotProp,
   isFoodPlotAdjacentWorkCell,
+  type FoodPlotPlacementCandidate,
 } from './foodGrowing';
 
 export {
   CONSTRUCTION_STONE_COST,
   DEFAULT_CONSTRUCTION_TICKS,
   DEFAULT_FOOD_HARVEST_YIELD,
+  DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_TEND_TICKS,
   DEFAULT_FOOD_WORK_CELL,
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
+  FOOD_PLOT_MIGRATION_CANDIDATES,
   FOOD_PLOT_PROP_ID,
   STONE_PROP_ID,
   findFoodPlotProp,
   findStoneProp,
   isFoodPlotAdjacentWorkCell,
   isStoneAdjacentWorkCell,
+  type FoodPlotPlacementCandidate,
 };
 
 /** Identifier of the central village well prop on the sample map. */
@@ -697,12 +709,28 @@ export function getOccupiedFoodWorkCells(state: VillageSimulationState): GridCel
   return getOccupiedSingleWorkCells(state, 'tend-plot', state.foodWorkCell);
 }
 
+function resolveEffectiveFoodPlotMap(
+  map: SampleMap,
+  state: VillageSimulationState,
+): SampleMap {
+  return withGrowingPlotAt(map, state.foodPlotCell, state.foodPlotPropId);
+}
+
 /** Returns the growing-plot work cell if valid and unoccupied, or an empty array while occupied. */
 export function getAvailableFoodWorkCells(
   map: SampleMap,
   state: VillageSimulationState,
 ): GridCell[] {
-  if (!isFoodPlotAdjacentWorkCell(map, state.foodPlotCell, state.foodWorkCell)) {
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  if (!isFoodPlotAdjacentWorkCell(effectiveMap, state.foodPlotCell, state.foodWorkCell)) {
+    return [];
+  }
+  if (
+    getPlacedBuildingAtCell(
+      state.buildingPlacement.placedBuildings,
+      state.foodWorkCell,
+    ) !== null
+  ) {
     return [];
   }
   return getOccupiedFoodWorkCells(state).length === 0
@@ -1371,7 +1399,8 @@ export function assignGatherWaterTask(
     ? buildVirtualEntryForSwitchedBuilder(entry)
     : entry;
 
-  const wellProp = findWellProp(map, state.wellPropId);
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const wellProp = findWellProp(effectiveMap, state.wellPropId);
   if (!wellProp) {
     return {
       ok: false,
@@ -1387,7 +1416,7 @@ export function assignGatherWaterTask(
   };
 
   const validWorkCells = state.wellWorkCells.filter((cell) =>
-    isWellAdjacentWorkCell(map, wellCell, cell),
+    isWellAdjacentWorkCell(effectiveMap, wellCell, cell),
   );
   if (validWorkCells.length === 0) {
     return {
@@ -1430,7 +1459,7 @@ export function assignGatherWaterTask(
     if (!connector) continue;
 
     const built = buildValidatedRouteToWorkCell(
-      map,
+      effectiveMap,
       effectiveEntry,
       connector,
       placedFootprints,
@@ -1439,7 +1468,7 @@ export function assignGatherWaterTask(
 
     const returnRoute = [...connector.path].reverse().map(cloneCell);
     const returnValidation = validateWalkablePathWithoutBuildings(
-      map,
+      effectiveMap,
       placedFootprints,
       returnRoute,
     );
@@ -1667,7 +1696,8 @@ export function assignGatherStoneTask(
     ? buildVirtualEntryForSwitchedBuilder(entry)
     : entry;
 
-  const stoneProp = findStoneProp(map, state.stonePropId);
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const stoneProp = findStoneProp(effectiveMap, state.stonePropId);
   if (!stoneProp) {
     return {
       ok: false,
@@ -1682,7 +1712,7 @@ export function assignGatherStoneTask(
     row: stoneProp.footprint.row,
   };
 
-  if (!isStoneAdjacentWorkCell(map, stoneCell, state.stoneWorkCell)) {
+  if (!isStoneAdjacentWorkCell(effectiveMap, stoneCell, state.stoneWorkCell)) {
     return {
       ok: false,
       state,
@@ -1715,14 +1745,14 @@ export function assignGatherStoneTask(
     (building) => building.footprint,
   );
   const built = buildValidatedRouteToWorkCell(
-    map,
+    effectiveMap,
     effectiveEntry,
     connector,
     placedFootprints,
   );
   const returnRoute = [...connector.path].reverse().map(cloneCell);
   const returnValidation = validateWalkablePathWithoutBuildings(
-    map,
+    effectiveMap,
     placedFootprints,
     returnRoute,
   );
@@ -1790,7 +1820,8 @@ export function assignTendPlotTask(
     ? buildVirtualEntryForSwitchedBuilder(entry)
     : entry;
 
-  const foodPlotProp = findFoodPlotProp(map, state.foodPlotPropId);
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const foodPlotProp = findFoodPlotProp(effectiveMap, state.foodPlotPropId);
   if (!foodPlotProp) {
     return {
       ok: false,
@@ -1805,7 +1836,13 @@ export function assignTendPlotTask(
     row: foodPlotProp.footprint.row,
   };
 
-  if (!isFoodPlotAdjacentWorkCell(map, foodPlotCell, state.foodWorkCell)) {
+  if (
+    !isFoodPlotAdjacentWorkCell(effectiveMap, foodPlotCell, state.foodWorkCell) ||
+    getPlacedBuildingAtCell(
+      state.buildingPlacement.placedBuildings,
+      state.foodWorkCell,
+    ) !== null
+  ) {
     return {
       ok: false,
       state,
@@ -1837,14 +1874,14 @@ export function assignTendPlotTask(
     (building) => building.footprint,
   );
   const built = buildValidatedRouteToWorkCell(
-    map,
+    effectiveMap,
     effectiveEntry,
     connector,
     placedFootprints,
   );
   const returnRoute = [...connector.path].reverse().map(cloneCell);
   const returnValidation = validateWalkablePathWithoutBuildings(
-    map,
+    effectiveMap,
     placedFootprints,
     returnRoute,
   );
@@ -1994,12 +2031,13 @@ export function assignConstructBuildingTask(
     ? buildVirtualEntryForSwitchedBuilder(entry)
     : entry;
 
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
     (building) => building.footprint,
   );
   const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
   const connector = buildVillagerConnectorToWorkCell(
-    map,
+    effectiveMap,
     blockedKeys,
     effectiveEntry,
     targetSite.workCell,
@@ -2014,14 +2052,14 @@ export function assignConstructBuildingTask(
   }
 
   const built = buildValidatedRouteToWorkCell(
-    map,
+    effectiveMap,
     effectiveEntry,
     connector,
     placedFootprints,
   );
   const returnRoute = [...connector.path].reverse().map(cloneCell);
   const returnValidation = validateWalkablePathWithoutBuildings(
-    map,
+    effectiveMap,
     placedFootprints,
     returnRoute,
   );

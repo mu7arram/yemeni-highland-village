@@ -99,6 +99,8 @@ export interface MapSnapshot {
   readonly completedFoodTasks: number;
   readonly availableFoodWorkPositions: number;
   readonly totalFoodWorkPositions: number;
+  readonly foodPlotCell: GridCell;
+  readonly foodWorkCell: GridCell;
   readonly buildingStoneCost: number;
   readonly unfinishedSiteCount: number;
   readonly completedBuildingCount: number;

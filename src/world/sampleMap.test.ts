@@ -6,6 +6,8 @@ import {
   describeCell,
   getCellAt,
   getPropAtCell,
+  withGrowingPlotAt,
+  withoutMapProp,
   type TerrainKind,
 } from './sampleMap';
 
@@ -94,6 +96,23 @@ describe('16x16 sample highland map', () => {
     const workCell = getCellAt(map, { col: 6, row: 13 });
     expect(workCell?.terrain).toBe('terrace-soil');
     expect(workCell?.walkable).toBe(true);
+  });
+
+  it('derives maps without a prop or with a relocated growing plot cleanly', () => {
+    const map = createSampleMap();
+    expect(withoutMapProp(map, 'non-existent')).toBe(map);
+    expect(withGrowingPlotAt(map, { col: 5, row: 13 })).toBe(map);
+
+    const v1Map = withoutMapProp(map, 'growing-plot');
+    expect(getPropAtCell(v1Map, { col: 5, row: 13 })).toBeNull();
+    expect(getCellAt(v1Map, { col: 5, row: 13 })?.walkable).toBe(true);
+    expect(withGrowingPlotAt(v1Map, { col: 10, row: 13 })).toBe(v1Map);
+
+    const relocated = withGrowingPlotAt(map, { col: 10, row: 13 });
+    expect(getPropAtCell(relocated, { col: 5, row: 13 })).toBeNull();
+    expect(getCellAt(relocated, { col: 5, row: 13 })?.walkable).toBe(true);
+    expect(getPropAtCell(relocated, { col: 10, row: 13 })?.id).toBe('growing-plot');
+    expect(getCellAt(relocated, { col: 10, row: 13 })?.walkable).toBe(false);
   });
 });
 

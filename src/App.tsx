@@ -4,6 +4,8 @@ import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBri
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   CONSTRUCTION_STONE_COST,
+  DEFAULT_FOOD_PLOT_CELL,
+  DEFAULT_FOOD_WORK_CELL,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
 } from './sim/waterGathering';
@@ -71,6 +73,8 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   completedFoodTasks: 0,
   availableFoodWorkPositions: 1,
   totalFoodWorkPositions: 1,
+  foodPlotCell: DEFAULT_FOOD_PLOT_CELL,
+  foodWorkCell: DEFAULT_FOOD_WORK_CELL,
   buildingStoneCost: CONSTRUCTION_STONE_COST,
   unfinishedSiteCount: 0,
   completedBuildingCount: 0,
@@ -192,8 +196,9 @@ export default function App() {
         sampleMap,
         snapshot.placedBuildings,
         snapshot.selectedCell,
+        snapshot.foodPlotCell,
       ),
-    [sampleMap, snapshot.placedBuildings, snapshot.selectedCell],
+    [sampleMap, snapshot.placedBuildings, snapshot.selectedCell, snapshot.foodPlotCell],
   );
 
   const hoveredInspection = useMemo(
@@ -203,9 +208,10 @@ export default function App() {
             sampleMap,
             snapshot.placedBuildings,
             snapshot.hoveredCell,
+            snapshot.foodPlotCell,
           )
         : null,
-    [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell],
+    [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell, snapshot.foodPlotCell],
   );
 
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);

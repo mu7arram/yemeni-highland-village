@@ -197,12 +197,13 @@ function cellKey(cell: GridCell): string {
   return `${cell.col},${cell.row}`;
 }
 
-/** Builds the 16x16 sample highland village map on a flat navigation grid. */
-export function createSampleMap(): SampleMap {
-  const size = DEFAULT_MAP_SIZE;
+function buildSampleMapCells(
+  size: MapSize,
+  props: readonly MapProp[],
+): readonly MapCell[] {
   const blockedByProp = new Set<string>();
 
-  for (const prop of SAMPLE_PROPS) {
+  for (const prop of props) {
     if (!prop.blocksMovement) continue;
     for (const cell of getFootprintCells(prop.footprint)) {
       blockedByProp.add(cellKey(cell));
@@ -225,10 +226,75 @@ export function createSampleMap(): SampleMap {
     }
   }
 
+  return cells;
+}
+
+/** Builds the 16x16 sample highland village map on a flat navigation grid. */
+export function createSampleMap(): SampleMap {
+  const size = DEFAULT_MAP_SIZE;
   return {
     size,
-    cells,
+    cells: buildSampleMapCells(size, SAMPLE_PROPS),
     props: SAMPLE_PROPS,
+  };
+}
+
+/** Returns a derived map with the matching prop removed and cell walkability recomputed. */
+export function withoutMapProp(map: SampleMap, propId: string): SampleMap {
+  const hasProp = map.props.some((prop) => prop.id === propId);
+  if (!hasProp) {
+    return map;
+  }
+  const props = map.props.filter((prop) => prop.id !== propId);
+  return {
+    size: map.size,
+    cells: buildSampleMapCells(map.size, props),
+    props,
+  };
+}
+
+/**
+ * Returns a derived map with the designated growing-plot prop relocated to `plotCell`
+ * and cell walkability recomputed (or returns `map` unchanged if missing or already placed there).
+ */
+export function withGrowingPlotAt(
+  map: SampleMap,
+  plotCell: GridCell,
+  propId = 'growing-plot',
+): SampleMap {
+  const existingIndex = map.props.findIndex(
+    (prop) => prop.id === propId && prop.kind === 'growing-plot',
+  );
+  if (existingIndex < 0) {
+    return map;
+  }
+
+  const existing = map.props[existingIndex];
+  if (
+    existing.footprint.col === plotCell.col &&
+    existing.footprint.row === plotCell.row &&
+    existing.footprint.cols === 1 &&
+    existing.footprint.rows === 1
+  ) {
+    return map;
+  }
+
+  const updatedProp: MapProp = {
+    ...existing,
+    footprint: {
+      col: plotCell.col,
+      row: plotCell.row,
+      cols: 1,
+      rows: 1,
+    },
+  };
+  const props = map.props.map((prop, index) =>
+    index === existingIndex ? updatedProp : prop,
+  );
+  return {
+    size: map.size,
+    cells: buildSampleMapCells(map.size, props),
+    props,
   };
 }
 

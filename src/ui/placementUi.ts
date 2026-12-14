@@ -7,6 +7,7 @@ import {
 import type { GridCell } from '../world/iso';
 import {
   describeCell,
+  withGrowingPlotAt,
   type CellInspection,
   type SampleMap,
 } from '../world/sampleMap';
@@ -150,13 +151,15 @@ export function handlePlacementKeyboardCommand(
   };
 }
 
-/** Combines static map cell inspection with any dynamically placed placeholder structures. */
+/** Combines static map cell inspection with any dynamically relocated growing plot and placed structures. */
 export function inspectCellWithPlacedBuildings(
   map: SampleMap,
   placedBuildings: readonly PlacedBuilding[],
   cell: GridCell,
+  foodPlotCell?: GridCell,
 ): CellInspectionWithBuildings | null {
-  const inspection = describeCell(map, cell);
+  const effectiveMap = foodPlotCell ? withGrowingPlotAt(map, foodPlotCell) : map;
+  const inspection = describeCell(effectiveMap, cell);
   if (!inspection) {
     return null;
   }
