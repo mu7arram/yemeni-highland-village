@@ -39,6 +39,7 @@ npm run build
 - [Roadmap](docs/ROADMAP.md)
 - [Project status](docs/PROJECT_STATUS.md)
 - [Development log](docs/DEVELOPMENT_LOG.md)
+- [Visual history](docs/VISUAL_HISTORY.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [Visual style guide](docs/VISUAL_STYLE_GUIDE.md)
 - [Asset design spec](docs/ASSET_DESIGN_SPEC.md)
