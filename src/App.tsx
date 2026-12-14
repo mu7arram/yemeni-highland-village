@@ -4,8 +4,12 @@ import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBri
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   CONSTRUCTION_STONE_COST,
+  DAILY_FOOD_PER_VILLAGER,
+  DAY_PHASE_ORDER,
+  DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_WORK_CELL,
+  DEFAULT_TICKS_PER_DAY,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
 } from './sim/waterGathering';
@@ -14,6 +18,12 @@ import {
   DEFAULT_SELECTED_CELL,
   createSampleMap,
 } from './world/sampleMap';
+import {
+  deriveDayCycleUiState,
+  describeDayCycleTransition,
+  describeInitialDayCycleStatus,
+  formatDayPhaseLabel,
+} from './ui/dayCycleUi';
 import {
   PLACEMENT_EXIT_MESSAGE,
   PLACEMENT_IDLE_MESSAGE,
@@ -75,6 +85,15 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   totalFoodWorkPositions: 1,
   foodPlotCell: DEFAULT_FOOD_PLOT_CELL,
   foodWorkCell: DEFAULT_FOOD_WORK_CELL,
+  foodHarvestYield: DEFAULT_FOOD_HARVEST_YIELD,
+  day: 1,
+  dayPhase: 'morning',
+  dayProgress: 0,
+  tickInDay: 0,
+  ticksPerDay: DEFAULT_TICKS_PER_DAY,
+  dailyFoodRequired: DEFAULT_VILLAGER_SPECS.length * DAILY_FOOD_PER_VILLAGER,
+  foodPerVillagerPerDay: DAILY_FOOD_PER_VILLAGER,
+  lastDailyUpkeep: null,
   buildingStoneCost: CONSTRUCTION_STONE_COST,
   unfinishedSiteCount: 0,
   completedBuildingCount: 0,
@@ -100,6 +119,9 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
   const [taskStatusMessage, setTaskStatusMessage] = useState<string>(
     INITIAL_TASK_STATUS_MESSAGE,
+  );
+  const [dayCycleStatusMessage, setDayCycleStatusMessage] = useState<string>(() =>
+    describeInitialDayCycleStatus(INITIAL_SNAPSHOT),
   );
   const [placementStatusMessage, setPlacementStatusMessage] = useState<string>(
     PLACEMENT_IDLE_MESSAGE,
@@ -149,6 +171,7 @@ export default function App() {
 
     if (snapshot.sessionRevision !== prev.sessionRevision) {
       setTaskStatusMessage(INITIAL_TASK_STATUS_MESSAGE);
+      setDayCycleStatusMessage(describeInitialDayCycleStatus(snapshot));
       setPlacementStatusMessage(PLACEMENT_IDLE_MESSAGE);
       return;
     }
@@ -156,6 +179,11 @@ export default function App() {
     const nextTaskMessage = describeTaskTransition(prev, snapshot);
     if (nextTaskMessage) {
       setTaskStatusMessage(nextTaskMessage);
+    }
+
+    const nextDayCycleMessage = describeDayCycleTransition(prev, snapshot);
+    if (nextDayCycleMessage) {
+      setDayCycleStatusMessage(nextDayCycleMessage);
     }
 
     const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
@@ -214,6 +242,7 @@ export default function App() {
     [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell, snapshot.foodPlotCell],
   );
 
+  const dayCycleUi = useMemo(() => deriveDayCycleUiState(snapshot), [snapshot]);
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
   const saveUi = useMemo(() => deriveSaveUiViewModel(saveUiState), [saveUiState]);
 
@@ -240,13 +269,22 @@ export default function App() {
   const canAssignGather =
     selectedVillager !== null &&
     (!selectedVillager.hasActiveTask ||
+      selectedVillager.activeTaskKind === 'construct-building' ||
+      selectedVillager.activeTaskKind === 'tend-plot');
+
+  const canAssignTendPlot =
+    selectedVillager !== null &&
+    (!selectedVillager.hasActiveTask ||
       selectedVillager.activeTaskKind === 'construct-building');
 
   const canAssignBuild =
     selectedVillager !== null &&
     (!selectedVillager.hasActiveTask ||
+      selectedVillager.activeTaskKind === 'tend-plot' ||
       (selectedVillager.activeTaskKind === 'construct-building' &&
         snapshot.unfinishedSiteCount > 1));
+
+  const isSelectedTendingPlot = selectedVillager?.activeTaskKind === 'tend-plot';
 
   const openConstructionSitesCount = useMemo(
     () =>
@@ -293,6 +331,13 @@ export default function App() {
     const controller = controllerRef.current;
     if (!controller) return;
     const result = controller.assignTendPlotTask();
+    setTaskStatusMessage(result.message);
+  };
+
+  const handleStopTendPlot = () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = controller.stopTendPlotTask();
     setTaskStatusMessage(result.message);
   };
 
@@ -513,7 +558,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Food-growing loop</span>
+        <span className="phase-badge">Cycle 1 · Daily village rhythm</span>
       </header>
 
       <main id="home" className="page-content">
@@ -532,6 +577,35 @@ export default function App() {
               <h2 id="world-heading">The highland village</h2>
             </div>
             <div className="panel-badges">
+              <div
+                className="resource-counter day-counter"
+                aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
+              >
+                <svg
+                  className="resource-icon day-counter-icon"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                >
+                  {snapshot.dayPhase === 'night' ? (
+                    <path
+                      d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
+                      fill="currentColor"
+                    />
+                  ) : (
+                    <>
+                      <circle cx="8" cy="8" r="3.4" fill="currentColor" />
+                      <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
+                      <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
+                      <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                      <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                    </>
+                  )}
+                </svg>
+                <span>{dayCycleUi.dayLabel} ·</span>
+                <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
+              </div>
               <div
                 className="resource-counter"
                 aria-label={`Village water count: ${snapshot.waterCount}`}
@@ -571,8 +645,18 @@ export default function App() {
                 <strong className="resource-value">{snapshot.stoneCount}</strong>
               </div>
               <div
-                className="resource-counter resource-counter-food"
-                aria-label={`Village food count: ${snapshot.foodCount}`}
+                className={
+                  dayCycleUi.hasActiveShortage &&
+                  snapshot.foodCount < snapshot.dailyFoodRequired
+                    ? 'resource-counter resource-counter-food resource-counter-shortage'
+                    : 'resource-counter resource-counter-food'
+                }
+                aria-label={
+                  dayCycleUi.hasActiveShortage &&
+                  snapshot.foodCount < snapshot.dailyFoodRequired
+                    ? `Village food count: ${snapshot.foodCount} (food shortage)`
+                    : `Village food count: ${snapshot.foodCount}`
+                }
               >
                 <svg
                   className="resource-icon resource-icon-food"
@@ -606,6 +690,12 @@ export default function App() {
                 </svg>
                 <span>Food:</span>
                 <strong className="resource-value">{snapshot.foodCount}</strong>
+                {dayCycleUi.hasActiveShortage &&
+                snapshot.foodCount < snapshot.dailyFoodRequired ? (
+                  <span className="resource-alert" aria-hidden="true">
+                    !
+                  </span>
+                ) : null}
               </div>
               <span className="preview-label">16×16 isometric map</span>
             </div>
@@ -637,6 +727,92 @@ export default function App() {
           </div>
 
           <div className="map-hud">
+            <section
+              className="rhythm-panel"
+              aria-labelledby="rhythm-panel-heading"
+            >
+              <div className="rhythm-header">
+                <div className="rhythm-identity">
+                  <h3 id="rhythm-panel-heading" className="villager-name">
+                    Daily rhythm &amp; upkeep
+                  </h3>
+                  <span className="status-badge status-badge-walkable">
+                    <span aria-hidden="true">◷</span>
+                    <span>
+                      {dayCycleUi.dayLabel} · {dayCycleUi.phaseLabel} (
+                      {dayCycleUi.phaseDescription})
+                    </span>
+                  </span>
+                  <span
+                    className={
+                      dayCycleUi.upkeepBadgeTone === 'warning'
+                        ? 'status-badge status-badge-warning'
+                        : dayCycleUi.upkeepBadgeTone === 'walkable'
+                          ? 'status-badge status-badge-walkable'
+                          : 'status-badge status-badge-inactive'
+                    }
+                  >
+                    <span aria-hidden="true">{dayCycleUi.upkeepBadgeIcon}</span>
+                    <span>{dayCycleUi.upkeepBadgeText}</span>
+                  </span>
+                </div>
+                <span className="rhythm-rule">{dayCycleUi.upkeepRuleLabel}</span>
+              </div>
+
+              <div className="task-progress-row">
+                <span className="task-progress-owner">Day progress</span>
+                <div
+                  className="task-progress-track"
+                  role="progressbar"
+                  aria-label="Current day progress"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={dayCycleUi.dayProgressPercent}
+                >
+                  <div
+                    className="task-progress-fill day-progress-fill"
+                    style={{ width: `${dayCycleUi.dayProgressPercent}%` }}
+                  />
+                </div>
+                <span className="task-progress-label">
+                  {dayCycleUi.dayProgressPercent}%
+                </span>
+              </div>
+
+              <div className="day-phase-strip" aria-label="Time of day phases">
+                {DAY_PHASE_ORDER.map((phase) => {
+                  const isActive = snapshot.dayPhase === phase;
+                  return (
+                    <span
+                      key={phase}
+                      className={
+                        isActive
+                          ? 'day-phase-chip day-phase-chip-active'
+                          : 'day-phase-chip'
+                      }
+                    >
+                      <span aria-hidden="true">{isActive ? '●' : '○'}</span>
+                      <span>{formatDayPhaseLabel(phase)}</span>
+                    </span>
+                  );
+                })}
+              </div>
+
+              <p className="rhythm-summary">{dayCycleUi.summaryText}</p>
+
+              <p
+                className={
+                  dayCycleUi.hasActiveShortage
+                    ? 'rhythm-feedback rhythm-feedback-warning'
+                    : 'rhythm-feedback'
+                }
+                role="status"
+                aria-live="polite"
+              >
+                {dayCycleStatusMessage}
+              </p>
+            </section>
+
             <section
               className="villager-panel"
               aria-labelledby="villager-panel-heading"
@@ -833,7 +1009,7 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignGather}
+                  disabled={!canAssignTendPlot}
                   aria-describedby="villager-task-hint"
                   onClick={handleAssignTendPlot}
                 >
@@ -848,6 +1024,16 @@ export default function App() {
                 >
                   Build site
                 </button>
+                {isSelectedTendingPlot ? (
+                  <button
+                    type="button"
+                    className="control-button"
+                    aria-describedby="villager-task-hint"
+                    onClick={handleStopTendPlot}
+                  >
+                    Stop tending
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   className="control-button"
@@ -1319,19 +1505,22 @@ export default function App() {
             Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
             and press G or Gather water to draw water at one of two well-adjacent work spots, press
             T or Gather stone to gather stone at the single-capacity upper limestone boulder work
-            spot, press F or Tend plot to tend the single-capacity growing plot at Col 5, Row 13 for
-            +2 food per cycle, or press C or Build site to send one builder to an unfinished
-            construction site. Select Place structure (2×2) or press B to preview a 2×2 site
-            (cost: 3 stone), click or press Enter to place an unfinished site when valid and
-            affordable, and press Escape to cancel. Switching a builder to another task preserves
-            construction progress without refunding stone and opens the work spot for another
-            villager. Use Save village and Load saved village to persist resources, villagers, active
-            tasks, construction progress, and placed structures locally in this browser (IndexedDB
-            for this site origin). Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press +
-            / − to zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses
-            geometric placeholders; multiple building types, multiple stone sources, additional
-            growing plots, crop-specific art, food consumption, construction animations,
-            refunds/demolition, general pathfinding, and production art are not implemented yet.
+            spot, press F or Tend plot to tend the single-capacity growing plot at Col 5, Row 13
+            repeatedly (+2 food per cycle until stopped or reassigned), or press C or Build site to
+            send one builder to an unfinished construction site. Each day advances through Morning,
+            Midday, Evening, and Night and consumes 1 shared food per villager (3 food/day) at the
+            day boundary without negative totals or villager penalties. Select Place structure
+            (2×2) or press B to preview a 2×2 site (cost: 3 stone), click or press Enter to place an
+            unfinished site when valid and affordable, and press Escape to cancel. Switching a
+            builder to another task preserves construction progress without refunding stone and opens
+            the work spot for another villager. Use Save village and Load saved village to persist
+            resources, day/phase progress, villagers, active tasks, construction progress, and
+            placed structures locally in this browser (IndexedDB for this site origin). Drag or use
+            WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow
+            keys to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple
+            building types, multiple stone sources, additional growing plots, crop-specific art,
+            health/death penalties, weather/seasons, construction animations, refunds/demolition,
+            general pathfinding, and production art are not implemented yet.
           </p>
         </section>
       </main>

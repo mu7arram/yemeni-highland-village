@@ -62,18 +62,19 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     const validVm = deriveSaveUiViewModel(validState);
     expect(validVm.badgeIcon).toBe('✓');
     expect(validVm.badgeText).toBe('Save available');
-    expect(validVm.summaryText).toContain('Water: 3 · Stone: 2 · Food: 0');
+    expect(validVm.summaryText).toContain('Day 1 (Morning) · Water: 3 · Stone: 2 · Food: 0');
     expect(validVm.canSave).toBe(true);
     expect(validVm.canLoad).toBe(true);
     expect(validVm.canRetryCheck).toBe(false);
 
-    // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0
+    // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0 and Day 1 (Morning)
     const legacyV1Record = {
       ...validRecord,
       schemaVersion: 1,
       resources: { water: 4, stone: 1 },
     };
     delete (legacyV1Record as { completedFoodTasks?: unknown }).completedFoodTasks;
+    delete (legacyV1Record as { dayCycle?: unknown }).dayCycle;
     const v1Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -84,9 +85,29 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(migratedState.summary?.water).toBe(4);
     expect(migratedState.summary?.stone).toBe(1);
     expect(migratedState.summary?.food).toBe(0);
+    expect(migratedState.summary?.day).toBe(1);
+    expect(migratedState.summary?.dayPhase).toBe('morning');
     expect(deriveSaveUiViewModel(migratedState).summaryText).toContain(
-      'Water: 4 · Stone: 1 · Food: 0',
+      'Day 1 (Morning) · Water: 4 · Stone: 1 · Food: 0',
     );
+
+    // Schema v2 saves migrate cleanly during storage inspection preserving Food and defaulting to Day 1 (Morning)
+    const legacyV2Record = {
+      ...validRecord,
+      schemaVersion: 2,
+      resources: { water: 2, stone: 3, food: 5 },
+    };
+    delete (legacyV2Record as { dayCycle?: unknown }).dayCycle;
+    const v2Store: VillageSaveStore = {
+      isAvailable: () => true,
+      save: async () => ({ ok: true, value: undefined }),
+      loadRaw: async () => ({ ok: true, value: legacyV2Record }),
+    };
+    const migratedV2State = await inspectStoredVillageSave(v2Store, map);
+    expect(migratedV2State.availability).toBe('available');
+    expect(migratedV2State.summary?.food).toBe(5);
+    expect(migratedV2State.summary?.day).toBe(1);
+    expect(migratedV2State.summary?.dayPhase).toBe('morning');
 
     const invalidStore: VillageSaveStore = {
       isAvailable: () => true,

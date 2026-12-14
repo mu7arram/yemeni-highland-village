@@ -63,9 +63,13 @@ import {
   getConstructionProgress,
   getConstructionSiteBuilder,
   getConstructionSiteById,
+  getDailyFoodRequirement,
+  getDayProgress,
   getTaskProgress,
   getVillagerById,
+  stopTendPlotTask,
   type CreateVillageSimulationOptions,
+  type DayPhase,
   type VillageSimulationState,
   type VillageVillagerState,
   type VillagerActivity,
@@ -89,6 +93,23 @@ import {
   type DragState,
   type PinchState,
 } from './pointerInput';
+
+export const DAY_PHASE_LIGHTING: Record<
+  DayPhase,
+  { readonly color: number; readonly alpha: number }
+> = {
+  morning: { color: 0xf7d794, alpha: 0.1 },
+  midday: { color: 0xfff8e7, alpha: 0 },
+  evening: { color: 0xd97b38, alpha: 0.16 },
+  night: { color: 0x1c2b4a, alpha: 0.26 },
+};
+
+const DAY_PHASE_LABELS: Record<DayPhase, string> = {
+  morning: 'Morning',
+  midday: 'Midday',
+  evening: 'Evening',
+  night: 'Night',
+};
 
 const TERRAIN_FILLS: Record<TerrainKind, number> = {
   'highland-soil': 0xd8ccb0,
@@ -160,6 +181,8 @@ export class IsometricMapScene extends Phaser.Scene {
   private hoveredCell: GridCell | null = null;
   private selectedVillagerId: string | null = null;
   private cameraCenter: WorldPoint;
+  private daylightOverlayGraphics: Phaser.GameObjects.Graphics | null = null;
+  private renderedDayPhase: DayPhase | null = null;
   private overlayGraphics: Phaser.GameObjects.Graphics | null = null;
   private simulation: VillageSimulationState;
   private tickAccumulatorMs = 0;
@@ -207,6 +230,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedBuildingKeys.clear();
     this.foodPlotGraphics = null;
     this.renderedFoodPlotKey = null;
+    this.daylightOverlayGraphics = null;
+    this.renderedDayPhase = null;
     this.placementFeedbackSeq = 0;
     this.lastPlacementFeedback = null;
     this.lastSnapshotKey = null;
@@ -219,6 +244,11 @@ export class IsometricMapScene extends Phaser.Scene {
     this.syncFoodPlotVisual();
     this.syncPlacedBuildingVisuals();
     this.createVillagerVisuals();
+
+    this.daylightOverlayGraphics = this.add.graphics();
+    this.daylightOverlayGraphics.setName('day-cycle-lighting');
+    this.daylightOverlayGraphics.setDepth(2500);
+    this.syncDaylightVisual();
 
     this.overlayGraphics = this.add.graphics();
     this.overlayGraphics.setName('map-overlay');
@@ -246,6 +276,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.simulation = step.state;
       this.syncVillagerVisuals();
       this.syncPlacedBuildingVisuals();
+      this.syncDaylightVisual();
 
       if (prevOverlayKey !== this.getTaskOverlayKey()) {
         this.redrawOverlay();
@@ -417,9 +448,9 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const wasBuilding =
-      getVillagerById(this.simulation, targetId)?.activeTask?.kind ===
-      'construct-building';
+    const currentTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
+    const wasBuilding = currentTaskKind === 'construct-building';
+    const wasTending = currentTaskKind === 'tend-plot';
     const result = assignGatherWaterTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
@@ -444,7 +475,11 @@ export class IsometricMapScene extends Phaser.Scene {
 
     const workCell = updatedVillager.activeTask?.workCell;
     const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
-    const switchSuffix = wasBuilding ? ' (construction progress preserved)' : '';
+    const switchSuffix = wasBuilding
+      ? ' (construction progress preserved)'
+      : wasTending
+        ? ' (stopped tending plot)'
+        : '';
     return {
       ok: true,
       message:
@@ -463,9 +498,9 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const wasBuilding =
-      getVillagerById(this.simulation, targetId)?.activeTask?.kind ===
-      'construct-building';
+    const currentTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
+    const wasBuilding = currentTaskKind === 'construct-building';
+    const wasTending = currentTaskKind === 'tend-plot';
     const result = assignGatherStoneTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
@@ -490,7 +525,11 @@ export class IsometricMapScene extends Phaser.Scene {
 
     const workCell = updatedVillager.activeTask?.workCell;
     const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
-    const switchSuffix = wasBuilding ? ' (construction progress preserved)' : '';
+    const switchSuffix = wasBuilding
+      ? ' (construction progress preserved)'
+      : wasTending
+        ? ' (stopped tending plot)'
+        : '';
     return {
       ok: true,
       message:
@@ -546,6 +585,46 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  stopTendPlotTask(villagerId?: string): TaskCommandResult {
+    const targetId = villagerId ?? this.selectedVillagerId;
+    if (!targetId) {
+      return {
+        ok: false,
+        message: 'Select a villager before stopping plot tending.',
+      };
+    }
+
+    const result = stopTendPlotTask(this.simulation, targetId);
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+      };
+    }
+
+    this.simulation = result.state;
+    const updatedVillager = getVillagerById(this.simulation, targetId);
+    if (updatedVillager && this.selectedVillagerId === targetId) {
+      this.selectedCell = updatedVillager.villager.currentCell;
+    }
+    this.syncVillagerVisuals();
+    this.syncPlacedBuildingVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    if (!updatedVillager) {
+      return {
+        ok: true,
+        message: 'Stopped tending the growing plot.',
+      };
+    }
+
+    return {
+      ok: true,
+      message: `${updatedVillager.label} stopped tending the growing plot and is returning to the village route.`,
+    };
+  }
+
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,
@@ -558,6 +637,8 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
+    const wasTending =
+      getVillagerById(this.simulation, targetId)?.activeTask?.kind === 'tend-plot';
     const result = assignConstructBuildingTask(
       this.map,
       this.simulation,
@@ -594,13 +675,14 @@ export class IsometricMapScene extends Phaser.Scene {
       : '';
     const workCell = updatedVillager.activeTask.workCell;
     const spotLabel = ` (work spot Col ${workCell.col}, Row ${workCell.row})`;
+    const switchSuffix = wasTending ? ' (stopped tending plot)' : '';
 
     return {
       ok: true,
       message:
         updatedVillager.activity === 'constructing'
-          ? `${updatedVillager.label} is constructing the site${siteLabel}${spotLabel}.`
-          : `${updatedVillager.label} is walking to the construction site${siteLabel}${spotLabel}.`,
+          ? `${updatedVillager.label} is constructing the site${siteLabel}${spotLabel}${switchSuffix}.`
+          : `${updatedVillager.label} is walking to the construction site${siteLabel}${spotLabel}${switchSuffix}.`,
     };
   }
 
@@ -747,16 +829,20 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.renderedVillagerKeys.clear();
     this.syncVillagerVisuals();
+    this.renderedDayPhase = null;
+    this.syncDaylightVisual();
 
     this.redrawOverlay();
     this.emitSnapshot();
 
     const summary = summarizeVillageSave(parsed.save);
     const migrationNote =
-      parsed.migratedFromVersion === 1 ? ' (migrated from save v1)' : '';
+      parsed.migratedFromVersion !== null
+        ? ` (migrated from save v${parsed.migratedFromVersion})`
+        : '';
     return {
       ok: true,
-      message: `Loaded saved village (Water: ${summary.water}, Stone: ${summary.stone}, Food: ${summary.food}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount})${migrationNote}.`,
+      message: `Loaded saved village (Day ${summary.day} · ${DAY_PHASE_LABELS[summary.dayPhase]}, Water: ${summary.water}, Stone: ${summary.stone}, Food: ${summary.food}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount})${migrationNote}.`,
       summary,
     };
   }
@@ -773,6 +859,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedBuildingKeys.clear();
     this.foodPlotGraphics = null;
     this.renderedFoodPlotKey = null;
+    this.daylightOverlayGraphics = null;
+    this.renderedDayPhase = null;
     this.placementFeedbackSeq = 0;
     this.lastPlacementFeedback = null;
     this.overlayGraphics = null;
@@ -1082,7 +1170,12 @@ export class IsometricMapScene extends Phaser.Scene {
       ? `${mode.candidateOrigin.col},${mode.candidateOrigin.row}`
       : 'none';
     const feedbackKey = this.lastPlacementFeedback?.sequence ?? 0;
-    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    const { dayCycle } = this.simulation;
+    const dayProgressBucket = Math.floor(getDayProgress(dayCycle) * 20);
+    const upkeepKey = dayCycle.lastUpkeep
+      ? `${dayCycle.lastUpkeep.day},${dayCycle.lastUpkeep.consumed},${dayCycle.lastUpkeep.shortage}`
+      : 'none';
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedFoodTasks}|${dayCycle.day}:${dayCycle.phase}:${dayProgressBucket}:${upkeepKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1192,6 +1285,18 @@ export class IsometricMapScene extends Phaser.Scene {
       totalFoodWorkPositions: 1,
       foodPlotCell: this.simulation.foodPlotCell,
       foodWorkCell: this.simulation.foodWorkCell,
+      foodHarvestYield: this.simulation.foodHarvestYield,
+      day: this.simulation.dayCycle.day,
+      dayPhase: this.simulation.dayCycle.phase,
+      dayProgress: getDayProgress(this.simulation.dayCycle),
+      tickInDay: this.simulation.dayCycle.tickInDay,
+      ticksPerDay: this.simulation.dayCycle.ticksPerDay,
+      dailyFoodRequired: getDailyFoodRequirement(
+        this.simulation.villagers.length,
+        this.simulation.dayCycle.foodPerVillagerPerDay,
+      ),
+      foodPerVillagerPerDay: this.simulation.dayCycle.foodPerVillagerPerDay,
+      lastDailyUpkeep: this.simulation.dayCycle.lastUpkeep,
       buildingStoneCost: CONSTRUCTION_STONE_COST,
       unfinishedSiteCount,
       completedBuildingCount: this.simulation.completedBuildings,
@@ -1620,6 +1725,29 @@ export class IsometricMapScene extends Phaser.Scene {
           break;
       }
     }
+  }
+
+  private syncDaylightVisual(): void {
+    const graphics = this.daylightOverlayGraphics;
+    if (!graphics) return;
+
+    const phase = this.simulation.dayCycle.phase;
+    if (this.renderedDayPhase === phase) {
+      return;
+    }
+
+    graphics.clear();
+    const lighting = DAY_PHASE_LIGHTING[phase];
+    if (lighting.alpha > 0) {
+      graphics.fillStyle(lighting.color, lighting.alpha);
+      graphics.fillRect(
+        this.mapBounds.minX - 2400,
+        this.mapBounds.minY - 2400,
+        this.mapBounds.width + 4800,
+        this.mapBounds.height + 4800,
+      );
+    }
+    this.renderedDayPhase = phase;
   }
 
   private syncFoodPlotVisual(): void {

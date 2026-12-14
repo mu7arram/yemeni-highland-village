@@ -153,6 +153,24 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   color: #3d5c2e;
 }
 
+.resource-counter-shortage {
+  border-color: #8c5a2b;
+  background: #f7ecda;
+  color: #5b330d;
+}
+
+.resource-alert {
+  font-weight: 800;
+}
+
+.day-counter {
+  background: #f5ecdc;
+}
+
+.day-counter-icon {
+  color: #8c5a2b;
+}
+
 .resource-value {
   font-variant-numeric: tabular-nums;
 }
@@ -205,6 +223,94 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   display: grid;
   gap: 0.9rem;
   margin-block-start: 0.95rem;
+}
+
+.rhythm-panel {
+  display: grid;
+  gap: 0.6rem;
+  padding: 0.8rem 0.9rem;
+  border: 1px solid #b5aa95;
+  border-radius: 0.75rem;
+  background: #f5f0e4;
+}
+
+.rhythm-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem 0.75rem;
+}
+
+.rhythm-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.rhythm-rule {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #3d4d44;
+}
+
+.day-progress-fill {
+  background: #8c5a2b;
+  transition: none;
+}
+
+.day-phase-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.day-phase-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.2rem 0.6rem;
+  border: 1px solid #c7bba5;
+  border-radius: 999px;
+  background: #fbf9f3;
+  color: #455048;
+  font-size: 0.76rem;
+  font-weight: 600;
+}
+
+.day-phase-chip-active {
+  border: 1.5px solid #263a31;
+  background: #e6ede7;
+  color: #263a31;
+  font-weight: 700;
+}
+
+.rhythm-summary {
+  margin: 0;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: #3d4d44;
+  line-height: 1.45;
+}
+
+.rhythm-feedback {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-inline-start: 3px solid #2c6e63;
+  border-radius: 0.35rem;
+  background: #fbf9f3;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.rhythm-feedback-warning {
+  border-inline-start-color: #8c5a2b;
+  background: #f7ecda;
+  color: #5b330d;
 }
 
 .villager-panel {

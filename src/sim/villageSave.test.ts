@@ -16,6 +16,7 @@ import {
   getVillagerById,
   isFoodPlotAdjacentWorkCell,
   placeVillageBuildingAt,
+  stopTendPlotTask,
   type VillageSimulationState,
 } from './waterGathering';
 import {
@@ -142,6 +143,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       water: state.resources.water,
       stone: state.resources.stone,
       food: state.resources.food,
+      day: state.dayCycle.day,
+      dayPhase: state.dayCycle.phase,
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
     });
@@ -310,8 +313,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       { label: 'null root', payload: null, expectedCode: 'invalid-root' },
       { label: 'array root', payload: [], expectedCode: 'invalid-root' },
       {
-        label: 'unsupported version 3',
-        payload: { ...validSave, schemaVersion: 3 },
+        label: 'unsupported version 4',
+        payload: { ...validSave, schemaVersion: 4 },
         expectedCode: 'unsupported-version',
       },
       {
@@ -581,28 +584,41 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!hydratedTending.ok) return;
     expect(hydratedTending.state).toEqual(state);
 
-    // Advancing remaining 4 tending ticks harvests +2 food deterministically
+    // Advancing remaining 4 tending ticks harvests +2 food deterministically and continues tending at 0%
     const afterHarvest = advanceVillageTicks(hydratedTending.state, 4);
     expect(afterHarvest.resources.food).toBe(6);
     expect(afterHarvest.completedFoodTasks).toBe(1);
     expect(afterHarvest.villagers.find((v) => v.id === 'villager-3')?.activity).toBe(
+      'tending-plot',
+    );
+    expect(afterHarvest.villagers.find((v) => v.id === 'villager-3')?.activeTask).toMatchObject({
+      kind: 'tend-plot',
+      phase: 'tending',
+      workTicksElapsed: 0,
+    });
+
+    // Stopping tending enters returning-to-route and round-trips cleanly
+    const stopped = stopTendPlotTask(afterHarvest, 'villager-3');
+    expect(stopped.ok).toBe(true);
+    if (!stopped.ok) return;
+    expect(stopped.state.villagers.find((v) => v.id === 'villager-3')?.activity).toBe(
       'returning-to-route',
     );
-    expect(afterHarvest.villagers.find((v) => v.id === 'villager-3')?.returnState?.taskKind).toBe(
+    expect(stopped.state.villagers.find((v) => v.id === 'villager-3')?.returnState?.taskKind).toBe(
       'tend-plot',
     );
 
     const returningSave = JSON.parse(
       JSON.stringify(
-        serializeVillageSimulation(map, afterHarvest, '2026-12-14T06:02:00.000Z'),
+        serializeVillageSimulation(map, stopped.state, '2026-12-14T06:02:00.000Z'),
       ),
     ) as unknown;
     const hydratedReturning = validateAndHydrateVillageSave(map, returningSave, options);
     expect(hydratedReturning.ok).toBe(true);
     if (!hydratedReturning.ok) return;
-    expect(hydratedReturning.state).toEqual(afterHarvest);
+    expect(hydratedReturning.state).toEqual(stopped.state);
     expect(advanceVillageTicks(hydratedReturning.state, 20)).toEqual(
-      advanceVillageTicks(afterHarvest, 20),
+      advanceVillageTicks(stopped.state, 20),
     );
   });
 
@@ -652,22 +668,22 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     state = assignGatherWaterTask(map, state, 'villager-2').state;
     state = advanceVillageTicks(state, 3);
 
-    const v2Payload = serializeVillageSimulation(map, state, '2026-12-13T17:15:00.000Z');
+    const v3Payload = serializeVillageSimulation(map, state, '2026-12-13T17:15:00.000Z');
     const legacyV1Payload: Record<string, unknown> = {
       schemaVersion: 1,
-      savedAt: v2Payload.savedAt,
-      mapId: v2Payload.mapId,
-      mapSize: v2Payload.mapSize,
+      savedAt: v3Payload.savedAt,
+      mapId: v3Payload.mapId,
+      mapSize: v3Payload.mapSize,
       resources: {
-        water: v2Payload.resources.water,
-        stone: v2Payload.resources.stone,
+        water: v3Payload.resources.water,
+        stone: v3Payload.resources.stone,
       },
-      completedWaterTasks: v2Payload.completedWaterTasks,
-      completedStoneTasks: v2Payload.completedStoneTasks,
-      completedBuildings: v2Payload.completedBuildings,
-      nextBuildingNumber: v2Payload.nextBuildingNumber,
-      placedBuildings: v2Payload.placedBuildings,
-      villagers: v2Payload.villagers,
+      completedWaterTasks: v3Payload.completedWaterTasks,
+      completedStoneTasks: v3Payload.completedStoneTasks,
+      completedBuildings: v3Payload.completedBuildings,
+      nextBuildingNumber: v3Payload.nextBuildingNumber,
+      placedBuildings: v3Payload.placedBuildings,
+      villagers: v3Payload.villagers,
     };
 
     const migrated = validateAndHydrateVillageSave(map, legacyV1Payload, options);
@@ -675,15 +691,18 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!migrated.ok) return;
 
     expect(migrated.migratedFromVersion).toBe(1);
-    expect(migrated.save.schemaVersion).toBe(2);
+    expect(migrated.save.schemaVersion).toBe(3);
     expect(migrated.state.resources).toEqual({
-      water: v2Payload.resources.water,
-      stone: v2Payload.resources.stone,
+      water: v3Payload.resources.water,
+      stone: v3Payload.resources.stone,
       food: 0,
     });
     expect(migrated.state.completedFoodTasks).toBe(0);
-    expect(migrated.state.completedWaterTasks).toBe(v2Payload.completedWaterTasks);
-    expect(migrated.state.completedStoneTasks).toBe(v2Payload.completedStoneTasks);
+    expect(migrated.state.dayCycle.day).toBe(1);
+    expect(migrated.state.dayCycle.phase).toBe('morning');
+    expect(migrated.state.dayCycle.lastUpkeep).toBeNull();
+    expect(migrated.state.completedWaterTasks).toBe(v3Payload.completedWaterTasks);
+    expect(migrated.state.completedStoneTasks).toBe(v3Payload.completedStoneTasks);
     expect(migrated.state.completedBuildings).toBe(1);
     expect(migrated.state.buildingPlacement.placedBuildings).toEqual(
       state.buildingPlacement.placedBuildings,
@@ -703,9 +722,9 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     const badV1Tending = {
       ...legacyV1Payload,
       villagers: [
-        { ...v2Payload.villagers[0], activity: 'tending-plot' },
-        v2Payload.villagers[1],
-        v2Payload.villagers[2],
+        { ...v3Payload.villagers[0], activity: 'tending-plot' },
+        v3Payload.villagers[1],
+        v3Payload.villagers[2],
       ],
     };
     expect(validateAndHydrateVillageSave(map, badV1Tending)).toMatchObject({
@@ -713,12 +732,12 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       code: 'invalid-villagers',
     });
 
-    // Rejects duplicate food work spot occupancy across two villagers in v2
+    // Rejects duplicate food work spot occupancy across two villagers in v3
     const duplicatePlotSave = {
-      ...v2Payload,
+      ...v3Payload,
       villagers: [
         {
-          ...v2Payload.villagers[0],
+          ...v3Payload.villagers[0],
           activity: 'tending-plot',
           activeTask: {
             kind: 'tend-plot',
@@ -743,7 +762,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
           returnState: null,
         },
         {
-          ...v2Payload.villagers[1],
+          ...v3Payload.villagers[1],
           activity: 'moving-to-plot',
           activeTask: {
             kind: 'tend-plot',
@@ -768,7 +787,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
           returnState: null,
         },
         {
-          ...v2Payload.villagers[2],
+          ...v3Payload.villagers[2],
           activity: 'walking-route',
           activeTask: null,
           returnState: null,
@@ -1048,7 +1067,10 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(assigned.ok).toBe(true);
     if (!assigned.ok) return;
     const finished = advanceVillageTicks(assigned.state, 60);
-    expect(finished.resources.food).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(finished.completedFoodTasks).toBeGreaterThanOrEqual(1);
+    expect(finished.resources.food).toBe(
+      finished.completedFoodTasks * DEFAULT_FOOD_HARVEST_YIELD,
+    );
   });
 
   it('preserves a v1 construction site and builder targeting (5, 13) or (6, 13)', () => {
@@ -1305,5 +1327,310 @@ describe('villageSave schema serialization, validation, and hydration', () => {
 
     // Keeps unused import satisfied if needed
     expect(DEFAULT_FOOD_WORK_CELL).toEqual({ col: 6, row: 13 });
+  });
+
+  it('round-trips dayCycle state across phases and upkeep shortage/met reports, migrates v2 saves to v3, and validates dayCycle invariants', () => {
+    const map = createSampleMap();
+    const options = {
+      ticksPerDay: 20,
+      ticksPerCell: 2,
+      foodWorkTicksRequired: 6,
+      initialFood: 5,
+    };
+
+    // Advance into Day 2 Evening (upkeep met: 5 - 3 = 2)
+    let state = createVillageSimulation(map, options);
+    state = assignTendPlotTask(map, state, 'villager-3').state;
+    state = advanceVillageTicks(state, 31); // Day 2, tickInDay = 11 (evening)
+    expect(state.dayCycle.day).toBe(2);
+    expect(state.dayCycle.phase).toBe('evening');
+    expect(state.dayCycle.lastUpkeep).toEqual({
+      day: 2,
+      required: 3,
+      consumed: 3,
+      shortage: 0,
+      remainingFood: state.dayCycle.lastUpkeep!.remainingFood,
+    });
+
+    const v3Saved = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, state, '2026-12-14T11:00:00.000Z')),
+    ) as unknown;
+    const v3Hydrated = validateAndHydrateVillageSave(map, v3Saved, options);
+    expect(v3Hydrated.ok).toBe(true);
+    if (!v3Hydrated.ok) return;
+    expect(v3Hydrated.migratedFromVersion).toBeNull();
+    expect(v3Hydrated.state).toEqual(state);
+    expect(advanceVillageTicks(v3Hydrated.state, 15)).toEqual(
+      advanceVillageTicks(state, 15),
+    );
+
+    // Round-trip shortage state (Day 2 with food: 0, shortage: 2)
+    let shortageState = createVillageSimulation(map, {
+      ticksPerDay: 8,
+      initialFood: 1,
+    });
+    shortageState = advanceVillageTicks(shortageState, 11); // Day 2, tickInDay = 3 (midday)
+    expect(shortageState.dayCycle.lastUpkeep).toEqual({
+      day: 2,
+      required: 3,
+      consumed: 1,
+      shortage: 2,
+      remainingFood: 0,
+    });
+    const shortageHydrated = validateAndHydrateVillageSave(
+      map,
+      JSON.parse(
+        JSON.stringify(serializeVillageSimulation(map, shortageState)),
+      ) as unknown,
+      { ticksPerDay: 8 },
+    );
+    expect(shortageHydrated.ok).toBe(true);
+    if (!shortageHydrated.ok) return;
+    expect(shortageHydrated.state).toEqual(shortageState);
+
+    // Also round-trip stopTendPlotTask while moving-to-plot
+    let midWalkTend = createVillageSimulation(map, { ticksPerCell: 4 });
+    midWalkTend = assignTendPlotTask(map, midWalkTend, 'villager-3').state;
+    midWalkTend = advanceVillageTicks(midWalkTend, 5);
+    const stoppedMidWalk = stopTendPlotTask(midWalkTend, 'villager-3');
+    expect(stoppedMidWalk.ok).toBe(true);
+    if (!stoppedMidWalk.ok) return;
+    const midWalkHydrated = validateAndHydrateVillageSave(
+      map,
+      JSON.parse(
+        JSON.stringify(serializeVillageSimulation(map, stoppedMidWalk.state)),
+      ) as unknown,
+      { ticksPerCell: 4 },
+    );
+    expect(midWalkHydrated.ok).toBe(true);
+    if (!midWalkHydrated.ok) return;
+    expect(midWalkHydrated.state).toEqual(stoppedMidWalk.state);
+
+    // Migrate a schema v2 save preserving food, completedFoodTasks, relocated foodPlot, and active tending progress
+    const v3Template = serializeVillageSimulation(map, state, '2026-12-14T11:05:00.000Z');
+    const legacyV2Payload: Record<string, unknown> = {
+      schemaVersion: 2,
+      savedAt: v3Template.savedAt,
+      mapId: v3Template.mapId,
+      mapSize: v3Template.mapSize,
+      resources: v3Template.resources,
+      completedWaterTasks: v3Template.completedWaterTasks,
+      completedStoneTasks: v3Template.completedStoneTasks,
+      completedFoodTasks: v3Template.completedFoodTasks,
+      completedBuildings: v3Template.completedBuildings,
+      nextBuildingNumber: v3Template.nextBuildingNumber,
+      placedBuildings: v3Template.placedBuildings,
+      villagers: v3Template.villagers,
+    };
+    const migratedV2 = validateAndHydrateVillageSave(map, legacyV2Payload, options);
+    expect(migratedV2.ok).toBe(true);
+    if (!migratedV2.ok) return;
+    expect(migratedV2.migratedFromVersion).toBe(2);
+    expect(migratedV2.save.schemaVersion).toBe(3);
+    expect(migratedV2.state.resources).toEqual(v3Template.resources);
+    expect(migratedV2.state.completedFoodTasks).toBe(v3Template.completedFoodTasks);
+    expect(migratedV2.state.villagers).toEqual(state.villagers);
+    expect(migratedV2.state.dayCycle).toEqual({
+      day: 1,
+      tickInDay: 0,
+      ticksPerDay: options.ticksPerDay,
+      phase: 'morning',
+      foodPerVillagerPerDay: 1,
+      lastUpkeep: null,
+    });
+
+    // Reject invalid dayCycle payloads
+    const invalidDayCycleCases: Array<{ label: string; payload: unknown }> = [
+      {
+        label: 'day 0',
+        payload: {
+          ...v3Template,
+          dayCycle: { ...v3Template.dayCycle, day: 0, lastUpkeep: null },
+        },
+      },
+      {
+        label: 'tickInDay >= ticksPerDay',
+        payload: {
+          ...v3Template,
+          dayCycle: {
+            ...v3Template.dayCycle,
+            tickInDay: v3Template.dayCycle.ticksPerDay,
+          },
+        },
+      },
+      {
+        label: 'ticksPerDay < 4',
+        payload: {
+          ...v3Template,
+          dayCycle: { day: 1, tickInDay: 0, ticksPerDay: 3, lastUpkeep: null },
+        },
+      },
+      {
+        label: 'Day 1 with non-null lastUpkeep',
+        payload: {
+          ...v3Template,
+          dayCycle: {
+            day: 1,
+            tickInDay: 0,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 1, required: 3, consumed: 3, shortage: 0, remainingFood: 0 },
+          },
+        },
+      },
+      {
+        label: 'Day 2 with null lastUpkeep',
+        payload: {
+          ...v3Template,
+          dayCycle: { day: 2, tickInDay: 0, ticksPerDay: 20, lastUpkeep: null },
+        },
+      },
+      {
+        label: 'consumed + shortage !== required',
+        payload: {
+          ...v3Template,
+          dayCycle: {
+            day: 2,
+            tickInDay: 0,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 1, shortage: 1, remainingFood: 0 },
+          },
+        },
+      },
+      {
+        label: 'lastUpkeep.required inconsistent with villager count',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 5 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 100, consumed: 100, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'lastUpkeep.consumed exceeds expectedDailyRequired',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 5 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 4, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'lastUpkeep.shortage > 0 with non-zero remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 1 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 1, shortage: 2, remainingFood: 1 },
+          },
+        },
+      },
+      {
+        label: 'resources.food less than lastUpkeep.remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 2 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'tickInDay === 0 with resources.food !== lastUpkeep.remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 4 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 0,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 2 },
+          },
+        },
+      },
+      {
+        label: 'v2 save with dayCycle present',
+        payload: {
+          ...legacyV2Payload,
+          dayCycle: v3Template.dayCycle,
+        },
+      },
+    ];
+
+    for (const bad of invalidDayCycleCases) {
+      const res = validateAndHydrateVillageSave(map, bad.payload, options);
+      expect(res.ok, bad.label).toBe(false);
+      if (!res.ok) {
+        expect(res.code, bad.label).toBe('invalid-day-cycle');
+      }
+    }
+
+    // Validate against custom foodPerVillagerPerDay option (3 villagers * 2 = 6)
+    const customRateOptions = {
+      ticksPerDay: 20,
+      foodPerVillagerPerDay: 2,
+      initialFood: 8,
+    };
+    const customRateDay2 = advanceVillageTicks(
+      createVillageSimulation(map, customRateOptions),
+      20,
+    );
+    expect(customRateDay2.dayCycle.day).toBe(2);
+    expect(customRateDay2.dayCycle.tickInDay).toBe(0);
+    expect(customRateDay2.dayCycle.lastUpkeep).toEqual({
+      day: 2,
+      required: 6,
+      consumed: 6,
+      shortage: 0,
+      remainingFood: 2,
+    });
+    const customRateSaved = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, customRateDay2)),
+    ) as Record<string, unknown>;
+    const customRateHydrated = validateAndHydrateVillageSave(
+      map,
+      customRateSaved,
+      customRateOptions,
+    );
+    expect(customRateHydrated.ok).toBe(true);
+    if (customRateHydrated.ok) {
+      expect(customRateHydrated.state).toEqual(customRateDay2);
+    }
+
+    const mismatchedCustomRate = {
+      ...customRateSaved,
+      dayCycle: {
+        ...(customRateSaved.dayCycle as Record<string, unknown>),
+        lastUpkeep: {
+          day: 2,
+          required: 3,
+          consumed: 3,
+          shortage: 0,
+          remainingFood: 2,
+        },
+      },
+    };
+    const mismatchedCustomRes = validateAndHydrateVillageSave(
+      map,
+      mismatchedCustomRate,
+      customRateOptions,
+    );
+    expect(mismatchedCustomRes.ok).toBe(false);
+    if (!mismatchedCustomRes.ok) {
+      expect(mismatchedCustomRes.code).toBe('invalid-day-cycle');
+    }
   });
 });

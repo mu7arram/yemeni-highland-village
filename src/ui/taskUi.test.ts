@@ -189,6 +189,7 @@ function createSceneController(
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
     assignTendPlotTask: (villagerId) => scene.assignTendPlotTask(villagerId),
+    stopTendPlotTask: (villagerId) => scene.stopTendPlotTask(villagerId),
     assignConstructBuildingTask: (villagerId, buildingId) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
@@ -494,15 +495,37 @@ describe('villager stone and water task UI integration', () => {
     expect(formatShortActivity(v3Mid)).toMatch(/^Food \d+%$/);
     expect(formatActivityLabel(v3Mid)).toMatch(/Tending growing plot/);
 
-    // Complete tending -> announces Food harvested! +2 food
+    // Complete tending cycle 1 -> announces Food harvested! +2 food and continues tending
     for (let tick = 0; tick < Math.ceil(DEFAULT_FOOD_TEND_TICKS / 2); tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
     const harvestedSnap = latest();
     expect(harvestedSnap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(harvestedSnap.completedFoodTasks).toBe(1);
     expect(harvestedSnap.availableFoodWorkPositions).toBe(0);
     expect(describeTaskTransition(startTendingSnap, harvestedSnap)).toMatch(
-      /Food harvested! \+2 food \(Food count is now 2\)/i,
+      /Food harvested! \+2 food \(Food count is now 2, harvests: 1\)\. Villager 3 continues tending/i,
+    );
+
+    // Cycle 2 completes automatically without reassigning
+    for (let tick = 0; tick < DEFAULT_FOOD_TEND_TICKS; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const harvested2Snap = latest();
+    expect(harvested2Snap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD * 2);
+    expect(harvested2Snap.completedFoodTasks).toBe(2);
+    expect(describeTaskTransition(harvestedSnap, harvested2Snap)).toMatch(
+      /Food harvested! \+2 food \(Food count is now 4, harvests: 2\)/i,
+    );
+
+    // Stopping tending announces return and frees plot spot once Villager 3 returns to route
+    controller.selectVillager('villager-3');
+    const beforeStop = latest();
+    const stopResult = controller.stopTendPlotTask();
+    expect(stopResult.ok).toBe(true);
+    expect(stopResult.message).toMatch(/stopped tending/i);
+    expect(describeTaskTransition(beforeStop, latest())).toMatch(
+      /stopped tending the growing plot/i,
     );
 
     // Finish return route -> plot spot reopens
@@ -510,6 +533,19 @@ describe('villager stone and water task UI integration', () => {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
     expect(latest().availableFoodWorkPositions).toBe(1);
+
+    // Switching off active tend-plot directly to water announces cleanly
+    controller.selectVillager('villager-3');
+    expect(handleTaskKeyboardCommand('f', false, controller).handled).toBe(true);
+    const beforeSwitchFromPlot = latest();
+    expect(handleTaskKeyboardCommand('g', false, controller).handled).toBe(true);
+    expect(describeTaskTransition(beforeSwitchFromPlot, latest())).toMatch(
+      /stopped tending the growing plot and switched to the village well/i,
+    );
+    // Finish return/water so plot spot is free for the construction switch check below
+    for (let tick = 0; tick < 12 * DEFAULT_TICKS_PER_CELL + 100; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
 
     // Switching off an active construction site to tend-plot via F preserves site progress
     controller.enterPlacementMode({ col: 10, row: 8 });
