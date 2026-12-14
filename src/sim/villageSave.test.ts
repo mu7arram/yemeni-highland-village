@@ -5,6 +5,7 @@ import {
   assignConstructBuildingTask,
   assignGatherStoneTask,
   assignGatherWaterTask,
+  assignTendPlotTask,
   createVillageSimulation,
   placeVillageBuildingAt,
 } from './waterGathering';
@@ -131,6 +132,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       savedAt: '2026-12-13T17:15:00.000Z',
       water: state.resources.water,
       stone: state.resources.stone,
+      food: state.resources.food,
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
     });
@@ -299,8 +301,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       { label: 'null root', payload: null, expectedCode: 'invalid-root' },
       { label: 'array root', payload: [], expectedCode: 'invalid-root' },
       {
-        label: 'unsupported version 2',
-        payload: { ...validSave, schemaVersion: 2 },
+        label: 'unsupported version 3',
+        payload: { ...validSave, schemaVersion: 3 },
         expectedCode: 'unsupported-version',
       },
       {
@@ -325,7 +327,12 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       },
       {
         label: 'negative stone',
-        payload: { ...validSave, resources: { water: 0, stone: -1 } },
+        payload: { ...validSave, resources: { water: 0, stone: -1, food: 0 } },
+        expectedCode: 'invalid-resources',
+      },
+      {
+        label: 'negative food',
+        payload: { ...validSave, resources: { water: 0, stone: 0, food: -1 } },
         expectedCode: 'invalid-resources',
       },
       {
@@ -521,5 +528,247 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     // Sanity check: validSave still hydrates cleanly
     expect(validSave.mapId).toBe(VILLAGE_SAVE_MAP_ID);
     expect(validateAndHydrateVillageSave(map, validSave).ok).toBe(true);
+  });
+
+  it('round-trips food stock, moving-to-plot, active tending progress, and tend-plot return state', () => {
+    const map = createSampleMap();
+    const options = {
+      ticksPerCell: 2,
+      foodWorkTicksRequired: 10,
+      initialFood: 4,
+    };
+
+    let state = createVillageSimulation(map, options);
+    state = assignTendPlotTask(map, state, 'villager-3').state;
+    // Step 1 tick so villager-3 is moving-to-plot mid-segment
+    state = advanceVillageTicks(state, 1);
+    const movingSave = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, state, '2026-12-14T06:00:00.000Z')),
+    ) as unknown;
+    const hydratedMoving = validateAndHydrateVillageSave(map, movingSave, options);
+    expect(hydratedMoving.ok).toBe(true);
+    if (!hydratedMoving.ok) return;
+    expect(hydratedMoving.migratedFromVersion).toBeNull();
+    expect(hydratedMoving.state).toEqual(state);
+
+    // Advance until villager-3 reaches (6, 13) and completes 6 of 10 tending ticks
+    let safety = 0;
+    while (
+      state.villagers.find((v) => v.id === 'villager-3')?.activity !== 'tending-plot' &&
+      safety < 40
+    ) {
+      state = advanceVillageTicks(state, 1);
+      safety += 1;
+    }
+    state = advanceVillageTicks(state, 6);
+    expect(state.resources.food).toBe(4);
+    expect(state.villagers.find((v) => v.id === 'villager-3')?.activity).toBe('tending-plot');
+
+    const tendingSave = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, state, '2026-12-14T06:01:00.000Z')),
+    ) as unknown;
+    const hydratedTending = validateAndHydrateVillageSave(map, tendingSave, options);
+    expect(hydratedTending.ok).toBe(true);
+    if (!hydratedTending.ok) return;
+    expect(hydratedTending.state).toEqual(state);
+
+    // Advancing remaining 4 tending ticks harvests +2 food deterministically
+    const afterHarvest = advanceVillageTicks(hydratedTending.state, 4);
+    expect(afterHarvest.resources.food).toBe(6);
+    expect(afterHarvest.completedFoodTasks).toBe(1);
+    expect(afterHarvest.villagers.find((v) => v.id === 'villager-3')?.activity).toBe(
+      'returning-to-route',
+    );
+    expect(afterHarvest.villagers.find((v) => v.id === 'villager-3')?.returnState?.taskKind).toBe(
+      'tend-plot',
+    );
+
+    const returningSave = JSON.parse(
+      JSON.stringify(
+        serializeVillageSimulation(map, afterHarvest, '2026-12-14T06:02:00.000Z'),
+      ),
+    ) as unknown;
+    const hydratedReturning = validateAndHydrateVillageSave(map, returningSave, options);
+    expect(hydratedReturning.ok).toBe(true);
+    if (!hydratedReturning.ok) return;
+    expect(hydratedReturning.state).toEqual(afterHarvest);
+    expect(advanceVillageTicks(hydratedReturning.state, 20)).toEqual(
+      advanceVillageTicks(afterHarvest, 20),
+    );
+  });
+
+  it('migrates version 1 saves preserving resources, buildings, construction, and villager tasks while initializing food to 0', () => {
+    const map = createSampleMap();
+    const options = {
+      ticksPerCell: 3,
+      workTicksRequired: 40,
+      stoneWorkTicksRequired: 4,
+      constructionWorkTicksRequired: 120,
+      initialWater: 2,
+      initialStone: 8,
+    };
+
+    let state = createVillageSimulation(map, options);
+    state = placeVillageBuildingAt(map, state, { col: 10, row: 8 }).state;
+    state = assignConstructBuildingTask(
+      map,
+      state,
+      'villager-2',
+      'placeholder-building-1',
+    ).state;
+    for (let i = 0; i < 200; i += 1) {
+      state = advanceVillageTicks(state, 1);
+      if (
+        state.completedBuildings === 1 &&
+        state.villagers.find((v) => v.id === 'villager-2')?.activity === 'walking-route'
+      ) {
+        break;
+      }
+    }
+    state = placeVillageBuildingAt(map, state, { col: 1, row: 1 }).state;
+    state = assignConstructBuildingTask(
+      map,
+      state,
+      'villager-1',
+      'placeholder-building-2',
+    ).state;
+    state = assignGatherStoneTask(map, state, 'villager-3').state;
+    for (let i = 0; i < 60; i += 1) {
+      state = advanceVillageTicks(state, 1);
+      if (state.villagers.find((v) => v.id === 'villager-1')?.activity === 'constructing') {
+        break;
+      }
+    }
+    state = advanceVillageTicks(state, 5);
+    state = assignGatherWaterTask(map, state, 'villager-2').state;
+    state = advanceVillageTicks(state, 3);
+
+    const v2Payload = serializeVillageSimulation(map, state, '2026-12-13T17:15:00.000Z');
+    const legacyV1Payload: Record<string, unknown> = {
+      schemaVersion: 1,
+      savedAt: v2Payload.savedAt,
+      mapId: v2Payload.mapId,
+      mapSize: v2Payload.mapSize,
+      resources: {
+        water: v2Payload.resources.water,
+        stone: v2Payload.resources.stone,
+      },
+      completedWaterTasks: v2Payload.completedWaterTasks,
+      completedStoneTasks: v2Payload.completedStoneTasks,
+      completedBuildings: v2Payload.completedBuildings,
+      nextBuildingNumber: v2Payload.nextBuildingNumber,
+      placedBuildings: v2Payload.placedBuildings,
+      villagers: v2Payload.villagers,
+    };
+
+    const migrated = validateAndHydrateVillageSave(map, legacyV1Payload, options);
+    expect(migrated.ok).toBe(true);
+    if (!migrated.ok) return;
+
+    expect(migrated.migratedFromVersion).toBe(1);
+    expect(migrated.save.schemaVersion).toBe(2);
+    expect(migrated.state.resources).toEqual({
+      water: v2Payload.resources.water,
+      stone: v2Payload.resources.stone,
+      food: 0,
+    });
+    expect(migrated.state.completedFoodTasks).toBe(0);
+    expect(migrated.state.completedWaterTasks).toBe(v2Payload.completedWaterTasks);
+    expect(migrated.state.completedStoneTasks).toBe(v2Payload.completedStoneTasks);
+    expect(migrated.state.completedBuildings).toBe(1);
+    expect(migrated.state.buildingPlacement.placedBuildings).toEqual(
+      state.buildingPlacement.placedBuildings,
+    );
+    expect(migrated.state.villagers).toEqual(state.villagers);
+
+    // Rejects v1 save claiming v2-only food fields or tending activities
+    const badV1FoodField = {
+      ...legacyV1Payload,
+      resources: { water: 1, stone: 1, food: 3 },
+    };
+    expect(validateAndHydrateVillageSave(map, badV1FoodField)).toMatchObject({
+      ok: false,
+      code: 'invalid-resources',
+    });
+
+    const badV1Tending = {
+      ...legacyV1Payload,
+      villagers: [
+        { ...v2Payload.villagers[0], activity: 'tending-plot' },
+        v2Payload.villagers[1],
+        v2Payload.villagers[2],
+      ],
+    };
+    expect(validateAndHydrateVillageSave(map, badV1Tending)).toMatchObject({
+      ok: false,
+      code: 'invalid-villagers',
+    });
+
+    // Rejects duplicate food work spot occupancy across two villagers in v2
+    const duplicatePlotSave = {
+      ...v2Payload,
+      villagers: [
+        {
+          ...v2Payload.villagers[0],
+          activity: 'tending-plot',
+          activeTask: {
+            kind: 'tend-plot',
+            targetPropId: 'growing-plot',
+            targetCell: { col: 5, row: 13 },
+            workCell: { col: 6, row: 13 },
+            route: [
+              { col: 7, row: 13 },
+              { col: 6, row: 13 },
+            ],
+            routeIndex: 1,
+            segmentTick: 0,
+            phase: 'tending',
+            workTicksElapsed: 1,
+            workTicksRequired: 10,
+            returnRoute: [
+              { col: 6, row: 13 },
+              { col: 7, row: 13 },
+            ],
+            resumeRouteIndex: 3,
+          },
+          returnState: null,
+        },
+        {
+          ...v2Payload.villagers[1],
+          activity: 'moving-to-plot',
+          activeTask: {
+            kind: 'tend-plot',
+            targetPropId: 'growing-plot',
+            targetCell: { col: 5, row: 13 },
+            workCell: { col: 6, row: 13 },
+            route: [
+              { col: 7, row: 13 },
+              { col: 6, row: 13 },
+            ],
+            routeIndex: 0,
+            segmentTick: 0,
+            phase: 'moving-to-plot',
+            workTicksElapsed: 0,
+            workTicksRequired: 10,
+            returnRoute: [
+              { col: 6, row: 13 },
+              { col: 7, row: 13 },
+            ],
+            resumeRouteIndex: 4,
+          },
+          returnState: null,
+        },
+        {
+          ...v2Payload.villagers[2],
+          activity: 'walking-route',
+          activeTask: null,
+          returnState: null,
+        },
+      ],
+    };
+    expect(validateAndHydrateVillageSave(map, duplicatePlotSave)).toMatchObject({
+      ok: false,
+      code: 'inconsistent-state',
+    });
   });
 });

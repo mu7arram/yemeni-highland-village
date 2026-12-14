@@ -21,7 +21,8 @@ export type PropKind =
   | 'granary'
   | 'well'
   | 'terrace-tree'
-  | 'boulder';
+  | 'boulder'
+  | 'growing-plot';
 
 export interface MapCell {
   readonly col: number;
@@ -152,6 +153,14 @@ const SAMPLE_PROPS: readonly MapProp[] = [
     footprint: { col: 2, row: 14, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 14,
+  },
+  {
+    id: 'growing-plot',
+    kind: 'growing-plot',
+    label: 'Growing Plot (Placeholder)',
+    footprint: { col: 5, row: 13, cols: 1, rows: 1 },
+    blocksMovement: true,
+    visualHeight: 10,
   },
 ];
 

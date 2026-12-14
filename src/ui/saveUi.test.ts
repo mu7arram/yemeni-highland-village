@@ -62,10 +62,31 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     const validVm = deriveSaveUiViewModel(validState);
     expect(validVm.badgeIcon).toBe('✓');
     expect(validVm.badgeText).toBe('Save available');
-    expect(validVm.summaryText).toContain('Water: 3 · Stone: 2');
+    expect(validVm.summaryText).toContain('Water: 3 · Stone: 2 · Food: 0');
     expect(validVm.canSave).toBe(true);
     expect(validVm.canLoad).toBe(true);
     expect(validVm.canRetryCheck).toBe(false);
+
+    // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0
+    const legacyV1Record = {
+      ...validRecord,
+      schemaVersion: 1,
+      resources: { water: 4, stone: 1 },
+    };
+    delete (legacyV1Record as { completedFoodTasks?: unknown }).completedFoodTasks;
+    const v1Store: VillageSaveStore = {
+      isAvailable: () => true,
+      save: async () => ({ ok: true, value: undefined }),
+      loadRaw: async () => ({ ok: true, value: legacyV1Record }),
+    };
+    const migratedState = await inspectStoredVillageSave(v1Store, map);
+    expect(migratedState.availability).toBe('available');
+    expect(migratedState.summary?.water).toBe(4);
+    expect(migratedState.summary?.stone).toBe(1);
+    expect(migratedState.summary?.food).toBe(0);
+    expect(deriveSaveUiViewModel(migratedState).summaryText).toContain(
+      'Water: 4 · Stone: 1 · Food: 0',
+    );
 
     const invalidStore: VillageSaveStore = {
       isAvailable: () => true,

@@ -3,10 +3,14 @@ import { getDepthKey, getFootprintAnchorWorld, gridToScreen, gridToWorld } from 
 import { createSampleMap } from '../world/sampleMap';
 import { DEFAULT_TICKS_PER_CELL, SIMULATION_TICK_MS } from '../sim/villagerMovement';
 import {
+  DEFAULT_FOOD_HARVEST_YIELD,
+  DEFAULT_FOOD_TEND_TICKS,
+  DEFAULT_FOOD_WORK_CELL,
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WATER_GATHER_TICKS,
+  FOOD_PLOT_PROP_ID,
   STONE_PROP_ID,
 } from '../sim/waterGathering';
 import type { MapSnapshot } from './mapBridge';
@@ -970,10 +974,11 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 1,
+      schemaVersion: 2,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
+      food: sourceSnap.foodCount,
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
     });
@@ -1039,5 +1044,106 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(afterSnap).toEqual(beforeSnap);
     expect(afterSnap.sessionRevision).toBe(0);
     expect(siteGraphics.destroyed).toBe(false);
+  });
+
+  it('renders the growing plot, advances tending on fixed deltas, enforces single-occupant rejection, and preserves food + tending progress across save/load and v1 migration', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      ticksPerCell: 2,
+      foodWorkTicksRequired: 10,
+    });
+    scene.create();
+
+    const initialSnap = snapshots[snapshots.length - 1];
+    expect(initialSnap.foodCount).toBe(0);
+    expect(initialSnap.availableFoodWorkPositions).toBe(1);
+    expect(initialSnap.totalFoodWorkPositions).toBe(1);
+
+    // Growing plot prop graphics exist in the scene
+    const createdGraphics = (
+      scene as unknown as { createdGraphics: MockGraphics[] }
+    ).createdGraphics;
+    const plotProp = map.props.find((p) => p.id === FOOD_PLOT_PROP_ID)!;
+    const plotDepth = getDepthKey(getFootprintAnchorWorld(plotProp.footprint), 1);
+    expect(createdGraphics.some((g) => g.depth === plotDepth)).toBe(true);
+
+    // Assign Villager 3 to tend the growing plot -> spot becomes occupied and second villager is rejected
+    expect(scene.assignTendPlotTask('villager-3').ok).toBe(true);
+    expect(snapshots[snapshots.length - 1].availableFoodWorkPositions).toBe(0);
+    const rejectedSecond = scene.assignTendPlotTask('villager-1');
+    expect(rejectedSecond.ok).toBe(false);
+    expect(rejectedSecond.message).toMatch(/occupied/i);
+
+    // Advance 5 segments * 2 ticks = 10 ticks to reach (6, 13), then 6 tending ticks (60% progress)
+    for (let i = 0; i < 16; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const midSnap = snapshots[snapshots.length - 1];
+    const v3Mid = midSnap.villagers.find((v) => v.id === 'villager-3')!;
+    expect(v3Mid.activity).toBe('tending-plot');
+    expect(v3Mid.assignedWorkCell).toEqual(DEFAULT_FOOD_WORK_CELL);
+    expect(v3Mid.gatheringProgress).toBeCloseTo(0.6, 2);
+    expect(midSnap.foodCount).toBe(0);
+
+    // Save mid-tending, load into a fresh scene, and finish remaining 4 ticks -> +2 food
+    const midSave = scene.exportSave('2026-12-14T06:10:00.000Z');
+    const restoredSnapshots: MapSnapshot[] = [];
+    const restoredScene = new IsometricMapScene(
+      map,
+      (snapshot) => restoredSnapshots.push(snapshot),
+      { ticksPerCell: 2, foodWorkTicksRequired: 10 },
+    );
+    restoredScene.create();
+    const loadMidResult = restoredScene.loadSave(JSON.parse(JSON.stringify(midSave)));
+    expect(loadMidResult.ok).toBe(true);
+    expect(restoredSnapshots[restoredSnapshots.length - 1].foodCount).toBe(0);
+    expect(
+      restoredSnapshots[restoredSnapshots.length - 1].villagers.find(
+        (v) => v.id === 'villager-3',
+      )?.gatheringProgress,
+    ).toBeCloseTo(0.6, 2);
+
+    for (let i = 0; i < 4; i += 1) {
+      restoredScene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const harvestedSnap = restoredSnapshots[restoredSnapshots.length - 1];
+    expect(harvestedSnap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(harvestedSnap.completedFoodTasks).toBe(1);
+
+    // Finish return route -> plot spot reopens
+    for (let i = 0; i < 8; i += 1) {
+      restoredScene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(restoredSnapshots[restoredSnapshots.length - 1].availableFoodWorkPositions).toBe(1);
+
+    // Migrating a schema v1 save in the scene initializes foodCount to 0 and preserves water/stone
+    const v2Clean = restoredScene.exportSave('2026-12-14T06:12:00.000Z');
+    const v1Payload = {
+      schemaVersion: 1,
+      savedAt: v2Clean.savedAt,
+      mapId: v2Clean.mapId,
+      mapSize: v2Clean.mapSize,
+      resources: { water: 3, stone: 5 },
+      completedWaterTasks: 3,
+      completedStoneTasks: 5,
+      completedBuildings: 0,
+      nextBuildingNumber: 1,
+      placedBuildings: [],
+      villagers: v2Clean.villagers.map((v) => ({
+        ...v,
+        activity: 'walking-route',
+        activeTask: null,
+        returnState: null,
+      })),
+    };
+    const v1LoadResult = restoredScene.loadSave(v1Payload);
+    expect(v1LoadResult.ok).toBe(true);
+    expect(v1LoadResult.message).toMatch(/migrated from save v1/i);
+    expect(v1LoadResult.summary?.food).toBe(0);
+    expect(restoredSnapshots[restoredSnapshots.length - 1].foodCount).toBe(0);
+    expect(restoredSnapshots[restoredSnapshots.length - 1].waterCount).toBe(3);
+    expect(restoredSnapshots[restoredSnapshots.length - 1].stoneCount).toBe(5);
+    void DEFAULT_FOOD_TEND_TICKS;
   });
 });

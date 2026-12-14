@@ -6,7 +6,7 @@ export interface TaskKeyboardResult {
 }
 
 export const INITIAL_TASK_STATUS_MESSAGE =
-  'Select Villager 1, Villager 2, or Villager 3 to assign water gathering, stone gathering, or construction on a placed site.';
+  'Select Villager 1, Villager 2, or Villager 3 to assign water gathering, stone gathering, growing-plot tending, or construction on a placed site.';
 
 function formatJoinedLabels(labels: readonly string[]): string {
   if (labels.length === 0) return 'Villager';
@@ -28,6 +28,10 @@ export function formatShortActivity(villager: VillagerSnapshot): string {
       return 'To boulder';
     case 'gathering-stone':
       return `Stone ${Math.round(villager.gatheringProgress * 100)}%`;
+    case 'moving-to-plot':
+      return 'To plot';
+    case 'tending-plot':
+      return `Food ${Math.round(villager.gatheringProgress * 100)}%`;
     case 'moving-to-site':
       return 'To site';
     case 'constructing':
@@ -62,6 +66,16 @@ export function formatActivityLabel(villager: VillagerSnapshot): string {
         ? `Gathering stone at boulder (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row}) · ${percent}%`
         : `Gathering stone at limestone boulder · ${percent}%`;
     }
+    case 'moving-to-plot':
+      return villager.assignedWorkCell
+        ? `Walking to growing plot (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row})`
+        : 'Walking to growing plot';
+    case 'tending-plot': {
+      const percent = Math.round(villager.gatheringProgress * 100);
+      return villager.assignedWorkCell
+        ? `Tending growing plot (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row}) · ${percent}%`
+        : `Tending growing plot · ${percent}%`;
+    }
     case 'moving-to-site':
       return villager.assignedWorkCell
         ? `Walking to construction site (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row})`
@@ -88,44 +102,53 @@ export function deriveVillagerTaskHint(
 
   if (!selectedVillager) {
     return snapshot.unfinishedSiteCount > 0
-      ? 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water, Gather stone, or Build site (C).'
-      : 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water or Gather stone.';
+      ? 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water, Gather stone, Tend plot, or Build site (C).'
+      : 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water, Gather stone, or Tend plot.';
   }
 
   if (selectedVillager.activeTaskKind === 'construct-building') {
-    return `${selectedVillager.label} is assigned to a construction site. Choose Gather water or Gather stone to switch tasks while keeping site progress (no stone refund).`;
+    return `${selectedVillager.label} is assigned to a construction site. Choose Gather water, Gather stone, or Tend plot to switch tasks while keeping site progress (no stone refund).`;
   }
 
   if (selectedVillager.hasActiveTask) {
-    return selectedVillager.activeTaskKind === 'gather-stone'
-      ? `${selectedVillager.label} already has an active stone-gathering task.`
-      : `${selectedVillager.label} already has an active water-gathering task.`;
+    if (selectedVillager.activeTaskKind === 'gather-stone') {
+      return `${selectedVillager.label} already has an active stone-gathering task.`;
+    }
+    if (selectedVillager.activeTaskKind === 'tend-plot') {
+      return `${selectedVillager.label} already has an active growing-plot tending task.`;
+    }
+    return `${selectedVillager.label} already has an active water-gathering task.`;
   }
 
   if (
     snapshot.availableWellWorkPositions === 0 &&
     snapshot.availableStoneWorkPositions === 0 &&
+    snapshot.availableFoodWorkPositions === 0 &&
     openConstructionSites === 0
   ) {
-    return `All well and stone work positions are currently occupied. Try assigning ${selectedVillager.label} again once a spot opens.`;
+    return `All well, stone, and growing-plot work positions are currently occupied. Try assigning ${selectedVillager.label} again once a spot opens.`;
   }
 
   if (openConstructionSites > 0) {
-    return `Assign Build site (C) to send ${selectedVillager.label} to an open construction site, or choose Gather water (G) / Gather stone (T).`;
+    return `Assign Build site (C) to send ${selectedVillager.label} to an open construction site, or choose Gather water (G) / Gather stone (T) / Tend plot (F).`;
+  }
+
+  if (snapshot.availableFoodWorkPositions === 0) {
+    return `The growing-plot work position is currently occupied. Assign Gather water or Gather stone, or wait until the plot spot opens for ${selectedVillager.label}.`;
   }
 
   if (snapshot.availableStoneWorkPositions === 0) {
-    return `The limestone boulder work position is currently occupied. Assign Gather water or wait until the stone spot opens for ${selectedVillager.label}.`;
+    return `The limestone boulder work position is currently occupied. Assign Gather water or Tend plot, or wait until the stone spot opens for ${selectedVillager.label}.`;
   }
 
   if (snapshot.availableWellWorkPositions === 0) {
-    return `Both well work positions are currently occupied. Assign Gather stone or wait until a well spot opens for ${selectedVillager.label}.`;
+    return `Both well work positions are currently occupied. Assign Gather stone or Tend plot, or wait until a well spot opens for ${selectedVillager.label}.`;
   }
 
-  return `Assign Gather water or Gather stone to send ${selectedVillager.label} to an open work position.`;
+  return `Assign Gather water, Gather stone, or Tend plot to send ${selectedVillager.label} to an open work position.`;
 }
 
-/** Handles keyboard shortcuts (`G` for water, `T` for stone, `C` for build site) when the map is focused. */
+/** Handles keyboard shortcuts (`G` for water, `T` for stone, `F` for food plot, `C` for build site) when the map is focused. */
 export function handleTaskKeyboardCommand(
   key: string,
   hasModifier: boolean,
@@ -148,6 +171,14 @@ export function handleTaskKeyboardCommand(
 
   if (key === 't' || key === 'T') {
     const result = controller.assignGatherStoneTask();
+    return {
+      handled: true,
+      announcement: result.message,
+    };
+  }
+
+  if (key === 'f' || key === 'F') {
+    const result = controller.assignTendPlotTask();
     return {
       handled: true,
       announcement: result.message,
@@ -194,24 +225,69 @@ export function describeTaskTransition(
 
   const waterGained = next.waterCount > prev.waterCount;
   const stoneGained = next.stoneCount > prev.stoneCount;
+  const foodGained = next.foodCount > prev.foodCount;
+  const foodDelta = next.foodCount - prev.foodCount;
 
-  if (waterGained && stoneGained) {
-    const waterLabels = next.villagers
-      .filter(
-        (item) =>
-          prevById.get(item.id)?.activity === 'gathering-water' &&
-          item.activity !== 'gathering-water',
-      )
-      .map((item) => item.label);
-    const stoneLabels = next.villagers
-      .filter(
-        (item) =>
-          prevById.get(item.id)?.activity === 'gathering-stone' &&
-          item.activity !== 'gathering-stone',
-      )
-      .map((item) => item.label);
-    const who = formatJoinedLabels([...waterLabels, ...stoneLabels]);
-    return `Water and stone gathered! Water count is now ${next.waterCount} and stone count is now ${next.stoneCount}. ${who} are returning to their village routes.`;
+  const gainedResourcesCount =
+    (waterGained ? 1 : 0) + (stoneGained ? 1 : 0) + (foodGained ? 1 : 0);
+
+  if (gainedResourcesCount > 1) {
+    const labels: string[] = [];
+    const resourceNames: string[] = [];
+    const countPhrases: string[] = [];
+
+    if (waterGained) {
+      resourceNames.push('water');
+      countPhrases.push(`Water count is now ${next.waterCount}`);
+      labels.push(
+        ...next.villagers
+          .filter(
+            (item) =>
+              prevById.get(item.id)?.activity === 'gathering-water' &&
+              item.activity !== 'gathering-water',
+          )
+          .map((item) => item.label),
+      );
+    }
+    if (stoneGained) {
+      resourceNames.push('stone');
+      countPhrases.push(`stone count is now ${next.stoneCount}`);
+      labels.push(
+        ...next.villagers
+          .filter(
+            (item) =>
+              prevById.get(item.id)?.activity === 'gathering-stone' &&
+              item.activity !== 'gathering-stone',
+          )
+          .map((item) => item.label),
+      );
+    }
+    if (foodGained) {
+      resourceNames.push('food');
+      countPhrases.push(`food count is now ${next.foodCount}`);
+      labels.push(
+        ...next.villagers
+          .filter(
+            (item) =>
+              prevById.get(item.id)?.activity === 'tending-plot' &&
+              item.activity !== 'tending-plot',
+          )
+          .map((item) => item.label),
+      );
+    }
+
+    const joinedNames =
+      resourceNames.length === 2
+        ? `${resourceNames[0]} and ${resourceNames[1]}`
+        : `${resourceNames.slice(0, -1).join(', ')}, and ${resourceNames[resourceNames.length - 1]}`;
+    const capitalizedNames =
+      joinedNames.charAt(0).toUpperCase() + joinedNames.slice(1);
+    const joinedCounts =
+      countPhrases.length === 2
+        ? `${countPhrases[0]} and ${countPhrases[1]}`
+        : `${countPhrases.slice(0, -1).join(', ')}, and ${countPhrases[countPhrases.length - 1]}`;
+    const who = formatJoinedLabels(labels);
+    return `${capitalizedNames} gathered! ${joinedCounts}. ${who} are returning to their village routes.`;
   }
 
   if (waterGained) {
@@ -240,18 +316,35 @@ export function describeTaskTransition(
     return `Stone gathered! Stone count is now ${next.stoneCount}. ${who} ${verb} to the village route.`;
   }
 
+  if (foodGained) {
+    const completedLabels = next.villagers
+      .filter(
+        (item) =>
+          prevById.get(item.id)?.activity === 'tending-plot' &&
+          item.activity !== 'tending-plot',
+      )
+      .map((item) => item.label);
+    const who = formatJoinedLabels(completedLabels);
+    const verb = completedLabels.length > 1 ? 'are returning' : 'is returning';
+    return `Food harvested! +${foodDelta} food (Food count is now ${next.foodCount}). ${who} ${verb} to the village route.`;
+  }
+
   const switchedFromSite = next.villagers.find((item) => {
     const prevVillager = prevById.get(item.id);
     return (
       prevVillager?.activeTaskKind === 'construct-building' &&
-      (item.activeTaskKind === 'gather-water' || item.activeTaskKind === 'gather-stone')
+      (item.activeTaskKind === 'gather-water' ||
+        item.activeTaskKind === 'gather-stone' ||
+        item.activeTaskKind === 'tend-plot')
     );
   });
   if (switchedFromSite) {
     const targetText =
       switchedFromSite.activeTaskKind === 'gather-stone'
         ? 'limestone boulder to gather stone'
-        : 'village well to gather water';
+        : switchedFromSite.activeTaskKind === 'tend-plot'
+          ? 'growing plot to tend food'
+          : 'village well to gather water';
     return `${switchedFromSite.label} switched to the ${targetText}. Construction site progress is preserved for another builder.`;
   }
 
@@ -277,6 +370,18 @@ export function describeTaskTransition(
       ? ` (Col ${startedMovingStone.assignedWorkCell.col}, Row ${startedMovingStone.assignedWorkCell.row})`
       : '';
     return `${startedMovingStone.label} is walking to the limestone boulder${spot} to gather stone.`;
+  }
+
+  const startedMovingPlot = next.villagers.find(
+    (item) =>
+      item.activity === 'moving-to-plot' &&
+      prevById.get(item.id)?.activity !== 'moving-to-plot',
+  );
+  if (startedMovingPlot) {
+    const spot = startedMovingPlot.assignedWorkCell
+      ? ` (Col ${startedMovingPlot.assignedWorkCell.col}, Row ${startedMovingPlot.assignedWorkCell.row})`
+      : '';
+    return `${startedMovingPlot.label} is walking to the growing plot${spot} to tend it.`;
   }
 
   const startedMovingSite = next.villagers.find(
@@ -309,6 +414,15 @@ export function describeTaskTransition(
     return `${startedGatheringStone.label} reached the limestone boulder and is gathering stone.`;
   }
 
+  const startedTendingPlot = next.villagers.find(
+    (item) =>
+      item.activity === 'tending-plot' &&
+      prevById.get(item.id)?.activity !== 'tending-plot',
+  );
+  if (startedTendingPlot) {
+    return `${startedTendingPlot.label} reached the growing plot and is tending it.`;
+  }
+
   const startedConstructing = next.villagers.find(
     (item) =>
       item.activity === 'constructing' &&
@@ -325,8 +439,8 @@ export function describeTaskTransition(
       );
       if (selected) {
         return next.unfinishedSiteCount > 0
-          ? `${selected.label} selected. Use Gather water (G), Gather stone (T), or Build site (C).`
-          : `${selected.label} selected. Use Gather water (G) or Gather stone (T).`;
+          ? `${selected.label} selected. Use Gather water (G), Gather stone (T), Tend plot (F), or Build site (C).`
+          : `${selected.label} selected. Use Gather water (G), Gather stone (T), or Tend plot (F).`;
       }
     } else {
       return 'Villager deselected.';

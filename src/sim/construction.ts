@@ -45,6 +45,10 @@ export interface ConstructionRouteParticipant {
     readonly path: readonly GridCell[];
     readonly routeIndex: number;
   } | null;
+  readonly foodWorkConnector?: {
+    readonly path: readonly GridCell[];
+    readonly routeIndex: number;
+  } | null;
 }
 
 export interface ResolveConstructionWorkPositionOptions {
@@ -58,6 +62,7 @@ export interface ResolveConstructionWorkPositionOptions {
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
   readonly stoneWorkCell?: GridCell;
+  readonly foodWorkCell?: GridCell;
   readonly idleLoopCellKeys: ReadonlySet<string>;
 }
 
@@ -295,6 +300,9 @@ export function resolveConstructionWorkPosition(
   if (options.stoneWorkCell) {
     excludedKeys.add(cellKey(options.stoneWorkCell));
   }
+  if (options.foodWorkCell) {
+    excludedKeys.add(cellKey(options.foodWorkCell));
+  }
   for (const building of options.placedBuildings) {
     if (building.status === 'under-construction' && building.workCell) {
       excludedKeys.add(cellKey(building.workCell));
@@ -440,6 +448,9 @@ export function buildVillagerConnectorToWorkCell(
   }[] = [...participant.wellWorkConnectors];
   if (participant.stoneWorkConnector) {
     baseConnectors.push(participant.stoneWorkConnector);
+  }
+  if (participant.foodWorkConnector) {
+    baseConnectors.push(participant.foodWorkConnector);
   }
 
   for (const connector of baseConnectors) {

@@ -1,0 +1,45 @@
+import { isInBounds, type GridCell } from '../world/iso';
+import { getCellAt, type MapProp, type SampleMap } from '../world/sampleMap';
+
+/** Identifier of the designated neutral geometric growing plot on the sample map. */
+export const FOOD_PLOT_PROP_ID = 'growing-plot';
+
+/** Single-capacity walkable work cell directly east of the growing plot, connected to the central footpath. */
+export const DEFAULT_FOOD_WORK_CELL: GridCell = { col: 6, row: 13 };
+
+/** Fixed simulation ticks spent tending the growing plot per harvest cycle (140 * 20 ms = 2.8 s). */
+export const DEFAULT_FOOD_TEND_TICKS = 140;
+
+/** Fixed food yield added to shared village stock once per completed tending cycle. */
+export const DEFAULT_FOOD_HARVEST_YIELD = 2;
+
+/** Finds the designated growing-plot prop matching the given identifier and `kind === 'growing-plot'`. */
+export function findFoodPlotProp(
+  map: SampleMap,
+  foodPlotPropId = FOOD_PLOT_PROP_ID,
+): MapProp | null {
+  for (const prop of map.props) {
+    if (prop.id === foodPlotPropId && prop.kind === 'growing-plot') {
+      return prop;
+    }
+  }
+  return null;
+}
+
+/** Checks that a work cell is in bounds, walkable, and cardinally adjacent to the growing plot cell. */
+export function isFoodPlotAdjacentWorkCell(
+  map: SampleMap,
+  plotCell: GridCell,
+  workCell: GridCell,
+): boolean {
+  if (!isInBounds(workCell, map.size)) {
+    return false;
+  }
+  const mapCell = getCellAt(map, workCell);
+  if (!mapCell || !mapCell.walkable) {
+    return false;
+  }
+  const manhattanDistance =
+    Math.abs(workCell.col - plotCell.col) + Math.abs(workCell.row - plotCell.row);
+  return manhattanDistance === 1;
+}

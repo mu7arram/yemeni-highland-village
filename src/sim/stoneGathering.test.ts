@@ -331,10 +331,10 @@ describe('deterministic stone-gathering simulation', () => {
     if (!waterAssigned.ok) return;
 
     const beforeSimultaneous = advanceVillageTicks(waterAssigned.state, 13);
-    expect(beforeSimultaneous.resources).toEqual({ water: 0, stone: 0 });
+    expect(beforeSimultaneous.resources).toEqual({ water: 0, stone: 0, food: 0 });
 
     const onSimultaneous = advanceVillageTick(beforeSimultaneous);
-    expect(onSimultaneous.resources).toEqual({ water: 1, stone: 1 });
+    expect(onSimultaneous.resources).toEqual({ water: 1, stone: 1, food: 0 });
     expect(onSimultaneous.completedWaterTasks).toBe(1);
     expect(onSimultaneous.completedStoneTasks).toBe(1);
 

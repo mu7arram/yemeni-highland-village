@@ -145,6 +145,14 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   color: #76553d;
 }
 
+.resource-counter-food {
+  background: #e8eee0;
+}
+
+.resource-icon-food {
+  color: #3d5c2e;
+}
+
 .resource-value {
   font-variant-numeric: tabular-nums;
 }
@@ -324,6 +332,10 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
 
 .task-progress-fill-stone {
   background: #76553d;
+}
+
+.task-progress-fill-food {
+  background: #3d5c2e;
 }
 
 .task-progress-fill-build {

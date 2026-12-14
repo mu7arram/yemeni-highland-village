@@ -141,10 +141,26 @@ describe('placeholder building placement simulation', () => {
     expect(stoneWorkSpot.valid).toBe(false);
     expect(stoneWorkSpot.primaryReason).toBe('stone-work-position');
 
+    // Covers the single-capacity growing plot at (5, 13)
+    const plotOverlap = evaluateBuildingPlacement(map, sim, { col: 5, row: 12 });
+    expect(plotOverlap.valid).toBe(false);
+    expect(plotOverlap.reasons).toContain('occupied-prop');
+
+    // Covers the single-capacity growing-plot work position at (6, 13)
+    const foodWorkSpot = evaluateBuildingPlacement(map, sim, { col: 5, row: 13 });
+    expect(foodWorkSpot.valid).toBe(false);
+    expect(foodWorkSpot.primaryReason).toBe('food-work-position');
+
     // Interferes with authored stone-gathering connector cells at (9, 3)-(10, 3)
     const stoneConnectorOverlap = evaluateBuildingPlacement(map, sim, { col: 9, row: 2 });
     expect(stoneConnectorOverlap.valid).toBe(false);
     expect(stoneConnectorOverlap.primaryReason).toBe('villager-route');
+
+    // Site adjacent to (6, 13) on lower terrace resolves a non-food work cell instead of (6, 13)
+    const simWithStone = createVillageSimulation(map, { initialStone: 3 });
+    const nearPlotSite = evaluateBuildingPlacement(map, simWithStone, { col: 5, row: 14 });
+    expect(nearPlotSite.valid).toBe(true);
+    expect(nearPlotSite.workPosition?.workCell).not.toEqual({ col: 6, row: 13 });
   });
 
   it('supports entering/exiting placement mode, enforcing stone cost, confirming unfinished sites, and rejecting overlapping buildings', () => {

@@ -44,7 +44,7 @@ import {
   serializeVillageSimulation,
   summarizeVillageSave,
   validateAndHydrateVillageSave,
-  type VillageSaveV1,
+  type VillageSave,
 } from '../sim/villageSave';
 import {
   CONSTRUCTION_STONE_COST,
@@ -52,8 +52,10 @@ import {
   assignConstructBuildingTask,
   assignGatherStoneTask,
   assignGatherWaterTask,
+  assignTendPlotTask,
   confirmVillageBuildingPlacement,
   createVillageSimulation,
+  getAvailableFoodWorkCells,
   getAvailableStoneWorkCells,
   getAvailableWellWorkCells,
   getConstructionProgress,
@@ -491,6 +493,52 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  assignTendPlotTask(villagerId?: string): TaskCommandResult {
+    const targetId = villagerId ?? this.selectedVillagerId;
+    if (!targetId) {
+      return {
+        ok: false,
+        message: 'Select a villager before assigning a task.',
+      };
+    }
+
+    const wasBuilding =
+      getVillagerById(this.simulation, targetId)?.activeTask?.kind ===
+      'construct-building';
+    const result = assignTendPlotTask(this.map, this.simulation, targetId);
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+      };
+    }
+
+    this.simulation = result.state;
+    const updatedVillager = getVillagerById(this.simulation, targetId);
+    if (updatedVillager && this.selectedVillagerId === targetId) {
+      this.selectedCell = updatedVillager.villager.currentCell;
+    }
+    this.syncVillagerVisuals();
+    this.syncPlacedBuildingVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    if (!updatedVillager) {
+      return { ok: true, message: 'Growing-plot tending task assigned.' };
+    }
+
+    const workCell = updatedVillager.activeTask?.workCell;
+    const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
+    const switchSuffix = wasBuilding ? ' (construction progress preserved)' : '';
+    return {
+      ok: true,
+      message:
+        updatedVillager.activity === 'tending-plot'
+          ? `${updatedVillager.label} is tending the growing plot${spotLabel}${switchSuffix}.`
+          : `${updatedVillager.label} is walking to the growing plot${spotLabel} to tend it${switchSuffix}.`,
+    };
+  }
+
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,
@@ -633,7 +681,7 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
-  exportSave(savedAt?: string): VillageSaveV1 {
+  exportSave(savedAt?: string): VillageSave {
     return serializeVillageSimulation(this.map, this.simulation, savedAt);
   }
 
@@ -696,9 +744,11 @@ export class IsometricMapScene extends Phaser.Scene {
     this.emitSnapshot();
 
     const summary = summarizeVillageSave(parsed.save);
+    const migrationNote =
+      parsed.migratedFromVersion === 1 ? ' (migrated from save v1)' : '';
     return {
       ok: true,
-      message: `Loaded saved village (Water: ${summary.water}, Stone: ${summary.stone}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount}).`,
+      message: `Loaded saved village (Water: ${summary.water}, Stone: ${summary.stone}, Food: ${summary.food}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount})${migrationNote}.`,
       summary,
     };
   }
@@ -832,6 +882,11 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.lineStyle(1.2, 0x5c5344, 0.95);
       graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
       graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
+    } else if (activity === 'tending-plot') {
+      graphics.fillStyle(0x5c7a3b, 1);
+      graphics.lineStyle(1.2, 0x3d5c2e, 0.95);
+      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 6);
+      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 6);
     } else if (activity === 'constructing') {
       graphics.fillStyle(0xc4b8a0, 1);
       graphics.lineStyle(1.2, 0x8c5a2b, 0.95);
@@ -857,6 +912,7 @@ export class IsometricMapScene extends Phaser.Scene {
     if (
       activity === 'gathering-water' ||
       activity === 'gathering-stone' ||
+      activity === 'tending-plot' ||
       activity === 'constructing'
     ) {
       const barWidth = 28;
@@ -873,9 +929,11 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.fillStyle(
         activity === 'gathering-stone'
           ? 0x76553d
-          : activity === 'constructing'
-            ? 0x8c5a2b
-            : 0x2c6e63,
+          : activity === 'tending-plot'
+            ? 0x3d5c2e
+            : activity === 'constructing'
+              ? 0x8c5a2b
+              : 0x2c6e63,
         1,
       );
       graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
@@ -1006,11 +1064,15 @@ export class IsometricMapScene extends Phaser.Scene {
       this.map,
       this.simulation,
     ).length;
+    const availableFoodCount = getAvailableFoodWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
     const candidateKey = mode.candidateOrigin
       ? `${mode.candidateOrigin.col},${mode.candidateOrigin.row}`
       : 'none';
     const feedbackKey = this.lastPlacementFeedback?.sequence ?? 0;
-    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1046,6 +1108,10 @@ export class IsometricMapScene extends Phaser.Scene {
       this.simulation,
     ).length;
     const availableStoneCount = getAvailableStoneWorkCells(
+      this.map,
+      this.simulation,
+    ).length;
+    const availableFoodCount = getAvailableFoodWorkCells(
       this.map,
       this.simulation,
     ).length;
@@ -1110,6 +1176,10 @@ export class IsometricMapScene extends Phaser.Scene {
       completedStoneTasks: this.simulation.completedStoneTasks,
       availableStoneWorkPositions: availableStoneCount,
       totalStoneWorkPositions: 1,
+      foodCount: this.simulation.resources.food,
+      completedFoodTasks: this.simulation.completedFoodTasks,
+      availableFoodWorkPositions: availableFoodCount,
+      totalFoodWorkPositions: 1,
       buildingStoneCost: CONSTRUCTION_STONE_COST,
       unfinishedSiteCount,
       completedBuildingCount: this.simulation.completedBuildings,
@@ -1525,6 +1595,9 @@ export class IsometricMapScene extends Phaser.Scene {
             prop.id === this.simulation.stonePropId,
           );
           break;
+        case 'growing-plot':
+          this.drawGrowingPlotPlaceholder(graphics, prop);
+          break;
       }
     }
   }
@@ -1741,6 +1814,61 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.lineStyle(1.2, 0x5c5344, 0.9);
       graphics.fillRect(anchor.x - 4, anchor.y - 4, 8, 6);
       graphics.strokeRect(anchor.x - 4, anchor.y - 4, 8, 6);
+    }
+  }
+
+  private drawGrowingPlotPlaceholder(
+    graphics: Phaser.GameObjects.Graphics,
+    prop: MapProp,
+  ): void {
+    const [north, east, south, west] = this.getFootprintCorners(prop.footprint);
+    const borderHeight = 4;
+
+    // Low neutral stone/earth bed sides
+    graphics.fillStyle(0x9a896e, 1);
+    graphics.lineStyle(1.2, 0x5a4531, 0.95);
+    graphics.beginPath();
+    graphics.moveTo(west.x, west.y);
+    graphics.lineTo(south.x, south.y);
+    graphics.lineTo(south.x, south.y - borderHeight);
+    graphics.lineTo(west.x, west.y - borderHeight);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    graphics.fillStyle(0x837258, 1);
+    graphics.beginPath();
+    graphics.moveTo(south.x, south.y);
+    graphics.lineTo(east.x, east.y);
+    graphics.lineTo(east.x, east.y - borderHeight);
+    graphics.lineTo(south.x, south.y - borderHeight);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Tilled neutral soil top surface
+    graphics.fillStyle(0x7b6147, 1);
+    graphics.lineStyle(1.5, 0x3d5c2e, 0.9);
+    graphics.beginPath();
+    graphics.moveTo(north.x, north.y - borderHeight);
+    graphics.lineTo(east.x, east.y - borderHeight);
+    graphics.lineTo(south.x, south.y - borderHeight);
+    graphics.lineTo(west.x, west.y - borderHeight);
+    graphics.closePath();
+    graphics.fillPath();
+    graphics.strokePath();
+
+    // Three parallel neutral geometric furrow lines along the plot axis
+    graphics.lineStyle(1.5, 0x5c7a3b, 0.9);
+    for (const fraction of [0.28, 0.5, 0.72]) {
+      const startX = north.x + (west.x - north.x) * fraction;
+      const startY = north.y + (west.y - north.y) * fraction - borderHeight;
+      const endX = east.x + (south.x - east.x) * fraction;
+      const endY = east.y + (south.y - east.y) * fraction - borderHeight;
+      graphics.beginPath();
+      graphics.moveTo(startX, startY);
+      graphics.lineTo(endX, endY);
+      graphics.strokePath();
     }
   }
 
@@ -2108,14 +2236,17 @@ export class IsometricMapScene extends Phaser.Scene {
 
       const isSelected = this.selectedVillagerId === entry.id;
       const isStoneTask = activeTask.kind === 'gather-stone';
+      const isFoodTask = activeTask.kind === 'tend-plot';
       const isConstructTask = activeTask.kind === 'construct-building';
       const palette = VILLAGER_PALETTES[entry.id] ?? DEFAULT_PALETTE;
       const markerColor = isSelected
         ? isStoneTask
           ? 0x76553d
-          : isConstructTask
-            ? 0x8c5a2b
-            : 0x2c6e63
+          : isFoodTask
+            ? 0x3d5c2e
+            : isConstructTask
+              ? 0x8c5a2b
+              : 0x2c6e63
         : palette.tunicColor;
 
       for (let i = activeTask.routeIndex; i < activeTask.route.length; i += 1) {
@@ -2136,6 +2267,9 @@ export class IsometricMapScene extends Phaser.Scene {
         graphics.lineTo(targetWorld.x - 20, targetWorld.y);
         graphics.closePath();
         graphics.strokePath();
+      } else if (isFoodTask) {
+        graphics.strokeEllipse(targetWorld.x, targetWorld.y, 34, 17);
+        graphics.strokeEllipse(targetWorld.x, targetWorld.y, 22, 11);
       } else if (isConstructTask) {
         graphics.strokeRect(targetWorld.x - 14, targetWorld.y - 8, 28, 16);
       } else {
