@@ -38,6 +38,7 @@ import {
   MIN_TICKS_PER_DAY,
   createVillageSimulation,
   findFoodPlotProp,
+  getDailyFoodRequirement,
   getDayPhaseForTick,
   isFoodPlotAdjacentWorkCell,
   type ConstructBuildingTask,
@@ -751,6 +752,10 @@ export function validateAndHydrateVillageSave(
         );
       }
       const lu = rawDayCycle.lastUpkeep;
+      const expectedDailyRequired = getDailyFoodRequirement(
+        baseline.villagers.length,
+        baseline.dayCycle.foodPerVillagerPerDay,
+      );
       if (
         !isPositiveInt(lu.day) ||
         lu.day !== day ||
@@ -758,7 +763,12 @@ export function validateAndHydrateVillageSave(
         !isNonNegativeInt(lu.consumed) ||
         !isNonNegativeInt(lu.shortage) ||
         !isNonNegativeInt(lu.remainingFood) ||
-        lu.consumed + lu.shortage !== lu.required
+        lu.required !== expectedDailyRequired ||
+        lu.consumed > expectedDailyRequired ||
+        lu.consumed + lu.shortage !== expectedDailyRequired ||
+        (lu.shortage > 0 && lu.remainingFood !== 0) ||
+        resources.food < lu.remainingFood ||
+        (tickInDay === 0 && resources.food !== lu.remainingFood)
       ) {
         return fail(
           'invalid-day-cycle',

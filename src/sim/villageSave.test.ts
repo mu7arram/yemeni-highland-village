@@ -1497,6 +1497,71 @@ describe('villageSave schema serialization, validation, and hydration', () => {
         },
       },
       {
+        label: 'lastUpkeep.required inconsistent with villager count',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 5 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 100, consumed: 100, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'lastUpkeep.consumed exceeds expectedDailyRequired',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 5 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 4, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'lastUpkeep.shortage > 0 with non-zero remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 1 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 1, shortage: 2, remainingFood: 1 },
+          },
+        },
+      },
+      {
+        label: 'resources.food less than lastUpkeep.remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 2 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 5,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 5 },
+          },
+        },
+      },
+      {
+        label: 'tickInDay === 0 with resources.food !== lastUpkeep.remainingFood',
+        payload: {
+          ...v3Template,
+          resources: { ...v3Template.resources, food: 4 },
+          dayCycle: {
+            day: 2,
+            tickInDay: 0,
+            ticksPerDay: 20,
+            lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 2 },
+          },
+        },
+      },
+      {
         label: 'v2 save with dayCycle present',
         payload: {
           ...legacyV2Payload,
@@ -1511,6 +1576,61 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       if (!res.ok) {
         expect(res.code, bad.label).toBe('invalid-day-cycle');
       }
+    }
+
+    // Validate against custom foodPerVillagerPerDay option (3 villagers * 2 = 6)
+    const customRateOptions = {
+      ticksPerDay: 20,
+      foodPerVillagerPerDay: 2,
+      initialFood: 8,
+    };
+    const customRateDay2 = advanceVillageTicks(
+      createVillageSimulation(map, customRateOptions),
+      20,
+    );
+    expect(customRateDay2.dayCycle.day).toBe(2);
+    expect(customRateDay2.dayCycle.tickInDay).toBe(0);
+    expect(customRateDay2.dayCycle.lastUpkeep).toEqual({
+      day: 2,
+      required: 6,
+      consumed: 6,
+      shortage: 0,
+      remainingFood: 2,
+    });
+    const customRateSaved = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, customRateDay2)),
+    ) as Record<string, unknown>;
+    const customRateHydrated = validateAndHydrateVillageSave(
+      map,
+      customRateSaved,
+      customRateOptions,
+    );
+    expect(customRateHydrated.ok).toBe(true);
+    if (customRateHydrated.ok) {
+      expect(customRateHydrated.state).toEqual(customRateDay2);
+    }
+
+    const mismatchedCustomRate = {
+      ...customRateSaved,
+      dayCycle: {
+        ...(customRateSaved.dayCycle as Record<string, unknown>),
+        lastUpkeep: {
+          day: 2,
+          required: 3,
+          consumed: 3,
+          shortage: 0,
+          remainingFood: 2,
+        },
+      },
+    };
+    const mismatchedCustomRes = validateAndHydrateVillageSave(
+      map,
+      mismatchedCustomRate,
+      customRateOptions,
+    );
+    expect(mismatchedCustomRes.ok).toBe(false);
+    if (!mismatchedCustomRes.ok) {
+      expect(mismatchedCustomRes.code).toBe('invalid-day-cycle');
     }
   });
 });
