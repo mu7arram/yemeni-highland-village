@@ -1,4 +1,4 @@
-import type { VillageSaveV1 } from '../sim/villageSave';
+import type { VillageSave } from '../sim/villageSave';
 
 export const VILLAGE_SAVE_DB_NAME = 'yemeni-highland-village';
 export const VILLAGE_SAVE_DB_VERSION = 1;
@@ -22,7 +22,7 @@ export type SaveStoreResult<T> =
 
 export interface VillageSaveStore {
   isAvailable(): boolean;
-  save(record: VillageSaveV1): Promise<SaveStoreResult<void>>;
+  save(record: VillageSave): Promise<SaveStoreResult<void>>;
   loadRaw(): Promise<SaveStoreResult<unknown | null>>;
 }
 
@@ -136,7 +136,7 @@ export function createIndexedDbVillageSaveStore(
       return getFactory() !== null;
     },
 
-    async save(record: VillageSaveV1): Promise<SaveStoreResult<void>> {
+    async save(record: VillageSave): Promise<SaveStoreResult<void>> {
       const factory = getFactory();
       if (!factory) {
         return {

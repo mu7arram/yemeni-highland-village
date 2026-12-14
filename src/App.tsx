@@ -4,6 +4,8 @@ import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBri
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   CONSTRUCTION_STONE_COST,
+  DEFAULT_FOOD_PLOT_CELL,
+  DEFAULT_FOOD_WORK_CELL,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
 } from './sim/waterGathering';
@@ -67,6 +69,12 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   completedStoneTasks: 0,
   availableStoneWorkPositions: 1,
   totalStoneWorkPositions: 1,
+  foodCount: 0,
+  completedFoodTasks: 0,
+  availableFoodWorkPositions: 1,
+  totalFoodWorkPositions: 1,
+  foodPlotCell: DEFAULT_FOOD_PLOT_CELL,
+  foodWorkCell: DEFAULT_FOOD_WORK_CELL,
   buildingStoneCost: CONSTRUCTION_STONE_COST,
   unfinishedSiteCount: 0,
   completedBuildingCount: 0,
@@ -188,8 +196,9 @@ export default function App() {
         sampleMap,
         snapshot.placedBuildings,
         snapshot.selectedCell,
+        snapshot.foodPlotCell,
       ),
-    [sampleMap, snapshot.placedBuildings, snapshot.selectedCell],
+    [sampleMap, snapshot.placedBuildings, snapshot.selectedCell, snapshot.foodPlotCell],
   );
 
   const hoveredInspection = useMemo(
@@ -199,9 +208,10 @@ export default function App() {
             sampleMap,
             snapshot.placedBuildings,
             snapshot.hoveredCell,
+            snapshot.foodPlotCell,
           )
         : null,
-    [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell],
+    [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell, snapshot.foodPlotCell],
   );
 
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
@@ -221,6 +231,7 @@ export default function App() {
         (item) =>
           item.activity === 'gathering-water' ||
           item.activity === 'gathering-stone' ||
+          item.activity === 'tending-plot' ||
           item.activity === 'constructing',
       ),
     [snapshot.villagers],
@@ -275,6 +286,13 @@ export default function App() {
     const controller = controllerRef.current;
     if (!controller) return;
     const result = controller.assignGatherStoneTask();
+    setTaskStatusMessage(result.message);
+  };
+
+  const handleAssignTendPlot = () => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    const result = controller.assignTendPlotTask();
     setTaskStatusMessage(result.message);
   };
 
@@ -495,7 +513,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Local village save</span>
+        <span className="phase-badge">Cycle 1 · Food-growing loop</span>
       </header>
 
       <main id="home" className="page-content">
@@ -551,6 +569,43 @@ export default function App() {
                 </svg>
                 <span>Stone:</span>
                 <strong className="resource-value">{snapshot.stoneCount}</strong>
+              </div>
+              <div
+                className="resource-counter resource-counter-food"
+                aria-label={`Village food count: ${snapshot.foodCount}`}
+              >
+                <svg
+                  className="resource-icon resource-icon-food"
+                  viewBox="0 0 16 16"
+                  width="16"
+                  height="16"
+                  aria-hidden="true"
+                >
+                  <polygon
+                    points="8,2 14,8 8,14 2,8"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  />
+                  <line
+                    x1="5"
+                    y1="7"
+                    x2="11"
+                    y2="7"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
+                  <line
+                    x1="5"
+                    y1="9.5"
+                    x2="11"
+                    y2="9.5"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                  />
+                </svg>
+                <span>Food:</span>
+                <strong className="resource-value">{snapshot.foodCount}</strong>
               </div>
               <span className="preview-label">16×16 isometric map</span>
             </div>
@@ -621,6 +676,21 @@ export default function App() {
                       {snapshot.totalStoneWorkPositions} open
                     </span>
                   </span>
+                  <span
+                    className={
+                      snapshot.availableFoodWorkPositions > 0
+                        ? 'status-badge status-badge-walkable'
+                        : 'status-badge status-badge-blocked'
+                    }
+                  >
+                    <span aria-hidden="true">
+                      {snapshot.availableFoodWorkPositions > 0 ? '●' : '✕'}
+                    </span>
+                    <span>
+                      Plot spot: {snapshot.availableFoodWorkPositions} /{' '}
+                      {snapshot.totalFoodWorkPositions} open
+                    </span>
+                  </span>
                   {snapshot.unfinishedSiteCount > 0 ? (
                     <span
                       className={
@@ -688,17 +758,22 @@ export default function App() {
                   {gatheringVillagers.map((villager) => {
                     const percent = Math.round(villager.gatheringProgress * 100);
                     const isStone = villager.activity === 'gathering-stone';
+                    const isFood = villager.activity === 'tending-plot';
                     const isConstructing = villager.activity === 'constructing';
                     const taskWord = isStone
                       ? 'Stone'
-                      : isConstructing
-                        ? 'Build'
-                        : 'Water';
+                      : isFood
+                        ? 'Food'
+                        : isConstructing
+                          ? 'Build'
+                          : 'Water';
                     const ariaTaskLabel = isStone
                       ? 'stone gathering'
-                      : isConstructing
-                        ? 'construction'
-                        : 'water gathering';
+                      : isFood
+                        ? 'growing-plot tending'
+                        : isConstructing
+                          ? 'construction'
+                          : 'water gathering';
                     return (
                       <div key={villager.id} className="task-progress-row">
                         <span className="task-progress-owner">
@@ -716,9 +791,11 @@ export default function App() {
                             className={
                               isStone
                                 ? 'task-progress-fill task-progress-fill-stone'
-                                : isConstructing
-                                  ? 'task-progress-fill task-progress-fill-build'
-                                  : 'task-progress-fill'
+                                : isFood
+                                  ? 'task-progress-fill task-progress-fill-food'
+                                  : isConstructing
+                                    ? 'task-progress-fill task-progress-fill-build'
+                                    : 'task-progress-fill'
                             }
                             style={{ width: `${percent}%` }}
                           />
@@ -752,6 +829,15 @@ export default function App() {
                   onClick={handleAssignGatherStone}
                 >
                   Gather stone
+                </button>
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  disabled={!canAssignGather}
+                  aria-describedby="villager-task-hint"
+                  onClick={handleAssignTendPlot}
+                >
+                  Tend plot
                 </button>
                 <button
                   type="button"
@@ -1233,17 +1319,19 @@ export default function App() {
             Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
             and press G or Gather water to draw water at one of two well-adjacent work spots, press
             T or Gather stone to gather stone at the single-capacity upper limestone boulder work
-            spot, or press C or Build site to send one builder to an unfinished construction site.
-            Select Place structure (2×2) or press B to preview a 2×2 site (cost: 3 stone), click or
-            press Enter to place an unfinished site when valid and affordable, and press Escape to
-            cancel. Switching a builder to another task preserves construction progress without
-            refunding stone and opens the work spot for another villager. Use Save village and Load
-            saved village to persist resources, villagers, active tasks, construction progress, and
-            placed structures locally in this browser (IndexedDB for this site origin). Drag or use
-            WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow
-            keys to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple
-            building types, multiple stone sources, construction animations, refunds/demolition,
-            general pathfinding, and production art are not implemented yet.
+            spot, press F or Tend plot to tend the single-capacity growing plot at Col 5, Row 13 for
+            +2 food per cycle, or press C or Build site to send one builder to an unfinished
+            construction site. Select Place structure (2×2) or press B to preview a 2×2 site
+            (cost: 3 stone), click or press Enter to place an unfinished site when valid and
+            affordable, and press Escape to cancel. Switching a builder to another task preserves
+            construction progress without refunding stone and opens the work spot for another
+            villager. Use Save village and Load saved village to persist resources, villagers, active
+            tasks, construction progress, and placed structures locally in this browser (IndexedDB
+            for this site origin). Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press +
+            / − to zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses
+            geometric placeholders; multiple building types, multiple stone sources, additional
+            growing plots, crop-specific art, food consumption, construction animations,
+            refunds/demolition, general pathfinding, and production art are not implemented yet.
           </p>
         </section>
       </main>

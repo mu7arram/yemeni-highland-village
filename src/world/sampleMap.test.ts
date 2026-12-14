@@ -6,6 +6,8 @@ import {
   describeCell,
   getCellAt,
   getPropAtCell,
+  withGrowingPlotAt,
+  withoutMapProp,
   type TerrainKind,
 } from './sampleMap';
 
@@ -73,6 +75,44 @@ describe('16x16 sample highland map', () => {
 
     expect(describeCell(map, { col: -1, row: 0 })).toBeNull();
     expect(describeCell(map, { col: 16, row: 15 })).toBeNull();
+  });
+
+  it('includes one neutral geometric growing-plot placeholder on lower terraced farmland with a walkable work spot', () => {
+    const map = createSampleMap();
+    const plotInspection = describeCell(map, { col: 5, row: 13 });
+    expect(plotInspection).not.toBeNull();
+    expect(plotInspection?.terrain).toBe('terrace-soil');
+    expect(plotInspection?.terraceBand).toBe('lower');
+    expect(plotInspection?.walkable).toBe(false);
+    expect(plotInspection?.prop).toEqual({
+      id: 'growing-plot',
+      kind: 'growing-plot',
+      label: 'Growing Plot (Placeholder)',
+      footprint: { col: 5, row: 13, cols: 1, rows: 1 },
+      blocksMovement: true,
+      visualHeight: 10,
+    });
+
+    const workCell = getCellAt(map, { col: 6, row: 13 });
+    expect(workCell?.terrain).toBe('terrace-soil');
+    expect(workCell?.walkable).toBe(true);
+  });
+
+  it('derives maps without a prop or with a relocated growing plot cleanly', () => {
+    const map = createSampleMap();
+    expect(withoutMapProp(map, 'non-existent')).toBe(map);
+    expect(withGrowingPlotAt(map, { col: 5, row: 13 })).toBe(map);
+
+    const v1Map = withoutMapProp(map, 'growing-plot');
+    expect(getPropAtCell(v1Map, { col: 5, row: 13 })).toBeNull();
+    expect(getCellAt(v1Map, { col: 5, row: 13 })?.walkable).toBe(true);
+    expect(withGrowingPlotAt(v1Map, { col: 10, row: 13 })).toBe(v1Map);
+
+    const relocated = withGrowingPlotAt(map, { col: 10, row: 13 });
+    expect(getPropAtCell(relocated, { col: 5, row: 13 })).toBeNull();
+    expect(getCellAt(relocated, { col: 5, row: 13 })?.walkable).toBe(true);
+    expect(getPropAtCell(relocated, { col: 10, row: 13 })?.id).toBe('growing-plot');
+    expect(getCellAt(relocated, { col: 10, row: 13 })?.walkable).toBe(false);
   });
 });
 

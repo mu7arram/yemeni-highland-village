@@ -147,6 +147,10 @@ vi.mock('phaser', () => {
 });
 
 import { DEFAULT_CONSTRUCTION_TICKS } from '../sim/construction';
+import {
+  DEFAULT_FOOD_HARVEST_YIELD,
+  DEFAULT_FOOD_TEND_TICKS,
+} from '../sim/foodGrowing';
 import type { CreateVillageSimulationOptions } from '../sim/waterGathering';
 import { IsometricMapScene } from '../game/isometricMapScene';
 import {
@@ -184,6 +188,7 @@ function createSceneController(
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
+    assignTendPlotTask: (villagerId) => scene.assignTendPlotTask(villagerId),
     assignConstructBuildingTask: (villagerId, buildingId) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
@@ -205,7 +210,9 @@ describe('villager stone and water task UI integration', () => {
 
     const latest = () => snapshots[snapshots.length - 1];
 
-    expect(deriveVillagerTaskHint(latest(), null)).toMatch(/Gather water or Gather stone/i);
+    expect(deriveVillagerTaskHint(latest(), null)).toMatch(
+      /Gather water, Gather stone, or Tend plot/i,
+    );
 
     // Modifier-held shortcuts (e.g. Cmd+T / Ctrl+G) are ignored
     expect(handleTaskKeyboardCommand('t', true, controller)).toEqual({
@@ -426,5 +433,109 @@ describe('villager stone and water task UI integration', () => {
     expect(afterLoad.waterCount).toBe(2);
     expect(describeTaskTransition(beforeLoad, afterLoad)).toBeNull();
     void scene;
+  });
+
+  it('handles F shortcut for growing-plot tending, single-occupant rejection, progress labels, switching from construction, and +2 food harvest announcement', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { scene, controller } = createSceneController(snapshots, {
+      initialStone: 3,
+      constructionWorkTicksRequired: 20,
+    });
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Modifier-held F shortcut is ignored
+    expect(handleTaskKeyboardCommand('f', true, controller)).toEqual({
+      handled: false,
+      announcement: null,
+    });
+
+    // Select Villager 3 and press F to assign growing-plot tending
+    controller.selectVillager('villager-3');
+    const selectedSnap = latest();
+    expect(
+      describeTaskTransition(snapshots[snapshots.length - 2], selectedSnap),
+    ).toMatch(/Tend plot \(F\)/i);
+
+    const assignFood = handleTaskKeyboardCommand('f', false, controller);
+    expect(assignFood.handled).toBe(true);
+    expect(assignFood.announcement).toMatch(/growing plot/i);
+
+    const movingSnap = latest();
+    expect(describeTaskTransition(selectedSnap, movingSnap)).toMatch(
+      /walking to the growing plot/i,
+    );
+    const v3Moving = movingSnap.villagers.find((v) => v.id === 'villager-3')!;
+    expect(formatShortActivity(v3Moving)).toBe('To plot');
+    expect(formatActivityLabel(v3Moving)).toMatch(/Col 6, Row 13/);
+    expect(deriveVillagerTaskHint(movingSnap, v3Moving)).toMatch(
+      /active growing-plot tending task/i,
+    );
+
+    // Selecting Villager 1 while plot spot is occupied -> hint and F rejection stay clear
+    controller.selectVillager('villager-1');
+    const v1Idle = latest().villagers.find((v) => v.id === 'villager-1')!;
+    expect(deriveVillagerTaskHint(latest(), v1Idle)).toMatch(
+      /growing-plot work position is currently occupied/i,
+    );
+    const rejectedFood = handleTaskKeyboardCommand('F', false, controller);
+    expect(rejectedFood.handled).toBe(true);
+    expect(rejectedFood.announcement).toMatch(/occupied/i);
+
+    // Advance 5 cells -> Villager 3 reaches (6, 13) and reaches ~50% tending
+    for (let tick = 0; tick < 5 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const startTendingSnap = latest();
+    for (let tick = 0; tick < Math.floor(DEFAULT_FOOD_TEND_TICKS / 2); tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const midTendingSnap = latest();
+    const v3Mid = midTendingSnap.villagers.find((v) => v.id === 'villager-3')!;
+    expect(formatShortActivity(v3Mid)).toMatch(/^Food \d+%$/);
+    expect(formatActivityLabel(v3Mid)).toMatch(/Tending growing plot/);
+
+    // Complete tending -> announces Food harvested! +2 food
+    for (let tick = 0; tick < Math.ceil(DEFAULT_FOOD_TEND_TICKS / 2); tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const harvestedSnap = latest();
+    expect(harvestedSnap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(harvestedSnap.availableFoodWorkPositions).toBe(0);
+    expect(describeTaskTransition(startTendingSnap, harvestedSnap)).toMatch(
+      /Food harvested! \+2 food \(Food count is now 2\)/i,
+    );
+
+    // Finish return route -> plot spot reopens
+    for (let tick = 0; tick < 4 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().availableFoodWorkPositions).toBe(1);
+
+    // Switching off an active construction site to tend-plot via F preserves site progress
+    controller.enterPlacementMode({ col: 10, row: 8 });
+    expect(controller.confirmPlacement().ok).toBe(true);
+    controller.selectVillager('villager-2');
+    expect(handleTaskKeyboardCommand('c', false, controller).handled).toBe(true);
+    let safety = 0;
+    while (
+      latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'constructing' &&
+      safety < 12 * DEFAULT_TICKS_PER_CELL
+    ) {
+      scene.update(safety * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      safety += 1;
+    }
+    for (let tick = 0; tick < 5; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const beforeSwitch = latest();
+    expect(beforeSwitch.constructionSites[0].workTicksCompleted).toBe(5);
+    const switchToPlot = handleTaskKeyboardCommand('f', false, controller);
+    expect(switchToPlot.handled).toBe(true);
+    expect(switchToPlot.announcement).toMatch(/construction progress preserved/i);
+    const afterSwitch = latest();
+    expect(describeTaskTransition(beforeSwitch, afterSwitch)).toMatch(
+      /growing plot to tend food.*progress is preserved/i,
+    );
+    expect(afterSwitch.constructionSites[0].workTicksCompleted).toBe(5);
   });
 });

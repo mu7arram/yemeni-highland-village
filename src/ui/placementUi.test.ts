@@ -176,6 +176,7 @@ function createSceneController(
     deselectVillager: () => scene.deselectVillager(),
     assignGatherWaterTask: (villagerId) => scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
+    assignTendPlotTask: (villagerId) => scene.assignTendPlotTask(villagerId),
     assignConstructBuildingTask: (villagerId, buildingId) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),

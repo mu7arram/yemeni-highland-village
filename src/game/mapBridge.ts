@@ -3,7 +3,7 @@ import type {
   PlacementRejectionReason,
 } from '../sim/buildingPlacement';
 import type { BuildingConstructionStatus } from '../sim/construction';
-import type { VillageSaveSummary, VillageSaveV1 } from '../sim/villageSave';
+import type { VillageSave, VillageSaveSummary } from '../sim/villageSave';
 import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
 
@@ -19,6 +19,7 @@ export interface VillagerSnapshot {
   readonly activeTaskKind:
     | 'gather-water'
     | 'gather-stone'
+    | 'tend-plot'
     | 'construct-building'
     | null;
   readonly gatheringProgress: number;
@@ -94,6 +95,12 @@ export interface MapSnapshot {
   readonly completedStoneTasks: number;
   readonly availableStoneWorkPositions: number;
   readonly totalStoneWorkPositions: number;
+  readonly foodCount: number;
+  readonly completedFoodTasks: number;
+  readonly availableFoodWorkPositions: number;
+  readonly totalFoodWorkPositions: number;
+  readonly foodPlotCell: GridCell;
+  readonly foodWorkCell: GridCell;
   readonly buildingStoneCost: number;
   readonly unfinishedSiteCount: number;
   readonly completedBuildingCount: number;
@@ -121,6 +128,7 @@ export interface MapController {
   deselectVillager(): void;
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
   assignGatherStoneTask(villagerId?: string): TaskCommandResult;
+  assignTendPlotTask(villagerId?: string): TaskCommandResult;
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,
@@ -129,7 +137,7 @@ export interface MapController {
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;
   confirmPlacement(): PlacementCommandResult;
-  exportSave(savedAt?: string): VillageSaveV1;
+  exportSave(savedAt?: string): VillageSave;
   loadSave(raw: unknown): LoadSaveCommandResult;
   destroy(): void;
 }

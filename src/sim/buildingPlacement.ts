@@ -6,7 +6,12 @@ import {
   type GridCell,
   type GridPoint,
 } from '../world/iso';
-import { getCellAt, getPropAtCell, type SampleMap } from '../world/sampleMap';
+import {
+  getCellAt,
+  getPropAtCell,
+  withGrowingPlotAt,
+  type SampleMap,
+} from '../world/sampleMap';
 import {
   CONSTRUCTION_STONE_COST,
   DEFAULT_CONSTRUCTION_TICKS,
@@ -72,6 +77,7 @@ export type PlacementRejectionReason =
   | 'village-well'
   | 'well-work-position'
   | 'stone-work-position'
+  | 'food-work-position'
   | 'construction-work-position'
   | 'occupied-building'
   | 'occupied-prop'
@@ -139,6 +145,7 @@ export interface PlacementRouteParticipant {
   };
   readonly wellWorkConnectors: readonly { readonly path: readonly GridCell[] }[];
   readonly stoneWorkConnector?: { readonly path: readonly GridCell[] } | null;
+  readonly foodWorkConnector?: { readonly path: readonly GridCell[] } | null;
   readonly activeTask: {
     readonly route: readonly GridCell[];
     readonly returnRoute: readonly GridCell[];
@@ -153,6 +160,9 @@ export interface PlacementValidationContext {
   readonly wellCell: GridCell;
   readonly wellWorkCells: readonly GridCell[];
   readonly stoneWorkCell?: GridCell;
+  readonly foodPlotPropId?: string;
+  readonly foodPlotCell?: GridCell;
+  readonly foodWorkCell?: GridCell;
   readonly villagers: readonly PlacementRouteParticipant[];
   readonly buildingPlacement: BuildingPlacementState;
   readonly resources?: { readonly stone: number };
@@ -164,6 +174,7 @@ const REASON_PRIORITY: readonly PlacementRejectionReason[] = [
   'village-well',
   'well-work-position',
   'stone-work-position',
+  'food-work-position',
   'construction-work-position',
   'occupied-building',
   'occupied-prop',
@@ -199,6 +210,8 @@ function formatRejectionMessage(
       return `Cannot place at ${coords}: blocks a village well work position.`;
     case 'stone-work-position':
       return `Cannot place at ${coords}: blocks the stone-gathering work position.`;
+    case 'food-work-position':
+      return `Cannot place at ${coords}: blocks the growing-plot work position.`;
     case 'construction-work-position':
       return `Cannot place at ${coords}: blocks an active construction site work position.`;
     case 'occupied-building':
@@ -328,6 +341,11 @@ export function getVillagerReservedCellKeys(
         keys.add(cellKey(cell));
       }
     }
+    if (participant.foodWorkConnector) {
+      for (const cell of participant.foodWorkConnector.path) {
+        keys.add(cellKey(cell));
+      }
+    }
     if (participant.activeTask) {
       keys.add(cellKey(participant.activeTask.workCell));
       for (const cell of participant.activeTask.route) {
@@ -392,8 +410,13 @@ export function evaluateBuildingPlacement(
     };
   }
 
+  const effectiveMap = context.foodPlotCell
+    ? withGrowingPlotAt(map, context.foodPlotCell, context.foodPlotPropId)
+    : map;
+
   const wellWorkKeys = new Set(context.wellWorkCells.map(cellKey));
   const stoneWorkKey = context.stoneWorkCell ? cellKey(context.stoneWorkCell) : null;
+  const foodWorkKey = context.foodWorkCell ? cellKey(context.foodWorkCell) : null;
   const constructionWorkKeys = new Set<string>();
   for (const existing of context.buildingPlacement.placedBuildings) {
     if (existing.status === 'under-construction') {
@@ -407,10 +430,14 @@ export function evaluateBuildingPlacement(
   for (const cell of footprintCells) {
     let reason: PlacementRejectionReason | null = null;
     const key = cellKey(cell);
-    const prop = isInBounds(cell, map.size) ? getPropAtCell(map, cell) : null;
-    const mapCell = isInBounds(cell, map.size) ? getCellAt(map, cell) : null;
+    const prop = isInBounds(cell, effectiveMap.size)
+      ? getPropAtCell(effectiveMap, cell)
+      : null;
+    const mapCell = isInBounds(cell, effectiveMap.size)
+      ? getCellAt(effectiveMap, cell)
+      : null;
 
-    if (!isInBounds(cell, map.size)) {
+    if (!isInBounds(cell, effectiveMap.size)) {
       reason = 'out-of-bounds';
     } else if (
       (cell.col === context.wellCell.col && cell.row === context.wellCell.row) ||
@@ -421,6 +448,8 @@ export function evaluateBuildingPlacement(
       reason = 'well-work-position';
     } else if (stoneWorkKey !== null && key === stoneWorkKey) {
       reason = 'stone-work-position';
+    } else if (foodWorkKey !== null && key === foodWorkKey) {
+      reason = 'food-work-position';
     } else if (constructionWorkKeys.has(key)) {
       reason = 'construction-work-position';
     } else if (
@@ -457,12 +486,13 @@ export function evaluateBuildingPlacement(
       }
     }
 
-    workPosition = resolveConstructionWorkPosition(map, {
+    workPosition = resolveConstructionWorkPosition(effectiveMap, {
       footprint,
       placedBuildings: context.buildingPlacement.placedBuildings,
       wellCell: context.wellCell,
       wellWorkCells: context.wellWorkCells,
       stoneWorkCell: context.stoneWorkCell,
+      foodWorkCell: context.foodWorkCell,
       idleLoopCellKeys,
     });
 
