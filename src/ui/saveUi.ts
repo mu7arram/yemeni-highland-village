@@ -6,6 +6,7 @@ import {
   type VillageSaveSummary,
 } from '../sim/villageSave';
 import type { SampleMap } from '../world/sampleMap';
+import { formatDayPhaseLabel } from './dayCycleUi';
 
 export type SaveAvailability =
   | 'checking'
@@ -254,7 +255,7 @@ export function deriveSaveUiViewModel(state: SaveUiState): SaveUiViewModel {
 
   let summaryText: string;
   if (state.summary) {
-    summaryText = `Saved ${formatSaveTimestamp(state.summary.savedAt)} · Water: ${state.summary.water} · Stone: ${state.summary.stone} · Food: ${state.summary.food} · In progress: ${state.summary.unfinishedSiteCount} · Built: ${state.summary.completedBuildingCount}`;
+    summaryText = `Saved ${formatSaveTimestamp(state.summary.savedAt)} · Day ${state.summary.day} (${formatDayPhaseLabel(state.summary.dayPhase)}) · Water: ${state.summary.water} · Stone: ${state.summary.stone} · Food: ${state.summary.food} · In progress: ${state.summary.unfinishedSiteCount} · Built: ${state.summary.completedBuildingCount}`;
   } else if (state.availability === 'unavailable') {
     summaryText =
       'IndexedDB storage is unavailable in this browser context. Saves are not persisted across refreshes.';

@@ -3,6 +3,7 @@ import type {
   PlacementRejectionReason,
 } from '../sim/buildingPlacement';
 import type { BuildingConstructionStatus } from '../sim/construction';
+import type { DailyFoodUpkeepReport, DayPhase } from '../sim/dayCycle';
 import type { VillageSave, VillageSaveSummary } from '../sim/villageSave';
 import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
@@ -101,6 +102,15 @@ export interface MapSnapshot {
   readonly totalFoodWorkPositions: number;
   readonly foodPlotCell: GridCell;
   readonly foodWorkCell: GridCell;
+  readonly foodHarvestYield: number;
+  readonly day: number;
+  readonly dayPhase: DayPhase;
+  readonly dayProgress: number;
+  readonly tickInDay: number;
+  readonly ticksPerDay: number;
+  readonly dailyFoodRequired: number;
+  readonly foodPerVillagerPerDay: number;
+  readonly lastDailyUpkeep: DailyFoodUpkeepReport | null;
   readonly buildingStoneCost: number;
   readonly unfinishedSiteCount: number;
   readonly completedBuildingCount: number;
@@ -129,6 +139,7 @@ export interface MapController {
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
   assignGatherStoneTask(villagerId?: string): TaskCommandResult;
   assignTendPlotTask(villagerId?: string): TaskCommandResult;
+  stopTendPlotTask(villagerId?: string): TaskCommandResult;
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,

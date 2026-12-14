@@ -55,23 +55,46 @@ import {
   isFoodPlotAdjacentWorkCell,
   type FoodPlotPlacementCandidate,
 } from './foodGrowing';
+import {
+  DAILY_FOOD_PER_VILLAGER,
+  DAY_PHASE_ORDER,
+  DEFAULT_TICKS_PER_DAY,
+  MIN_TICKS_PER_DAY,
+  advanceDayCycleTick,
+  createInitialDayCycleState,
+  getDailyFoodRequirement,
+  getDayPhaseForTick,
+  getDayProgress,
+  type DailyFoodUpkeepReport,
+  type DayCycleState,
+  type DayPhase,
+} from './dayCycle';
 
 export {
   CONSTRUCTION_STONE_COST,
-  DEFAULT_CONSTRUCTION_TICKS,
+  DAILY_FOOD_PER_VILLAGER,
+  DAY_PHASE_ORDER,
   DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_TEND_TICKS,
   DEFAULT_FOOD_WORK_CELL,
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
+  DEFAULT_TICKS_PER_DAY,
   FOOD_PLOT_MIGRATION_CANDIDATES,
   FOOD_PLOT_PROP_ID,
+  MIN_TICKS_PER_DAY,
   STONE_PROP_ID,
   findFoodPlotProp,
   findStoneProp,
+  getDailyFoodRequirement,
+  getDayPhaseForTick,
+  getDayProgress,
   isFoodPlotAdjacentWorkCell,
   isStoneAdjacentWorkCell,
+  type DailyFoodUpkeepReport,
+  type DayCycleState,
+  type DayPhase,
   type FoodPlotPlacementCandidate,
 };
 
@@ -228,6 +251,7 @@ export interface VillageSimulationState {
   readonly foodWorkTicksRequired: number;
   readonly foodHarvestYield: number;
   readonly constructionWorkTicksRequired: number;
+  readonly dayCycle: DayCycleState;
   readonly buildingPlacement: BuildingPlacementState;
 }
 
@@ -258,11 +282,14 @@ export interface CreateVillageSimulationOptions {
   readonly foodWorkTicksRequired?: number;
   readonly foodHarvestYield?: number;
   readonly constructionWorkTicksRequired?: number;
+  readonly ticksPerDay?: number;
+  readonly foodPerVillagerPerDay?: number;
 }
 
 export type TaskAssignmentFailureReason =
   | 'villager-not-found'
   | 'task-already-active'
+  | 'no-active-tend-task'
   | 'well-not-found'
   | 'stone-source-not-found'
   | 'food-plot-not-found'
@@ -765,6 +792,10 @@ export function createVillageSimulation(
   const foodHarvestYield = options.foodHarvestYield ?? DEFAULT_FOOD_HARVEST_YIELD;
   const constructionWorkTicksRequired =
     options.constructionWorkTicksRequired ?? DEFAULT_CONSTRUCTION_TICKS;
+  const dayCycle = createInitialDayCycleState({
+    ticksPerDay: options.ticksPerDay,
+    foodPerVillagerPerDay: options.foodPerVillagerPerDay,
+  });
   const initialWater = options.initialWater ?? 0;
   const initialStone = options.initialStone ?? 0;
   const initialFood = options.initialFood ?? 0;
@@ -1055,6 +1086,7 @@ export function createVillageSimulation(
     foodWorkTicksRequired,
     foodHarvestYield,
     constructionWorkTicksRequired,
+    dayCycle,
     buildingPlacement: createInitialBuildingPlacementState(),
   };
 }
@@ -1354,6 +1386,104 @@ function buildVirtualEntryForSwitchedBuilder(
   };
 }
 
+function buildVirtualEntryForSwitchedTendPlot(
+  entry: VillageVillagerState,
+): VillageVillagerState {
+  const task = entry.activeTask;
+  if (!task || task.kind !== 'tend-plot') {
+    return entry;
+  }
+
+  if (task.phase === 'tending') {
+    return transitionTaskToReturn(entry, task, entry.villager.tickCount);
+  }
+
+  const stepsToWork = task.route.length - 1 - task.routeIndex;
+  const maxConnectorSteps = task.returnRoute.length - 1;
+
+  if (stepsToWork > maxConnectorSteps) {
+    const connectorStart = task.route.length - task.returnRoute.length;
+    const forwardSlice = task.route
+      .slice(task.routeIndex, connectorStart + 1)
+      .map(cloneCell);
+    return {
+      ...entry,
+      activity: 'returning-to-route',
+      activeTask: null,
+      returnState: {
+        route: forwardSlice,
+        routeIndex: 0,
+        segmentTick: task.segmentTick,
+        resumeRouteIndex: task.resumeRouteIndex,
+        fromWorkCell: cloneCell(task.workCell),
+        taskKind: 'tend-plot',
+      },
+      villager: {
+        ...entry.villager,
+        facing: getCardinalDirectionBetween(forwardSlice[0], forwardSlice[1]),
+      },
+    };
+  }
+
+  if (task.segmentTick === 0) {
+    const returnSlice = task.returnRoute.slice(stepsToWork).map(cloneCell);
+    if (returnSlice.length <= 1) {
+      return resumeIdleRouteEntry(
+        entry,
+        task.resumeRouteIndex,
+        entry.villager.tickCount,
+      );
+    }
+    return {
+      ...entry,
+      activity: 'returning-to-route',
+      activeTask: null,
+      returnState: {
+        route: returnSlice,
+        routeIndex: 0,
+        segmentTick: 0,
+        resumeRouteIndex: task.resumeRouteIndex,
+        fromWorkCell: cloneCell(task.workCell),
+        taskKind: 'tend-plot',
+      },
+      villager: {
+        ...entry.villager,
+        position: cloneCell(returnSlice[0]),
+        currentCell: cloneCell(returnSlice[0]),
+        facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
+      },
+    };
+  }
+
+  const returnSlice = task.returnRoute.slice(stepsToWork - 1).map(cloneCell);
+  const reversedSegmentTick = entry.villager.ticksPerCell - task.segmentTick;
+  const position = interpolateSegmentPosition(
+    returnSlice[0],
+    returnSlice[1],
+    reversedSegmentTick,
+    entry.villager.ticksPerCell,
+  );
+  return {
+    ...entry,
+    activity: 'returning-to-route',
+    activeTask: null,
+    returnState: {
+      route: returnSlice,
+      routeIndex: 0,
+      segmentTick: reversedSegmentTick,
+      resumeRouteIndex: task.resumeRouteIndex,
+      fromWorkCell: cloneCell(task.workCell),
+      taskKind: 'tend-plot',
+    },
+    villager: {
+      ...entry.villager,
+      position,
+      currentCell: roundToCell(position),
+      facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
+    },
+  };
+}
+
 function formatActiveTaskLabel(kind: VillagerTask['kind']): string {
   switch (kind) {
     case 'gather-water':
@@ -1385,7 +1515,12 @@ export function assignGatherWaterTask(
 
   const entry = state.villagers[villagerIndex];
   const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
-  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
+  const isSwitchingFromTendPlot = entry.activeTask?.kind === 'tend-plot';
+  if (
+    entry.activeTask !== null &&
+    !isSwitchingFromConstruction &&
+    !isSwitchingFromTendPlot
+  ) {
     const activeLabel = formatActiveTaskLabel(entry.activeTask.kind);
     return {
       ok: false,
@@ -1397,7 +1532,9 @@ export function assignGatherWaterTask(
 
   const effectiveEntry = isSwitchingFromConstruction
     ? buildVirtualEntryForSwitchedBuilder(entry)
-    : entry;
+    : isSwitchingFromTendPlot
+      ? buildVirtualEntryForSwitchedTendPlot(entry)
+      : entry;
 
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const wellProp = findWellProp(effectiveMap, state.wellPropId);
@@ -1682,7 +1819,12 @@ export function assignGatherStoneTask(
 
   const entry = state.villagers[villagerIndex];
   const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
-  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
+  const isSwitchingFromTendPlot = entry.activeTask?.kind === 'tend-plot';
+  if (
+    entry.activeTask !== null &&
+    !isSwitchingFromConstruction &&
+    !isSwitchingFromTendPlot
+  ) {
     const activeLabel = formatActiveTaskLabel(entry.activeTask.kind);
     return {
       ok: false,
@@ -1694,7 +1836,9 @@ export function assignGatherStoneTask(
 
   const effectiveEntry = isSwitchingFromConstruction
     ? buildVirtualEntryForSwitchedBuilder(entry)
-    : entry;
+    : isSwitchingFromTendPlot
+      ? buildVirtualEntryForSwitchedTendPlot(entry)
+      : entry;
 
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const stoneProp = findStoneProp(effectiveMap, state.stonePropId);
@@ -1788,7 +1932,7 @@ export function assignGatherStoneTask(
   };
 }
 
-/** Assigns a one-shot "tend growing plot" task to the selected villager at the single plot work spot. */
+/** Assigns a repeatable "tend growing plot" task to the selected villager at the single plot work spot. */
 export function assignTendPlotTask(
   map: SampleMap,
   state: VillageSimulationState,
@@ -1917,6 +2061,45 @@ export function assignTendPlotTask(
   };
 }
 
+/** Stops an active growing-plot tending task and returns the villager cleanly to their idle route. */
+export function stopTendPlotTask(
+  state: VillageSimulationState,
+  villagerId: string,
+): AssignTaskResult {
+  const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
+  if (villagerIndex < 0) {
+    return {
+      ok: false,
+      state,
+      reason: 'villager-not-found',
+      message: `Villager "${villagerId}" was not found.`,
+    };
+  }
+
+  const entry = state.villagers[villagerIndex];
+  if (entry.activeTask?.kind !== 'tend-plot') {
+    return {
+      ok: false,
+      state,
+      reason: 'no-active-tend-task',
+      message: `${entry.label} is not currently tending the growing plot.`,
+    };
+  }
+
+  const updatedEntry = buildVirtualEntryForSwitchedTendPlot(entry);
+  const nextVillagers = state.villagers.map((item, idx) =>
+    idx === villagerIndex ? updatedEntry : item,
+  );
+
+  return {
+    ok: true,
+    state: {
+      ...state,
+      villagers: nextVillagers,
+    },
+  };
+}
+
 /** Assigns one villager to travel to and construct an unfinished 2×2 building site. */
 export function assignConstructBuildingTask(
   map: SampleMap,
@@ -2007,7 +2190,12 @@ export function assignConstructBuildingTask(
   }
 
   const isSwitchingFromConstruction = entry.activeTask?.kind === 'construct-building';
-  if (entry.activeTask !== null && !isSwitchingFromConstruction) {
+  const isSwitchingFromTendPlot = entry.activeTask?.kind === 'tend-plot';
+  if (
+    entry.activeTask !== null &&
+    !isSwitchingFromConstruction &&
+    !isSwitchingFromTendPlot
+  ) {
     const activeLabel = formatActiveTaskLabel(entry.activeTask.kind);
     return {
       ok: false,
@@ -2029,7 +2217,9 @@ export function assignConstructBuildingTask(
 
   const effectiveEntry = isSwitchingFromConstruction
     ? buildVirtualEntryForSwitchedBuilder(entry)
-    : entry;
+    : isSwitchingFromTendPlot
+      ? buildVirtualEntryForSwitchedTendPlot(entry)
+      : entry;
 
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
@@ -2437,14 +2627,40 @@ function advanceVillagerEntryTick(
     const nextWorkTicksElapsed = task.workTicksElapsed + 1;
     if (nextWorkTicksElapsed >= task.workTicksRequired) {
       const nextTickCount = entry.villager.tickCount + 1;
-      const completedWater = !isStone && !isFood ? 1 : 0;
+      if (task.kind === 'tend-plot') {
+        const workCell = cloneCell(task.workCell);
+        const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
+        return {
+          completedWater: 0,
+          completedStone: 0,
+          completedFood: 1,
+          constructionWorkBuildingId: null,
+          entry: {
+            ...entry,
+            activity: 'tending-plot',
+            villager: {
+              ...entry.villager,
+              tickCount: nextTickCount,
+              position: cloneCell(workCell),
+              currentCell: workCell,
+              facing: facingTarget,
+            },
+            activeTask: {
+              ...task,
+              phase: 'tending',
+              workTicksElapsed: 0,
+            },
+          },
+        };
+      }
+
+      const completedWater = !isStone ? 1 : 0;
       const completedStone = isStone ? 1 : 0;
-      const completedFood = isFood ? 1 : 0;
 
       return {
         completedWater,
         completedStone,
-        completedFood,
+        completedFood: 0,
         constructionWorkBuildingId: null,
         entry: transitionTaskToReturn(entry, task, nextTickCount),
       };
@@ -2598,25 +2814,35 @@ export function advanceVillageTick(
           };
         });
 
-  const hasResourceGain =
+  const foodAfterHarvest =
+    state.resources.food + completedFoodThisTick * state.foodHarvestYield;
+  const dayStep = advanceDayCycleTick(
+    state.dayCycle,
+    foodAfterHarvest,
+    nextVillagers.length,
+  );
+
+  const hasResourceChange =
     completedWaterThisTick > 0 ||
     completedStoneThisTick > 0 ||
-    completedFoodThisTick > 0;
+    completedFoodThisTick > 0 ||
+    dayStep.remainingFood !== state.resources.food;
 
   return {
     ...state,
     villagers: nextVillagers,
-    resources: hasResourceGain
+    resources: hasResourceChange
       ? {
           water: state.resources.water + completedWaterThisTick,
           stone: state.resources.stone + completedStoneThisTick,
-          food: state.resources.food + completedFoodThisTick * state.foodHarvestYield,
+          food: dayStep.remainingFood,
         }
       : state.resources,
     completedWaterTasks: state.completedWaterTasks + completedWaterThisTick,
     completedStoneTasks: state.completedStoneTasks + completedStoneThisTick,
     completedFoodTasks: state.completedFoodTasks + completedFoodThisTick,
     completedBuildings: state.completedBuildings + completedBuildingsThisTick,
+    dayCycle: dayStep.dayCycle,
     buildingPlacement:
       workTicksByBuildingId.size === 0
         ? state.buildingPlacement

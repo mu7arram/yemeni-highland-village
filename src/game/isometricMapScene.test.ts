@@ -207,7 +207,7 @@ vi.mock('phaser', () => {
   };
 });
 
-import { IsometricMapScene } from './isometricMapScene';
+import { DAY_PHASE_LIGHTING, IsometricMapScene } from './isometricMapScene';
 
 function getVillagerGraphics(scene: IsometricMapScene, villagerId: string): MockGraphics {
   const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
@@ -242,6 +242,16 @@ function getPlacedBuildingGraphics(
     throw new Error(
       `Expected placed-building-${buildingId} graphics object to be created.`,
     );
+  }
+  return found;
+}
+
+function getDaylightGraphics(scene: IsometricMapScene): MockGraphics {
+  const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
+    .createdGraphics;
+  const found = graphicsList.find((item) => item.name === 'day-cycle-lighting');
+  if (!found) {
+    throw new Error('Expected day-cycle-lighting graphics object to be created.');
   }
   return found;
 }
@@ -976,11 +986,13 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 2,
+      schemaVersion: 3,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
       food: sourceSnap.foodCount,
+      day: sourceSnap.day,
+      dayPhase: sourceSnap.dayPhase,
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
     });
@@ -1112,8 +1124,20 @@ describe('IsometricMapScene local save export and load integration', () => {
     const harvestedSnap = restoredSnapshots[restoredSnapshots.length - 1];
     expect(harvestedSnap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
     expect(harvestedSnap.completedFoodTasks).toBe(1);
+    expect(
+      harvestedSnap.villagers.find((v) => v.id === 'villager-3')?.activity,
+    ).toBe('tending-plot');
 
-    // Finish return route -> plot spot reopens
+    // Repeats automatically for a second harvest without reassigning
+    for (let i = 0; i < 10; i += 1) {
+      restoredScene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    const harvested2Snap = restoredSnapshots[restoredSnapshots.length - 1];
+    expect(harvested2Snap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD * 2);
+    expect(harvested2Snap.completedFoodTasks).toBe(2);
+
+    // Stopping tending returns villager to idle route and reopens plot spot
+    expect(restoredScene.stopTendPlotTask('villager-3').ok).toBe(true);
     for (let i = 0; i < 8; i += 1) {
       restoredScene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
@@ -1239,10 +1263,13 @@ describe('IsometricMapScene local save export and load integration', () => {
     for (let tick = 0; tick < 30; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
-    expect(snapshots[snapshots.length - 1].foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(snapshots[snapshots.length - 1].completedFoodTasks).toBeGreaterThanOrEqual(1);
+    expect(snapshots[snapshots.length - 1].foodCount).toBe(
+      snapshots[snapshots.length - 1].completedFoodTasks * DEFAULT_FOOD_HARVEST_YIELD,
+    );
 
-    const v2Exported = scene.exportSave('2026-12-14T09:10:00.000Z');
-    expect(v2Exported.foodPlot).toEqual({
+    const v3Exported = scene.exportSave('2026-12-14T09:10:00.000Z');
+    expect(v3Exported.foodPlot).toEqual({
       cell: { col: 10, row: 13 },
       workCell: { col: 9, row: 13 },
     });
@@ -1254,12 +1281,123 @@ describe('IsometricMapScene local save export and load integration', () => {
       { ticksPerCell: 2, foodWorkTicksRequired: 6 },
     );
     roundTripScene.create();
-    const reloadV2 = roundTripScene.loadSave(JSON.parse(JSON.stringify(v2Exported)));
-    expect(reloadV2.ok).toBe(true);
+    const reloadV3 = roundTripScene.loadSave(JSON.parse(JSON.stringify(v3Exported)));
+    expect(reloadV3.ok).toBe(true);
     const roundTripSnap = roundTripSnapshots[roundTripSnapshots.length - 1];
     expect(roundTripSnap.foodPlotCell).toEqual({ col: 10, row: 13 });
     expect(roundTripSnap.foodWorkCell).toEqual({ col: 9, row: 13 });
-    expect(roundTripSnap.foodCount).toBe(DEFAULT_FOOD_HARVEST_YIELD);
+    expect(roundTripSnap.foodCount).toBe(snapshots[snapshots.length - 1].foodCount);
     expect(roundTripSnap.placedBuildings).toEqual(latest.placedBuildings);
+  });
+
+  it('updates restrained time-of-day lighting below map-overlay, consumes daily food at day boundaries, and re-syncs lighting on save load', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      ticksPerDay: 20,
+      initialFood: 4,
+    });
+    scene.create();
+    const latest = () => snapshots[snapshots.length - 1];
+
+    const daylight = getDaylightGraphics(scene);
+    const overlay = getOverlayGraphics(scene);
+    expect(daylight.depth).toBe(2500);
+    expect(daylight.depth).toBeLessThan(overlay.depth);
+    expect(DAY_PHASE_LIGHTING.night.alpha).toBeLessThanOrEqual(0.28);
+
+    // Morning starts with restrained warm morning tint
+    expect(latest().day).toBe(1);
+    expect(latest().dayPhase).toBe('morning');
+    expect(daylight.calls.at(-1)).toMatchObject({
+      method: 'fillRect',
+    });
+    expect(daylight.calls.at(-2)).toEqual({
+      method: 'fillStyle',
+      args: [DAY_PHASE_LIGHTING.morning.color, DAY_PHASE_LIGHTING.morning.alpha],
+    });
+
+    // Advance to Midday (tick 5) -> lighting overlay clears (alpha 0)
+    for (let i = 0; i < 5; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().dayPhase).toBe('midday');
+    expect(daylight.calls.at(-1)).toEqual({ method: 'clear', args: [] });
+
+    // Advance to Evening (tick 10) -> warm amber tint
+    for (let i = 0; i < 5; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().dayPhase).toBe('evening');
+    expect(daylight.calls.at(-2)).toEqual({
+      method: 'fillStyle',
+      args: [DAY_PHASE_LIGHTING.evening.color, DAY_PHASE_LIGHTING.evening.alpha],
+    });
+
+    // Advance to Night (tick 15) -> restrained cool twilight tint
+    for (let i = 0; i < 5; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().dayPhase).toBe('night');
+    expect(daylight.calls.at(-2)).toEqual({
+      method: 'fillStyle',
+      args: [DAY_PHASE_LIGHTING.night.color, DAY_PHASE_LIGHTING.night.alpha],
+    });
+
+    const nightSave = scene.exportSave('2026-12-14T11:30:00.000Z');
+
+    // Cross Day 1 -> Day 2 boundary (tick 20) -> consumes 3 food (4 -> 1), Morning tint returns
+    for (let i = 0; i < 5; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().day).toBe(2);
+    expect(latest().dayPhase).toBe('morning');
+    expect(latest().foodCount).toBe(1);
+    expect(latest().lastDailyUpkeep).toEqual({
+      day: 2,
+      required: 3,
+      consumed: 3,
+      shortage: 0,
+      remainingFood: 1,
+    });
+
+    // Cross Day 2 -> Day 3 boundary with 1 food -> partial shortage (1 -> 0, short 2)
+    for (let i = 0; i < 20; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(latest().day).toBe(3);
+    expect(latest().foodCount).toBe(0);
+    expect(latest().lastDailyUpkeep).toEqual({
+      day: 3,
+      required: 3,
+      consumed: 1,
+      shortage: 2,
+      remainingFood: 0,
+    });
+
+    // Loading the saved Night state immediately restores Night lighting, Day 1, and 4 food
+    const loadedNight = scene.loadSave(JSON.parse(JSON.stringify(nightSave)));
+    expect(loadedNight.ok).toBe(true);
+    expect(loadedNight.message).toMatch(/Day 1 · Night/);
+    expect(latest().day).toBe(1);
+    expect(latest().dayPhase).toBe('night');
+    expect(latest().foodCount).toBe(4);
+    expect(daylight.calls.at(-2)).toEqual({
+      method: 'fillStyle',
+      args: [DAY_PHASE_LIGHTING.night.color, DAY_PHASE_LIGHTING.night.alpha],
+    });
+
+    // Migrating a schema v2 save in the scene preserves food and reports v2 migration
+    const v2Save: Record<string, unknown> = {
+      ...nightSave,
+      schemaVersion: 2,
+    };
+    delete v2Save.dayCycle;
+    const loadedV2 = scene.loadSave(v2Save);
+    expect(loadedV2.ok).toBe(true);
+    expect(loadedV2.message).toMatch(/migrated from save v2/i);
+    expect(latest().day).toBe(1);
+    expect(latest().dayPhase).toBe('morning');
+    expect(latest().foodCount).toBe(4);
   });
 });

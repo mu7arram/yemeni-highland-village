@@ -95,6 +95,8 @@ export function createGame(
       scene.assignGatherStoneTask(villagerId),
     assignTendPlotTask: (villagerId?: string) =>
       scene.assignTendPlotTask(villagerId),
+    stopTendPlotTask: (villagerId?: string) =>
+      scene.stopTendPlotTask(villagerId),
     assignConstructBuildingTask: (villagerId?: string, buildingId?: string) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin?: GridCell) => scene.enterPlacementMode(origin),
