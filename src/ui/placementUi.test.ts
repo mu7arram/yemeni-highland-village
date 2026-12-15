@@ -184,6 +184,8 @@ function createSceneController(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    skipFirstChapter: () => scene.skipFirstChapter(),
+    resumeFirstChapter: () => scene.resumeFirstChapter(),
     exportSave: (savedAt) => scene.exportSave(savedAt),
     loadSave: (raw) => scene.loadSave(raw),
     destroy: () => {},
@@ -286,6 +288,7 @@ describe('building placement UI state and keyboard integration', () => {
       controller,
     );
     expect(placedConfirm.handled).toBe(true);
+    expect(placedConfirm.failed).toBe(false);
     expect(placedConfirm.announcement).toMatch(/construction site/i);
     expect(latest().placementActive).toBe(false);
     expect(latest().placedBuildings).toHaveLength(1);

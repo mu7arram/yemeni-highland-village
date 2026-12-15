@@ -3,6 +3,7 @@ import type { MapController, MapSnapshot, VillagerSnapshot } from '../game/mapBr
 export interface TaskKeyboardResult {
   readonly handled: boolean;
   readonly announcement: string | null;
+  readonly failed?: boolean;
 }
 
 export const INITIAL_TASK_STATUS_MESSAGE =
@@ -166,6 +167,7 @@ export function handleTaskKeyboardCommand(
     return {
       handled: true,
       announcement: result.message,
+      failed: !result.ok,
     };
   }
 
@@ -174,6 +176,7 @@ export function handleTaskKeyboardCommand(
     return {
       handled: true,
       announcement: result.message,
+      failed: !result.ok,
     };
   }
 
@@ -182,6 +185,7 @@ export function handleTaskKeyboardCommand(
     return {
       handled: true,
       announcement: result.message,
+      failed: !result.ok,
     };
   }
 
@@ -190,6 +194,7 @@ export function handleTaskKeyboardCommand(
     return {
       handled: true,
       announcement: result.message,
+      failed: !result.ok,
     };
   }
 

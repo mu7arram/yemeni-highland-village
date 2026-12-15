@@ -12,6 +12,8 @@ import {
   DEFAULT_TICKS_PER_DAY,
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
+  FIRST_CHAPTER_STEP_ORDER,
+  type FirstChapterProgressSummary,
 } from './sim/waterGathering';
 import { MAX_ZOOM, MIN_ZOOM, type CardinalDirection } from './world/iso';
 import {
@@ -24,6 +26,13 @@ import {
   describeInitialDayCycleStatus,
   formatDayPhaseLabel,
 } from './ui/dayCycleUi';
+import {
+  deriveFirstChapterUiState,
+  describeFirstChapterTransition,
+  describeInitialFirstChapterStatus,
+  type ChapterActionFailure,
+  type ChapterFeedbackTone,
+} from './ui/firstChapterUi';
 import {
   PLACEMENT_EXIT_MESSAGE,
   PLACEMENT_IDLE_MESSAGE,
@@ -65,6 +74,22 @@ const INITIAL_VILLAGERS: readonly VillagerSnapshot[] = DEFAULT_VILLAGER_SPECS.ma
   }),
 );
 
+const INITIAL_FIRST_CHAPTER: FirstChapterProgressSummary = {
+  mode: 'active',
+  villagerSelected: false,
+  completedOnDay: null,
+  activeStepId: FIRST_CHAPTER_STEP_ORDER[0],
+  completedCount: 0,
+  totalCount: FIRST_CHAPTER_STEP_ORDER.length,
+  steps: FIRST_CHAPTER_STEP_ORDER.map((id, index) => ({
+    id,
+    completed: false,
+    status: index === 0 ? 'active' : 'upcoming',
+    currentCount: 0,
+    targetCount: id === 'gather-stone' ? CONSTRUCTION_STONE_COST : 1,
+  })),
+};
+
 const INITIAL_SNAPSHOT: MapSnapshot = {
   sessionRevision: 0,
   selectedCell: DEFAULT_SELECTED_CELL,
@@ -102,6 +127,7 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   placementPreview: null,
   placedBuildings: [],
   lastPlacementFeedback: null,
+  firstChapter: INITIAL_FIRST_CHAPTER,
   zoom: 0.75,
   minZoom: MIN_ZOOM,
   maxZoom: MAX_ZOOM,
@@ -115,8 +141,17 @@ export default function App() {
   const gameContainer = useRef<HTMLDivElement>(null);
   const controllerRef = useRef<MapController | null>(null);
   const saveBusyRef = useRef(false);
+  const chapterFailureSeqRef = useRef(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
+  const [chapterFailure, setChapterFailure] = useState<ChapterActionFailure | null>(null);
+  const [chapterFeedback, setChapterFeedback] = useState<{
+    readonly tone: ChapterFeedbackTone;
+    readonly message: string;
+  }>(() => ({
+    tone: 'neutral',
+    message: describeInitialFirstChapterStatus(INITIAL_SNAPSHOT),
+  }));
   const [taskStatusMessage, setTaskStatusMessage] = useState<string>(
     INITIAL_TASK_STATUS_MESSAGE,
   );
@@ -170,10 +205,44 @@ export default function App() {
     prevSnapshotRef.current = snapshot;
 
     if (snapshot.sessionRevision !== prev.sessionRevision) {
+      setChapterFailure(null);
+      setChapterFeedback({
+        tone: snapshot.firstChapter.mode === 'completed' ? 'completed' : 'neutral',
+        message: describeInitialFirstChapterStatus(snapshot),
+      });
       setTaskStatusMessage(INITIAL_TASK_STATUS_MESSAGE);
       setDayCycleStatusMessage(describeInitialDayCycleStatus(snapshot));
       setPlacementStatusMessage(PLACEMENT_IDLE_MESSAGE);
       return;
+    }
+
+    const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
+    const nextFeedbackSeq = snapshot.lastPlacementFeedback?.sequence ?? 0;
+
+    if (
+      snapshot.firstChapter.completedCount !== prev.firstChapter.completedCount ||
+      snapshot.firstChapter.mode !== prev.firstChapter.mode ||
+      snapshot.selectedVillagerId !== prev.selectedVillagerId
+    ) {
+      setChapterFailure(null);
+    } else if (nextFeedbackSeq > prevFeedbackSeq && snapshot.lastPlacementFeedback) {
+      if (
+        snapshot.lastPlacementFeedback.outcome === 'rejected' &&
+        snapshot.firstChapter.mode === 'active'
+      ) {
+        chapterFailureSeqRef.current += 1;
+        setChapterFailure({
+          sequence: chapterFailureSeqRef.current,
+          message: snapshot.lastPlacementFeedback.message,
+        });
+      } else if (snapshot.lastPlacementFeedback.outcome === 'placed') {
+        setChapterFailure(null);
+      }
+    }
+
+    const nextChapterFeedback = describeFirstChapterTransition(prev, snapshot);
+    if (nextChapterFeedback) {
+      setChapterFeedback(nextChapterFeedback);
     }
 
     const nextTaskMessage = describeTaskTransition(prev, snapshot);
@@ -186,8 +255,6 @@ export default function App() {
       setDayCycleStatusMessage(nextDayCycleMessage);
     }
 
-    const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
-    const nextFeedbackSeq = snapshot.lastPlacementFeedback?.sequence ?? 0;
     if (nextFeedbackSeq > prevFeedbackSeq && snapshot.lastPlacementFeedback) {
       setPlacementStatusMessage(snapshot.lastPlacementFeedback.message);
       return;
@@ -242,6 +309,10 @@ export default function App() {
     [sampleMap, snapshot.placedBuildings, snapshot.hoveredCell, snapshot.foodPlotCell],
   );
 
+  const chapterUi = useMemo(
+    () => deriveFirstChapterUiState(snapshot, chapterFailure),
+    [snapshot, chapterFailure],
+  );
   const dayCycleUi = useMemo(() => deriveDayCycleUiState(snapshot), [snapshot]);
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
   const saveUi = useMemo(() => deriveSaveUiViewModel(saveUiState), [saveUiState]);
@@ -303,9 +374,29 @@ export default function App() {
   const isAtMinZoom = snapshot.zoom <= snapshot.minZoom + 0.01;
   const isAtMaxZoom = snapshot.zoom >= snapshot.maxZoom - 0.01;
 
+  const recordChapterFailure = (message: string) => {
+    if (snapshot.firstChapter.mode !== 'active') return;
+    chapterFailureSeqRef.current += 1;
+    setChapterFailure({
+      sequence: chapterFailureSeqRef.current,
+      message,
+    });
+  };
+
+  const handleSkipFirstChapter = () => {
+    setChapterFailure(null);
+    controllerRef.current?.skipFirstChapter();
+  };
+
+  const handleResumeFirstChapter = () => {
+    setChapterFailure(null);
+    controllerRef.current?.resumeFirstChapter();
+  };
+
   const handleSelectRosterVillager = (villagerId: string) => {
     const controller = controllerRef.current;
     if (!controller) return;
+    setChapterFailure(null);
     if (snapshot.selectedVillagerId === villagerId) {
       controller.deselectVillager();
     } else {
@@ -318,6 +409,11 @@ export default function App() {
     if (!controller) return;
     const result = controller.assignGatherWaterTask();
     setTaskStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleAssignGatherStone = () => {
@@ -325,6 +421,11 @@ export default function App() {
     if (!controller) return;
     const result = controller.assignGatherStoneTask();
     setTaskStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleAssignTendPlot = () => {
@@ -332,6 +433,11 @@ export default function App() {
     if (!controller) return;
     const result = controller.assignTendPlotTask();
     setTaskStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleStopTendPlot = () => {
@@ -339,6 +445,11 @@ export default function App() {
     if (!controller) return;
     const result = controller.stopTendPlotTask();
     setTaskStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleAssignConstructSite = (buildingId?: string) => {
@@ -346,11 +457,17 @@ export default function App() {
     if (!controller) return;
     const result = controller.assignConstructBuildingTask(undefined, buildingId);
     setTaskStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleTogglePlacementMode = () => {
     const controller = controllerRef.current;
     if (!controller) return;
+    setChapterFailure(null);
     if (snapshot.placementActive) {
       controller.exitPlacementMode();
     } else {
@@ -363,6 +480,11 @@ export default function App() {
     if (!controller) return;
     const result = controller.confirmPlacement();
     setPlacementStatusMessage(result.message);
+    if (result.ok) {
+      setChapterFailure(null);
+    } else {
+      recordChapterFailure(result.message);
+    }
   };
 
   const handleSaveVillage = async () => {
@@ -433,6 +555,11 @@ export default function App() {
       event.preventDefault();
       if (placementResult.announcement) {
         setPlacementStatusMessage(placementResult.announcement);
+        if (placementResult.failed) {
+          recordChapterFailure(placementResult.announcement);
+        } else {
+          setChapterFailure(null);
+        }
       }
       return;
     }
@@ -446,6 +573,11 @@ export default function App() {
       event.preventDefault();
       if (taskResult.announcement) {
         setTaskStatusMessage(taskResult.announcement);
+        if (taskResult.failed) {
+          recordChapterFailure(taskResult.announcement);
+        } else {
+          setChapterFailure(null);
+        }
       }
       return;
     }
@@ -558,7 +690,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · Daily village rhythm</span>
+        <span className="phase-badge">Cycle 1 · First village chapter</span>
       </header>
 
       <main id="home" className="page-content">
@@ -727,6 +859,172 @@ export default function App() {
           </div>
 
           <div className="map-hud">
+            <section
+              className="chapter-panel"
+              aria-labelledby="chapter-panel-heading"
+            >
+              <div className="chapter-header">
+                <div className="chapter-identity">
+                  <h3 id="chapter-panel-heading" className="villager-name">
+                    First village chapter
+                  </h3>
+                  <span
+                    className={
+                      chapterUi.headerBadgeTone === 'walkable'
+                        ? 'status-badge status-badge-walkable'
+                        : chapterUi.headerBadgeTone === 'warning'
+                          ? 'status-badge status-badge-warning'
+                          : chapterUi.headerBadgeTone === 'blocked'
+                            ? 'status-badge status-badge-blocked'
+                            : 'status-badge status-badge-inactive'
+                    }
+                  >
+                    <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
+                    <span>{chapterUi.headerBadgeText}</span>
+                  </span>
+                </div>
+
+                {chapterUi.mode === 'active' ? (
+                  <button
+                    type="button"
+                    className="control-button"
+                    onClick={handleSkipFirstChapter}
+                  >
+                    Skip guide
+                  </button>
+                ) : chapterUi.mode === 'skipped' ? (
+                  <button
+                    type="button"
+                    className="control-button control-button-primary"
+                    onClick={handleResumeFirstChapter}
+                  >
+                    Resume guide
+                  </button>
+                ) : null}
+              </div>
+
+              {chapterUi.mode === 'active' ? (
+                <>
+                  <div className="task-progress-row">
+                    <span className="task-progress-owner">Chapter progress</span>
+                    <div
+                      className="task-progress-track"
+                      role="progressbar"
+                      aria-label="First village chapter progress"
+                      aria-valuemin={0}
+                      aria-valuemax={chapterUi.totalCount}
+                      aria-valuenow={chapterUi.completedCount}
+                    >
+                      <div
+                        className="task-progress-fill"
+                        style={{ width: `${chapterUi.progressPercent}%` }}
+                      />
+                    </div>
+                    <span className="task-progress-label">
+                      {chapterUi.completedCount} / {chapterUi.totalCount}
+                    </span>
+                  </div>
+
+                  {chapterUi.activeStep ? (
+                    <div className="chapter-active-goal">
+                      <div className="chapter-active-top">
+                        <strong className="chapter-active-title">
+                          Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
+                        </strong>
+                        <span className="chapter-active-progress">
+                          {chapterUi.activeStep.progressLabel}
+                        </span>
+                      </div>
+                      <p className="chapter-instruction">
+                        {chapterUi.activeStep.instruction}
+                      </p>
+                      {chapterUi.calloutText ? (
+                        <p
+                          className={
+                            chapterUi.calloutTone === 'failure'
+                              ? 'chapter-callout chapter-callout-failure'
+                              : chapterUi.calloutTone === 'blocked'
+                                ? 'chapter-callout chapter-callout-blocked'
+                                : 'chapter-callout chapter-callout-in-progress'
+                          }
+                        >
+                          <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
+                          <span>{chapterUi.calloutText}</span>
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : null}
+
+                  <ol className="chapter-steps" aria-label="Chapter objectives">
+                    {chapterUi.steps.map((step) => (
+                      <li
+                        key={step.id}
+                        className={
+                          step.status === 'completed'
+                            ? 'chapter-step chapter-step-completed'
+                            : step.status === 'active'
+                              ? 'chapter-step chapter-step-active'
+                              : 'chapter-step chapter-step-upcoming'
+                        }
+                        aria-current={step.status === 'active' ? 'step' : undefined}
+                      >
+                        <span className="chapter-step-name">
+                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                          <span>
+                            {step.stepNumber}. {step.title}
+                          </span>
+                        </span>
+                        <span className="chapter-step-progress">{step.progressLabel}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </>
+              ) : (
+                <p className="chapter-summary">{chapterUi.summaryText}</p>
+              )}
+
+              {chapterUi.mode === 'completed' ? (
+                <details className="chapter-recap">
+                  <summary className="chapter-recap-summary">
+                    Completed chapter goals ({chapterUi.completedCount} /{' '}
+                    {chapterUi.totalCount})
+                  </summary>
+                  <ol className="chapter-steps" aria-label="Completed chapter objectives">
+                    {chapterUi.steps.map((step) => (
+                      <li
+                        key={step.id}
+                        className="chapter-step chapter-step-completed"
+                      >
+                        <span className="chapter-step-name">
+                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                          <span>
+                            {step.stepNumber}. {step.title}
+                          </span>
+                        </span>
+                        <span className="chapter-step-progress">{step.progressLabel}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
+              ) : null}
+
+              <p
+                className={
+                  chapterFeedback.tone === 'failure'
+                    ? 'chapter-feedback chapter-feedback-failure'
+                    : chapterFeedback.tone === 'blocked'
+                      ? 'chapter-feedback chapter-feedback-blocked'
+                      : chapterFeedback.tone === 'completed'
+                        ? 'chapter-feedback chapter-feedback-completed'
+                        : 'chapter-feedback'
+                }
+                role="status"
+                aria-live="polite"
+              >
+                {chapterFeedback.message}
+              </p>
+            </section>
+
             <section
               className="rhythm-panel"
               aria-labelledby="rhythm-panel-heading"
@@ -1502,7 +1800,7 @@ export default function App() {
           </div>
 
           <p id="map-controls-help" className="world-caption">
-            Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
+            Follow the guided First village chapter above (or choose Skip guide / Resume guide to switch between guided onboarding and free sandbox play). Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
             and press G or Gather water to draw water at one of two well-adjacent work spots, press
             T or Gather stone to gather stone at the single-capacity upper limestone boulder work
             spot, press F or Tend plot to tend the single-capacity growing plot at Col 5, Row 13
@@ -1514,13 +1812,13 @@ export default function App() {
             unfinished site when valid and affordable, and press Escape to cancel. Switching a
             builder to another task preserves construction progress without refunding stone and opens
             the work spot for another villager. Use Save village and Load saved village to persist
-            resources, day/phase progress, villagers, active tasks, construction progress, and
-            placed structures locally in this browser (IndexedDB for this site origin). Drag or use
-            WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to zoom, click or press Arrow
-            keys to inspect tiles, and press 0 to reset. Uses geometric placeholders; multiple
-            building types, multiple stone sources, additional growing plots, crop-specific art,
-            health/death penalties, weather/seasons, construction animations, refunds/demolition,
-            general pathfinding, and production art are not implemented yet.
+            resources, day/phase progress, chapter progress and preference, villagers, active tasks,
+            construction progress, and placed structures locally in this browser (IndexedDB for this
+            site origin). Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to
+            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses geometric
+            placeholders; multiple building types, multiple stone sources, additional growing plots,
+            crop-specific art, health/death penalties, weather/seasons, construction animations,
+            refunds/demolition, general pathfinding, and production art are not implemented yet.
           </p>
         </section>
       </main>

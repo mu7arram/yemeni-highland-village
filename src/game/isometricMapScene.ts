@@ -56,6 +56,7 @@ import {
   assignTendPlotTask,
   confirmVillageBuildingPlacement,
   createVillageSimulation,
+  deriveFirstChapterProgress,
   findFoodPlotProp,
   getAvailableFoodWorkCells,
   getAvailableStoneWorkCells,
@@ -67,9 +68,13 @@ import {
   getDayProgress,
   getTaskProgress,
   getVillagerById,
+  recordFirstChapterVillagerSelection,
+  resumeFirstChapter,
+  skipFirstChapter,
   stopTendPlotTask,
   type CreateVillageSimulationOptions,
   type DayPhase,
+  type FirstChapterMode,
   type VillageSimulationState,
   type VillageVillagerState,
   type VillagerActivity,
@@ -109,6 +114,12 @@ const DAY_PHASE_LABELS: Record<DayPhase, string> = {
   midday: 'Midday',
   evening: 'Evening',
   night: 'Night',
+};
+
+const CHAPTER_MODE_LABELS: Record<FirstChapterMode, string> = {
+  active: 'Active',
+  skipped: 'Skipped',
+  completed: 'Complete',
 };
 
 const TERRAIN_FILLS: Record<TerrainKind, number> = {
@@ -426,6 +437,10 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.selectedVillagerId = target.id;
     this.selectedCell = target.villager.currentCell;
+    this.simulation = recordFirstChapterVillagerSelection(
+      this.simulation,
+      target.id,
+    );
     this.syncVillagerVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -770,6 +785,20 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  skipFirstChapter(): void {
+    const next = skipFirstChapter(this.simulation);
+    if (next === this.simulation) return;
+    this.simulation = next;
+    this.emitSnapshot();
+  }
+
+  resumeFirstChapter(): void {
+    const next = resumeFirstChapter(this.simulation);
+    if (next === this.simulation) return;
+    this.simulation = next;
+    this.emitSnapshot();
+  }
+
   exportSave(savedAt?: string): VillageSave {
     return serializeVillageSimulation(this.map, this.simulation, savedAt);
   }
@@ -842,7 +871,7 @@ export class IsometricMapScene extends Phaser.Scene {
         : '';
     return {
       ok: true,
-      message: `Loaded saved village (Day ${summary.day} · ${DAY_PHASE_LABELS[summary.dayPhase]}, Water: ${summary.water}, Stone: ${summary.stone}, Food: ${summary.food}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount})${migrationNote}.`,
+      message: `Loaded saved village (Day ${summary.day} · ${DAY_PHASE_LABELS[summary.dayPhase]}, Water: ${summary.water}, Stone: ${summary.stone}, Food: ${summary.food}, In progress: ${summary.unfinishedSiteCount}, Built: ${summary.completedBuildingCount}, Guide: ${CHAPTER_MODE_LABELS[summary.chapterMode]})${migrationNote}.`,
       summary,
     };
   }
@@ -1175,7 +1204,9 @@ export class IsometricMapScene extends Phaser.Scene {
     const upkeepKey = dayCycle.lastUpkeep
       ? `${dayCycle.lastUpkeep.day},${dayCycle.lastUpkeep.consumed},${dayCycle.lastUpkeep.shortage}`
       : 'none';
-    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedFoodTasks}|${dayCycle.day}:${dayCycle.phase}:${dayProgressBucket}:${upkeepKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    const { firstChapter } = this.simulation;
+    const chapterKey = `${firstChapter.mode}:${firstChapter.villagerSelected}:${firstChapter.completedOnDay ?? 'none'}`;
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedWaterTasks},${this.simulation.completedStoneTasks},${this.simulation.completedFoodTasks},${this.simulation.completedBuildings}|${dayCycle.day}:${dayCycle.phase}:${dayProgressBucket}:${upkeepKey}|${chapterKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1305,6 +1336,7 @@ export class IsometricMapScene extends Phaser.Scene {
       placementPreview: this.buildPlacementPreviewSnapshot(),
       placedBuildings,
       lastPlacementFeedback: this.lastPlacementFeedback,
+      firstChapter: deriveFirstChapterProgress(this.simulation),
       zoom: cam.zoom,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,

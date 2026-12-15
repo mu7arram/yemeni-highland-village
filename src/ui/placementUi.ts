@@ -26,6 +26,7 @@ export interface PlacementUiState {
 export interface PlacementKeyboardResult {
   readonly handled: boolean;
   readonly announcement: string | null;
+  readonly failed?: boolean;
 }
 
 export interface CellInspectionWithBuildings extends CellInspection {
@@ -142,6 +143,7 @@ export function handlePlacementKeyboardCommand(
     return {
       handled: true,
       announcement: result.message,
+      failed: !result.ok,
     };
   }
 

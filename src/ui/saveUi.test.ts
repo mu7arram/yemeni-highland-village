@@ -62,12 +62,14 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     const validVm = deriveSaveUiViewModel(validState);
     expect(validVm.badgeIcon).toBe('✓');
     expect(validVm.badgeText).toBe('Save available');
-    expect(validVm.summaryText).toContain('Day 1 (Morning) · Water: 3 · Stone: 2 · Food: 0');
+    expect(validVm.summaryText).toContain(
+      'Day 1 (Morning) · Water: 3 · Stone: 2 · Food: 0 · In progress: 0 · Built: 0 · Guide: Active',
+    );
     expect(validVm.canSave).toBe(true);
     expect(validVm.canLoad).toBe(true);
     expect(validVm.canRetryCheck).toBe(false);
 
-    // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0 and Day 1 (Morning)
+    // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0, Day 1 (Morning), and Guide: Active
     const legacyV1Record = {
       ...validRecord,
       schemaVersion: 1,
@@ -75,6 +77,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     };
     delete (legacyV1Record as { completedFoodTasks?: unknown }).completedFoodTasks;
     delete (legacyV1Record as { dayCycle?: unknown }).dayCycle;
+    delete (legacyV1Record as { firstChapter?: unknown }).firstChapter;
     const v1Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -87,6 +90,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(migratedState.summary?.food).toBe(0);
     expect(migratedState.summary?.day).toBe(1);
     expect(migratedState.summary?.dayPhase).toBe('morning');
+    expect(migratedState.summary?.chapterMode).toBe('active');
     expect(deriveSaveUiViewModel(migratedState).summaryText).toContain(
       'Day 1 (Morning) · Water: 4 · Stone: 1 · Food: 0',
     );
@@ -98,6 +102,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
       resources: { water: 2, stone: 3, food: 5 },
     };
     delete (legacyV2Record as { dayCycle?: unknown }).dayCycle;
+    delete (legacyV2Record as { firstChapter?: unknown }).firstChapter;
     const v2Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -108,6 +113,24 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(migratedV2State.summary?.food).toBe(5);
     expect(migratedV2State.summary?.day).toBe(1);
     expect(migratedV2State.summary?.dayPhase).toBe('morning');
+    expect(migratedV2State.summary?.chapterMode).toBe('active');
+
+    // Schema v3 saves migrate cleanly during storage inspection preserving dayCycle and deriving chapterMode
+    const legacyV3Record = {
+      ...validRecord,
+      schemaVersion: 3,
+      resources: { water: 2, stone: 3, food: 5 },
+    };
+    delete (legacyV3Record as { firstChapter?: unknown }).firstChapter;
+    const v3Store: VillageSaveStore = {
+      isAvailable: () => true,
+      save: async () => ({ ok: true, value: undefined }),
+      loadRaw: async () => ({ ok: true, value: legacyV3Record }),
+    };
+    const migratedV3State = await inspectStoredVillageSave(v3Store, map);
+    expect(migratedV3State.availability).toBe('available');
+    expect(migratedV3State.summary?.food).toBe(5);
+    expect(migratedV3State.summary?.chapterMode).toBe('active');
 
     const invalidStore: VillageSaveStore = {
       isAvailable: () => true,

@@ -6,6 +6,7 @@ import {
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_WORK_CELL,
   DEFAULT_TICKS_PER_DAY,
+  FIRST_CHAPTER_STEP_ORDER,
 } from '../sim/waterGathering';
 import { MAX_ZOOM, MIN_ZOOM } from '../world/iso';
 import { DEFAULT_SELECTED_CELL } from '../world/sampleMap';
@@ -55,6 +56,21 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
     placementPreview: null,
     placedBuildings: [],
     lastPlacementFeedback: null,
+    firstChapter: {
+      mode: 'active',
+      villagerSelected: false,
+      completedOnDay: null,
+      activeStepId: FIRST_CHAPTER_STEP_ORDER[0],
+      completedCount: 0,
+      totalCount: FIRST_CHAPTER_STEP_ORDER.length,
+      steps: FIRST_CHAPTER_STEP_ORDER.map((id, idx) => ({
+        id,
+        completed: false,
+        status: idx === 0 ? ('active' as const) : ('upcoming' as const),
+        currentCount: 0,
+        targetCount: id === 'gather-stone' ? 3 : 1,
+      })),
+    },
     zoom: 0.75,
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,

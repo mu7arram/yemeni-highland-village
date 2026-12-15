@@ -986,13 +986,14 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 3,
+      schemaVersion: 4,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
       food: sourceSnap.foodCount,
       day: sourceSnap.day,
       dayPhase: sourceSnap.dayPhase,
+      chapterMode: 'active',
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
     });
@@ -1393,11 +1394,125 @@ describe('IsometricMapScene local save export and load integration', () => {
       schemaVersion: 2,
     };
     delete v2Save.dayCycle;
+    delete v2Save.firstChapter;
     const loadedV2 = scene.loadSave(v2Save);
     expect(loadedV2.ok).toBe(true);
     expect(loadedV2.message).toMatch(/migrated from save v2/i);
     expect(latest().day).toBe(1);
     expect(latest().dayPhase).toBe('morning');
     expect(latest().foodCount).toBe(4);
+  });
+
+  it('tracks guided chapter progression, skip/resume, full completion into sandbox, v4 save/load, and v3 migration in scene snapshots', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      ticksPerCell: 2,
+      workTicksRequired: 2,
+      stoneWorkTicksRequired: 2,
+      foodWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 2,
+      ticksPerDay: 140,
+    });
+    scene.create();
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Initial state starts on Step 1
+    expect(latest().firstChapter.mode).toBe('active');
+    expect(latest().firstChapter.activeStepId).toBe('select-villager');
+    expect(latest().firstChapter.completedCount).toBe(0);
+
+    // Selecting a villager advances to gather-water
+    scene.selectVillager('villager-1');
+    expect(latest().firstChapter.villagerSelected).toBe(true);
+    expect(latest().firstChapter.activeStepId).toBe('gather-water');
+    expect(latest().firstChapter.completedCount).toBe(1);
+
+    // Skip and save skipped preference, then restore via loadSave
+    scene.skipFirstChapter();
+    expect(latest().firstChapter.mode).toBe('skipped');
+    expect(latest().firstChapter.activeStepId).toBeNull();
+    const skippedSave = JSON.parse(
+      JSON.stringify(scene.exportSave('2026-12-15T01:10:00.000Z')),
+    ) as unknown;
+
+    // Resume back into active chapter
+    scene.resumeFirstChapter();
+    expect(latest().firstChapter.mode).toBe('active');
+    expect(latest().firstChapter.activeStepId).toBe('gather-water');
+
+    // Reloading skipped save restores skipped preference cleanly
+    const loadedSkipped = scene.loadSave(skippedSave);
+    expect(loadedSkipped.ok).toBe(true);
+    expect(loadedSkipped.message).toMatch(/Guide: Skipped/);
+    expect(latest().firstChapter.mode).toBe('skipped');
+
+    // Resume and play through all 7 goals
+    scene.resumeFirstChapter();
+    expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      while (
+        latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
+      ) {
+        scene.update(0, SIMULATION_TICK_MS);
+      }
+      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+      const targetStone = cycle + 1;
+      for (let i = 0; i < 80 && latest().stoneCount < targetStone; i += 1) {
+        scene.update(0, SIMULATION_TICK_MS);
+      }
+    }
+    expect(scene.assignTendPlotTask('villager-3').ok).toBe(true);
+    for (let i = 0; i < 100 && latest().foodCount < 4; i += 1) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+    expect(scene.stopTendPlotTask('villager-3').ok).toBe(true);
+
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(scene.confirmPlacement().ok).toBe(true);
+    while (
+      latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
+    ) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+    expect(
+      scene.assignConstructBuildingTask('villager-2', 'placeholder-building-1').ok,
+    ).toBe(true);
+    for (let i = 0; i < 80 && latest().completedBuildingCount < 1; i += 1) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+
+    // Still on Day 1: active step is daily-food-cycle
+    expect(latest().firstChapter.mode).toBe('active');
+    expect(latest().firstChapter.activeStepId).toBe('daily-food-cycle');
+
+    // Advance across Day 1 -> Day 2 boundary -> chapter completes on Day 2
+    while (latest().day < 2) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+    expect(latest().firstChapter.mode).toBe('completed');
+    expect(latest().firstChapter.completedOnDay).toBe(2);
+    expect(latest().firstChapter.completedCount).toBe(7);
+
+    // Export v4 completed save and verify legacy v3 migration in scene.loadSave
+    const completedV4Save = JSON.parse(
+      JSON.stringify(scene.exportSave('2026-12-15T01:20:00.000Z')),
+    ) as Record<string, unknown>;
+    const legacyV3Save: Record<string, unknown> = {
+      ...completedV4Save,
+      schemaVersion: 3,
+    };
+    delete legacyV3Save.firstChapter;
+
+    const loadedV3 = scene.loadSave(legacyV3Save);
+    expect(loadedV3.ok).toBe(true);
+    expect(loadedV3.message).toMatch(/Guide: Complete/);
+    expect(loadedV3.message).toMatch(/migrated from save v3/i);
+    expect(latest().firstChapter.mode).toBe('completed');
+
+    const loadedV4 = scene.loadSave(completedV4Save);
+    expect(loadedV4.ok).toBe(true);
+    expect(loadedV4.message).toMatch(/Guide: Complete/);
+    expect(latest().firstChapter.completedOnDay).toBe(2);
   });
 });
