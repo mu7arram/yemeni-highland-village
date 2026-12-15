@@ -32,6 +32,7 @@ export interface FirstChapterUiViewModel {
   readonly completedCount: number;
   readonly totalCount: number;
   readonly progressPercent: number;
+  readonly sitePhaseBadgeText: string;
   readonly headerBadgeTone: 'walkable' | 'warning' | 'blocked' | 'inactive';
   readonly headerBadgeIcon: '✓' | '▸' | '!' | '✕' | '○';
   readonly headerBadgeText: string;
@@ -59,11 +60,22 @@ const CHAPTER_MODE_LABELS: Record<FirstChapterMode, 'Active' | 'Skipped' | 'Comp
   completed: 'Complete',
 };
 
+const SITE_PHASE_BADGE_LABELS: Record<FirstChapterMode, string> = {
+  active: 'Cycle 1 · First village chapter',
+  skipped: 'Cycle 1 · Sandbox play',
+  completed: 'Cycle 1 · Chapter complete',
+};
+
 /** Formats a chapter mode into a concise label for summaries and save readouts. */
 export function formatChapterModeLabel(
   mode: FirstChapterMode,
 ): 'Active' | 'Skipped' | 'Complete' {
   return CHAPTER_MODE_LABELS[mode];
+}
+
+/** Formats the top-level site phase badge to reflect active chapter, skipped sandbox, or completion. */
+export function formatSitePhaseBadge(mode: FirstChapterMode): string {
+  return SITE_PHASE_BADGE_LABELS[mode];
 }
 
 function getStepInstruction(
@@ -384,6 +396,7 @@ export function deriveFirstChapterUiState(
       completedCount: chapter.completedCount,
       totalCount: chapter.totalCount,
       progressPercent: 100,
+      sitePhaseBadgeText: formatSitePhaseBadge('completed'),
       headerBadgeTone: 'walkable',
       headerBadgeIcon: '✓',
       headerBadgeText: 'Chapter complete · Sandbox play',
@@ -402,6 +415,7 @@ export function deriveFirstChapterUiState(
       completedCount: chapter.completedCount,
       totalCount: chapter.totalCount,
       progressPercent,
+      sitePhaseBadgeText: formatSitePhaseBadge('skipped'),
       headerBadgeTone: 'inactive',
       headerBadgeIcon: '○',
       headerBadgeText: 'Sandbox play (guide skipped)',
@@ -440,6 +454,7 @@ export function deriveFirstChapterUiState(
     completedCount: chapter.completedCount,
     totalCount: chapter.totalCount,
     progressPercent,
+    sitePhaseBadgeText: formatSitePhaseBadge('active'),
     headerBadgeTone,
     headerBadgeIcon,
     headerBadgeText,

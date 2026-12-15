@@ -123,6 +123,7 @@ describe('firstChapterUi helpers', () => {
 
     const initial = makeSnapshot();
     const initialUi = deriveFirstChapterUiState(initial);
+    expect(initialUi.sitePhaseBadgeText).toBe('Cycle 1 · First village chapter');
     expect(initialUi.headerBadgeText).toBe('Step 1 of 7');
     expect(initialUi.activeStep?.instruction).toMatch(/V or 1–3/);
     expect(initialUi.calloutTone).toBe('none');
@@ -193,9 +194,9 @@ describe('firstChapterUi helpers', () => {
 
     // Skipped and completed sandbox views
     const skipped = makeSnapshot({ firstChapter: makeChapterProgress(2, 'skipped') });
-    expect(deriveFirstChapterUiState(skipped).headerBadgeText).toBe(
-      'Sandbox play (guide skipped)',
-    );
+    const skippedUi = deriveFirstChapterUiState(skipped);
+    expect(skippedUi.sitePhaseBadgeText).toBe('Cycle 1 · Sandbox play');
+    expect(skippedUi.headerBadgeText).toBe('Sandbox play (guide skipped)');
     expect(describeInitialFirstChapterStatus(skipped)).toMatch(/skipped/i);
 
     const completed = makeSnapshot({
@@ -203,6 +204,7 @@ describe('firstChapterUi helpers', () => {
       firstChapter: makeChapterProgress(7, 'completed', 2),
     });
     const completedUi = deriveFirstChapterUiState(completed);
+    expect(completedUi.sitePhaseBadgeText).toBe('Cycle 1 · Chapter complete');
     expect(completedUi.headerBadgeText).toBe('Chapter complete · Sandbox play');
     expect(completedUi.summaryText).toMatch(/completed on Day 2/i);
   });

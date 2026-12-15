@@ -690,7 +690,7 @@ export default function App() {
           <span className="wordmark-mark" aria-hidden="true">Y</span>
           <span>Yemeni Highland Village</span>
         </a>
-        <span className="phase-badge">Cycle 1 · First village chapter</span>
+        <span className="phase-badge">{chapterUi.sitePhaseBadgeText}</span>
       </header>
 
       <main id="home" className="page-content">
