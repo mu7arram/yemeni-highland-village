@@ -103,6 +103,8 @@ export function createGame(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin: GridCell) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    skipFirstChapter: () => scene.skipFirstChapter(),
+    resumeFirstChapter: () => scene.resumeFirstChapter(),
     exportSave: (savedAt?: string) => scene.exportSave(savedAt),
     loadSave: (raw: unknown) => scene.loadSave(raw),
     destroy: () => {

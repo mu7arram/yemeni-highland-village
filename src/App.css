@@ -21,7 +21,7 @@ body {
 
 button, a { font: inherit; }
 a { color: inherit; }
-:is(a, button, [tabindex]):focus-visible {
+:is(a, button, summary, [tabindex]):focus-visible {
   outline: 3px solid #263a31;
   outline-offset: 3px;
   border-radius: 0.35rem;
@@ -223,6 +223,203 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   display: grid;
   gap: 0.9rem;
   margin-block-start: 0.95rem;
+}
+
+.chapter-panel {
+  display: grid;
+  gap: 0.65rem;
+  padding: 0.85rem 0.95rem;
+  border: 1px solid #b5aa95;
+  border-radius: 0.75rem;
+  background: #f5f0e4;
+}
+
+.chapter-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+
+.chapter-identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chapter-active-goal {
+  display: grid;
+  gap: 0.4rem;
+  padding: 0.65rem 0.75rem;
+  border: 1.5px solid #263a31;
+  border-radius: 0.6rem;
+  background: #fbf9f3;
+}
+
+.chapter-active-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+}
+
+.chapter-active-title {
+  color: #263a31;
+  font-size: 0.92rem;
+  font-weight: 700;
+}
+
+.chapter-active-progress {
+  color: #3d4d44;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-instruction {
+  margin: 0;
+  color: #3d4d44;
+  font-size: 0.84rem;
+  line-height: 1.45;
+}
+
+.chapter-callout {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-inline-start: 3px solid #2c6e63;
+  border-radius: 0.35rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.chapter-callout-in-progress {
+  border-inline-start-color: #2c6e63;
+  background: #e6ede7;
+  color: #1f332a;
+}
+
+.chapter-callout-blocked {
+  border-inline-start-color: #8c5a2b;
+  background: #f7ecda;
+  color: #5b330d;
+}
+
+.chapter-callout-failure {
+  border-inline-start-color: #7d2316;
+  background: #f6e7e3;
+  color: #5c190f;
+}
+
+.chapter-steps {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chapter-step {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.35rem 0.75rem;
+  padding: 0.4rem 0.65rem;
+  border: 1px solid #c7bba5;
+  border-radius: 0.5rem;
+  background: #fbf9f3;
+  font-size: 0.81rem;
+  line-height: 1.35;
+}
+
+.chapter-step-completed {
+  border-color: #93b09c;
+  background: #e6ede7;
+  color: #1f332a;
+}
+
+.chapter-step-active {
+  border: 1.5px solid #263a31;
+  background: #fbf9f3;
+  color: #263a31;
+  font-weight: 700;
+}
+
+.chapter-step-upcoming {
+  color: #455048;
+}
+
+.chapter-step-name {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.25rem;
+}
+
+.chapter-step-progress {
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.chapter-summary {
+  margin: 0;
+  color: #3d4d44;
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.chapter-recap {
+  display: grid;
+  gap: 0.45rem;
+}
+
+.chapter-recap-summary {
+  display: inline-flex;
+  align-items: center;
+  min-block-size: 2.75rem;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #b5aa95;
+  border-radius: 0.5rem;
+  background: #fbf9f3;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.chapter-feedback {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-inline-start: 3px solid #2c6e63;
+  border-radius: 0.35rem;
+  background: #fbf9f3;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.chapter-feedback-completed {
+  border-inline-start-color: #2c6e63;
+  background: #e6ede7;
+  color: #1f332a;
+}
+
+.chapter-feedback-blocked {
+  border-inline-start-color: #8c5a2b;
+  background: #f7ecda;
+  color: #5b330d;
+}
+
+.chapter-feedback-failure {
+  border-inline-start-color: #7d2316;
+  background: #f6e7e3;
+  color: #5c190f;
 }
 
 .rhythm-panel {

@@ -69,6 +69,27 @@ import {
   type DayCycleState,
   type DayPhase,
 } from './dayCycle';
+import {
+  FIRST_CHAPTER_COMPLETED_BUILDING_TARGET,
+  FIRST_CHAPTER_FOOD_HARVEST_TARGET,
+  FIRST_CHAPTER_PLACED_BUILDING_TARGET,
+  FIRST_CHAPTER_STEP_ORDER,
+  FIRST_CHAPTER_STONE_TARGET,
+  FIRST_CHAPTER_WATER_TARGET,
+  areAllFirstChapterStepsCompleted,
+  createInitialFirstChapterState,
+  deriveFirstChapterProgress,
+  deriveMigratedFirstChapterState,
+  evaluateFirstChapterStepCompletion,
+  hasObservedVillagerInteraction,
+  syncFirstChapterState,
+  type FirstChapterMode,
+  type FirstChapterProgressSummary,
+  type FirstChapterState,
+  type FirstChapterStepId,
+  type FirstChapterStepProgress,
+  type FirstChapterStepStatus,
+} from './firstChapter';
 
 export {
   CONSTRUCTION_STONE_COST,
@@ -81,20 +102,39 @@ export {
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
   DEFAULT_TICKS_PER_DAY,
+  FIRST_CHAPTER_COMPLETED_BUILDING_TARGET,
+  FIRST_CHAPTER_FOOD_HARVEST_TARGET,
+  FIRST_CHAPTER_PLACED_BUILDING_TARGET,
+  FIRST_CHAPTER_STEP_ORDER,
+  FIRST_CHAPTER_STONE_TARGET,
+  FIRST_CHAPTER_WATER_TARGET,
   FOOD_PLOT_MIGRATION_CANDIDATES,
   FOOD_PLOT_PROP_ID,
   MIN_TICKS_PER_DAY,
   STONE_PROP_ID,
+  areAllFirstChapterStepsCompleted,
+  createInitialFirstChapterState,
+  deriveFirstChapterProgress,
+  deriveMigratedFirstChapterState,
+  evaluateFirstChapterStepCompletion,
   findFoodPlotProp,
   findStoneProp,
   getDailyFoodRequirement,
   getDayPhaseForTick,
   getDayProgress,
+  hasObservedVillagerInteraction,
   isFoodPlotAdjacentWorkCell,
   isStoneAdjacentWorkCell,
+  syncFirstChapterState,
   type DailyFoodUpkeepReport,
   type DayCycleState,
   type DayPhase,
+  type FirstChapterMode,
+  type FirstChapterProgressSummary,
+  type FirstChapterState,
+  type FirstChapterStepId,
+  type FirstChapterStepProgress,
+  type FirstChapterStepStatus,
   type FoodPlotPlacementCandidate,
 };
 
@@ -253,6 +293,7 @@ export interface VillageSimulationState {
   readonly constructionWorkTicksRequired: number;
   readonly dayCycle: DayCycleState;
   readonly buildingPlacement: BuildingPlacementState;
+  readonly firstChapter: FirstChapterState;
 }
 
 export interface CreateVillageVillagerOptions {
@@ -284,6 +325,7 @@ export interface CreateVillageSimulationOptions {
   readonly constructionWorkTicksRequired?: number;
   readonly ticksPerDay?: number;
   readonly foodPerVillagerPerDay?: number;
+  readonly initialChapterMode?: 'active' | 'skipped';
 }
 
 export type TaskAssignmentFailureReason =
@@ -1088,7 +1130,77 @@ export function createVillageSimulation(
     constructionWorkTicksRequired,
     dayCycle,
     buildingPlacement: createInitialBuildingPlacementState(),
+    firstChapter: createInitialFirstChapterState({
+      mode: options.initialChapterMode,
+    }),
   };
+}
+
+function withSyncedFirstChapter(
+  state: VillageSimulationState,
+): VillageSimulationState {
+  const syncedChapter = syncFirstChapterState(state);
+  if (syncedChapter === state.firstChapter) {
+    return state;
+  }
+  return {
+    ...state,
+    firstChapter: syncedChapter,
+  };
+}
+
+/** Records explicit player selection of a villager for the guided first chapter. */
+export function recordFirstChapterVillagerSelection(
+  state: VillageSimulationState,
+  villagerId: string,
+): VillageSimulationState {
+  if (!getVillagerById(state, villagerId)) {
+    return state;
+  }
+  if (state.firstChapter.villagerSelected) {
+    return withSyncedFirstChapter(state);
+  }
+  return withSyncedFirstChapter({
+    ...state,
+    firstChapter: {
+      ...state.firstChapter,
+      villagerSelected: true,
+    },
+  });
+}
+
+/** Skips an active guided first chapter into free sandbox play without altering village state. */
+export function skipFirstChapter(
+  state: VillageSimulationState,
+): VillageSimulationState {
+  if (state.firstChapter.mode !== 'active') {
+    return state;
+  }
+  return {
+    ...state,
+    firstChapter: {
+      ...state.firstChapter,
+      mode: 'skipped',
+      completedOnDay: null,
+    },
+  };
+}
+
+/** Resumes a skipped guided first chapter, completing immediately if all goals are already met. */
+export function resumeFirstChapter(
+  state: VillageSimulationState,
+): VillageSimulationState {
+  if (state.firstChapter.mode !== 'skipped') {
+    return state;
+  }
+  return withSyncedFirstChapter({
+    ...state,
+    firstChapter: {
+      ...state.firstChapter,
+      mode: 'active',
+      completedOnDay: null,
+    },
+  });
 }
 
 /** Looks up a placed building or unfinished construction site by id. */
@@ -1154,14 +1266,14 @@ export function placeVillageBuildingAt(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       resources: {
         ...state.resources,
         stone: state.resources.stone - result.stoneDeducted,
       },
       buildingPlacement: result.placementState,
-    },
+    }),
     building: result.building,
     evaluation: result.evaluation,
     message: result.message,
@@ -1186,14 +1298,14 @@ export function confirmVillageBuildingPlacement(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       resources: {
         ...state.resources,
         stone: state.resources.stone - result.stoneDeducted,
       },
       buildingPlacement: result.placementState,
-    },
+    }),
     building: result.building,
     evaluation: result.evaluation,
     message: result.message,
@@ -1650,10 +1762,10 @@ export function assignGatherWaterTask(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       villagers: nextVillagers,
-    },
+    }),
   };
 }
 
@@ -1925,10 +2037,10 @@ export function assignGatherStoneTask(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       villagers: nextVillagers,
-    },
+    }),
   };
 }
 
@@ -2054,10 +2166,10 @@ export function assignTendPlotTask(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       villagers: nextVillagers,
-    },
+    }),
   };
 }
 
@@ -2093,10 +2205,10 @@ export function stopTendPlotTask(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       villagers: nextVillagers,
-    },
+    }),
   };
 }
 
@@ -2277,10 +2389,10 @@ export function assignConstructBuildingTask(
 
   return {
     ok: true,
-    state: {
+    state: withSyncedFirstChapter({
       ...state,
       villagers: nextVillagers,
-    },
+    }),
   };
 }
 
@@ -2828,7 +2940,7 @@ export function advanceVillageTick(
     completedFoodThisTick > 0 ||
     dayStep.remainingFood !== state.resources.food;
 
-  return {
+  return withSyncedFirstChapter({
     ...state,
     villagers: nextVillagers,
     resources: hasResourceChange
@@ -2850,7 +2962,7 @@ export function advanceVillageTick(
             ...state.buildingPlacement,
             placedBuildings: nextPlacedBuildings,
           },
-  };
+  });
 }
 
 /** Advances the village simulation by a non-negative integer number of fixed ticks. */

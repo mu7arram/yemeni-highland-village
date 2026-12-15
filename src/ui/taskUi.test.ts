@@ -196,6 +196,8 @@ function createSceneController(
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
+    skipFirstChapter: () => scene.skipFirstChapter(),
+    resumeFirstChapter: () => scene.resumeFirstChapter(),
     exportSave: (savedAt) => scene.exportSave(savedAt),
     loadSave: (raw) => scene.loadSave(raw),
     destroy: () => {},
@@ -567,11 +569,18 @@ describe('villager stone and water task UI integration', () => {
     expect(beforeSwitch.constructionSites[0].workTicksCompleted).toBe(5);
     const switchToPlot = handleTaskKeyboardCommand('f', false, controller);
     expect(switchToPlot.handled).toBe(true);
+    expect(switchToPlot.failed).toBe(false);
     expect(switchToPlot.announcement).toMatch(/construction progress preserved/i);
     const afterSwitch = latest();
     expect(describeTaskTransition(beforeSwitch, afterSwitch)).toMatch(
       /growing plot to tend food.*progress is preserved/i,
     );
     expect(afterSwitch.constructionSites[0].workTicksCompleted).toBe(5);
+
+    // Assigning an already-occupied plot spot reports failed: true cleanly
+    controller.selectVillager('villager-1');
+    const failedPlot = handleTaskKeyboardCommand('f', false, controller);
+    expect(failedPlot.handled).toBe(true);
+    expect(failedPlot.failed).toBe(true);
   });
 });

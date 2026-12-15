@@ -36,16 +36,21 @@ import {
   DEFAULT_FOOD_WORK_CELL,
   FOOD_PLOT_MIGRATION_CANDIDATES,
   MIN_TICKS_PER_DAY,
+  areAllFirstChapterStepsCompleted,
   createVillageSimulation,
+  deriveMigratedFirstChapterState,
   findFoodPlotProp,
   getDailyFoodRequirement,
   getDayPhaseForTick,
+  hasObservedVillagerInteraction,
   isFoodPlotAdjacentWorkCell,
   type ConstructBuildingTask,
   type CreateVillageSimulationOptions,
   type DailyFoodUpkeepReport,
   type DayCycleState,
   type DayPhase,
+  type FirstChapterMode,
+  type FirstChapterState,
   type FoodPlotPlacementCandidate,
   type GatherStoneTask,
   type GatherWaterTask,
@@ -59,7 +64,7 @@ import {
   type WorkConnector,
 } from './waterGathering';
 
-export const VILLAGE_SAVE_SCHEMA_VERSION = 3 as const;
+export const VILLAGE_SAVE_SCHEMA_VERSION = 4 as const;
 
 export const VILLAGE_SAVE_MAP_ID = 'sample-highland-village-16x16' as const;
 
@@ -225,6 +230,12 @@ export interface SavedDayCycleState {
   readonly lastUpkeep: SavedDailyFoodUpkeepReport | null;
 }
 
+export interface SavedFirstChapterState {
+  readonly mode: FirstChapterMode;
+  readonly villagerSelected: boolean;
+  readonly completedOnDay: number | null;
+}
+
 export interface VillageSaveV2 {
   readonly schemaVersion: 2;
   readonly savedAt: string;
@@ -242,7 +253,7 @@ export interface VillageSaveV2 {
 }
 
 export interface VillageSaveV3 {
-  readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
+  readonly schemaVersion: 3;
   readonly savedAt: string;
   readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
   readonly mapSize: MapSize;
@@ -258,7 +269,25 @@ export interface VillageSaveV3 {
   readonly villagers: readonly SavedVillagerState[];
 }
 
-export type VillageSave = VillageSaveV3;
+export interface VillageSaveV4 {
+  readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
+  readonly savedAt: string;
+  readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
+  readonly mapSize: MapSize;
+  readonly resources: VillageResources;
+  readonly completedWaterTasks: number;
+  readonly completedStoneTasks: number;
+  readonly completedFoodTasks: number;
+  readonly completedBuildings: number;
+  readonly nextBuildingNumber: number;
+  readonly foodPlot?: SavedFoodPlotPlacement;
+  readonly dayCycle: SavedDayCycleState;
+  readonly firstChapter: SavedFirstChapterState;
+  readonly placedBuildings: readonly SavedPlacedBuilding[];
+  readonly villagers: readonly SavedVillagerState[];
+}
+
+export type VillageSave = VillageSaveV4;
 
 export interface VillageSaveSummary {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
@@ -268,6 +297,7 @@ export interface VillageSaveSummary {
   readonly food: number;
   readonly day: number;
   readonly dayPhase: DayPhase;
+  readonly chapterMode: FirstChapterMode;
   readonly unfinishedSiteCount: number;
   readonly completedBuildingCount: number;
 }
@@ -280,6 +310,7 @@ export type SaveValidationIssueCode =
   | 'invalid-resources'
   | 'invalid-counters'
   | 'invalid-day-cycle'
+  | 'invalid-chapter'
   | 'invalid-buildings'
   | 'invalid-villagers'
   | 'inconsistent-state';
@@ -287,9 +318,9 @@ export type SaveValidationIssueCode =
 export type VillageSaveParseResult =
   | {
       readonly ok: true;
-      readonly save: VillageSaveV3;
+      readonly save: VillageSaveV4;
       readonly state: VillageSimulationState;
-      readonly migratedFromVersion: 1 | 2 | null;
+      readonly migratedFromVersion: 1 | 2 | 3 | null;
     }
   | {
       readonly ok: false;
@@ -474,7 +505,7 @@ export function serializeVillageSimulation(
   map: SampleMap,
   state: VillageSimulationState,
   savedAt = new Date().toISOString(),
-): VillageSaveV3 {
+): VillageSaveV4 {
   const defaultPlotProp = findFoodPlotProp(map, state.foodPlotPropId);
   const defaultPlotCell = defaultPlotProp
     ? { col: defaultPlotProp.footprint.col, row: defaultPlotProp.footprint.row }
@@ -517,6 +548,11 @@ export function serializeVillageSimulation(
         ? { ...state.dayCycle.lastUpkeep }
         : null,
     },
+    firstChapter: {
+      mode: state.firstChapter.mode,
+      villagerSelected: state.firstChapter.villagerSelected,
+      completedOnDay: state.firstChapter.completedOnDay,
+    },
     placedBuildings: state.buildingPlacement.placedBuildings.map((building) => ({
       id: building.id,
       kind: building.kind,
@@ -546,7 +582,7 @@ export function serializeVillageSimulation(
 }
 
 /** Summarizes a validated save record for UI availability and confirmation displays. */
-export function summarizeVillageSave(save: VillageSaveV3): VillageSaveSummary {
+export function summarizeVillageSave(save: VillageSaveV4): VillageSaveSummary {
   let unfinishedSiteCount = 0;
   let completedBuildingCount = 0;
 
@@ -566,13 +602,14 @@ export function summarizeVillageSave(save: VillageSaveV3): VillageSaveSummary {
     food: save.resources.food,
     day: save.dayCycle.day,
     dayPhase: getDayPhaseForTick(save.dayCycle.tickInDay, save.dayCycle.ticksPerDay),
+    chapterMode: save.firstChapter.mode,
     unfinishedSiteCount,
     completedBuildingCount,
   };
 }
 
 /**
- * Validates an untrusted save payload against schema v3 (or migrates schema v1/v2)
+ * Validates an untrusted save payload against schema v4 (or migrates schema v1/v2/v3)
  * and map invariants before hydrating state.
  */
 export function validateAndHydrateVillageSave(
@@ -590,6 +627,7 @@ export function validateAndHydrateVillageSave(
   if (
     raw.schemaVersion !== 1 &&
     raw.schemaVersion !== 2 &&
+    raw.schemaVersion !== 3 &&
     raw.schemaVersion !== VILLAGE_SAVE_SCHEMA_VERSION
   ) {
     const versionDetail =
@@ -601,7 +639,7 @@ export function validateAndHydrateVillageSave(
       `Saved village data uses an unsupported save format${versionDetail}. Your current session was left unchanged.`,
     );
   }
-  const sourceVersion: 1 | 2 | 3 = raw.schemaVersion;
+  const sourceVersion: 1 | 2 | 3 | 4 = raw.schemaVersion;
 
   if (raw.mapId !== VILLAGE_SAVE_MAP_ID || !isPlainObject(raw.mapSize)) {
     return fail(
@@ -1914,7 +1952,7 @@ export function validateAndHydrateVillageSave(
     };
   });
 
-  const state: VillageSimulationState = {
+  const stateBase = {
     ...baseline,
     foodPlotCell: cloneCell(resolvedFoodPlotCell),
     foodWorkCell: cloneCell(resolvedFoodWorkCell),
@@ -1932,11 +1970,127 @@ export function validateAndHydrateVillageSave(
     },
   };
 
+  let hydratedFirstChapter: FirstChapterState;
+  if (sourceVersion < 4) {
+    if (raw.firstChapter !== undefined) {
+      return fail(
+        'invalid-chapter',
+        `Saved village chapter progress is invalid for save version ${sourceVersion}. Your current session was left unchanged.`,
+      );
+    }
+    hydratedFirstChapter = deriveMigratedFirstChapterState(stateBase);
+  } else {
+    if (!isPlainObject(raw.firstChapter)) {
+      return fail(
+        'invalid-chapter',
+        'Saved village chapter progress is missing or malformed. Your current session was left unchanged.',
+      );
+    }
+    const rawChapter = raw.firstChapter;
+    if (
+      rawChapter.mode !== 'active' &&
+      rawChapter.mode !== 'skipped' &&
+      rawChapter.mode !== 'completed'
+    ) {
+      return fail(
+        'invalid-chapter',
+        'Saved village chapter mode is invalid. Your current session was left unchanged.',
+      );
+    }
+    if (typeof rawChapter.villagerSelected !== 'boolean') {
+      return fail(
+        'invalid-chapter',
+        'Saved village chapter villager-selection flag is invalid. Your current session was left unchanged.',
+      );
+    }
+
+    const mode: FirstChapterMode = rawChapter.mode;
+    const villagerSelected = rawChapter.villagerSelected;
+    let completedOnDay: number | null = null;
+
+    if (mode === 'completed') {
+      if (
+        !isPositiveInt(rawChapter.completedOnDay) ||
+        rawChapter.completedOnDay < 2 ||
+        rawChapter.completedOnDay > hydratedDayCycle.day
+      ) {
+        return fail(
+          'invalid-chapter',
+          'Saved village chapter completion day is invalid. Your current session was left unchanged.',
+        );
+      }
+      if (!villagerSelected) {
+        return fail(
+          'invalid-chapter',
+          'Saved completed chapter must record villager selection. Your current session was left unchanged.',
+        );
+      }
+      if (
+        completedWaterTasks < 1 ||
+        completedFoodTasks < 1 ||
+        placedBuildings.length < 1 ||
+        completedBuildings < 1
+      ) {
+        return fail(
+          'invalid-chapter',
+          'Saved completed chapter is inconsistent with village task or building counts. Your current session was left unchanged.',
+        );
+      }
+      if (
+        rawChapter.completedOnDay === hydratedDayCycle.day &&
+        (hydratedDayCycle.lastUpkeep === null || hydratedDayCycle.lastUpkeep.shortage > 0)
+      ) {
+        return fail(
+          'invalid-chapter',
+          'Saved completed chapter day conflicts with daily food upkeep status. Your current session was left unchanged.',
+        );
+      }
+      completedOnDay = normalizeZero(rawChapter.completedOnDay);
+    } else {
+      if (rawChapter.completedOnDay !== null) {
+        return fail(
+          'invalid-chapter',
+          'Saved uncompleted chapter cannot specify a completion day. Your current session was left unchanged.',
+        );
+      }
+    }
+
+    const candidateChapter: FirstChapterState = {
+      mode,
+      villagerSelected,
+      completedOnDay,
+    };
+    const candidateState: VillageSimulationState = {
+      ...stateBase,
+      firstChapter: candidateChapter,
+    };
+
+    if (!villagerSelected && hasObservedVillagerInteraction(candidateState)) {
+      return fail(
+        'invalid-chapter',
+        'Saved village chapter villager-selection flag conflicts with recorded task or building progress. Your current session was left unchanged.',
+      );
+    }
+    if (mode === 'active' && areAllFirstChapterStepsCompleted(candidateState)) {
+      return fail(
+        'invalid-chapter',
+        'Saved active chapter already satisfies all chapter goals without being marked complete. Your current session was left unchanged.',
+      );
+    }
+
+    hydratedFirstChapter = candidateChapter;
+  }
+
+  const state: VillageSimulationState = {
+    ...stateBase,
+    firstChapter: hydratedFirstChapter,
+  };
+
   const isDefaultResolvedFoodPlot =
     cellsEqual(resolvedFoodPlotCell, baseline.foodPlotCell) &&
     cellsEqual(resolvedFoodWorkCell, baseline.foodWorkCell);
 
-  const canonicalSave: VillageSaveV3 = {
+  const canonicalSave: VillageSaveV4 = {
     schemaVersion: VILLAGE_SAVE_SCHEMA_VERSION,
     savedAt,
     mapId: VILLAGE_SAVE_MAP_ID,
@@ -1965,6 +2119,11 @@ export function validateAndHydrateVillageSave(
       lastUpkeep: hydratedDayCycle.lastUpkeep
         ? { ...hydratedDayCycle.lastUpkeep }
         : null,
+    },
+    firstChapter: {
+      mode: hydratedFirstChapter.mode,
+      villagerSelected: hydratedFirstChapter.villagerSelected,
+      completedOnDay: hydratedFirstChapter.completedOnDay,
     },
     placedBuildings: savedPlacedBuildings,
     villagers: savedVillagers,

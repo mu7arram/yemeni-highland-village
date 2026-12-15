@@ -4,6 +4,7 @@ import type {
 } from '../sim/buildingPlacement';
 import type { BuildingConstructionStatus } from '../sim/construction';
 import type { DailyFoodUpkeepReport, DayPhase } from '../sim/dayCycle';
+import type { FirstChapterProgressSummary } from '../sim/firstChapter';
 import type { VillageSave, VillageSaveSummary } from '../sim/villageSave';
 import type { VillagerActivity } from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
@@ -119,6 +120,7 @@ export interface MapSnapshot {
   readonly placementPreview: PlacementPreviewSnapshot | null;
   readonly placedBuildings: readonly PlacedBuilding[];
   readonly lastPlacementFeedback: PlacementFeedbackSnapshot | null;
+  readonly firstChapter: FirstChapterProgressSummary;
   readonly zoom: number;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -148,6 +150,8 @@ export interface MapController {
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;
   confirmPlacement(): PlacementCommandResult;
+  skipFirstChapter(): void;
+  resumeFirstChapter(): void;
   exportSave(savedAt?: string): VillageSave;
   loadSave(raw: unknown): LoadSaveCommandResult;
   destroy(): void;
