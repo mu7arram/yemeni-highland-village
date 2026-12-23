@@ -8,7 +8,7 @@ There is no production asset pipeline or generation API configured. Under `D-009
 
 - Unreviewed candidates, review pages, and cleanup derivatives live only in ignored `art-workbench/` and must never be imported by `src/` or bundled into `dist/`.
 - Image generation is kept separate from coding-model selection and browser runtime code; any future generation CLI/script runs outside the browser using ignored local credentials, never `VITE_*` variables.
-- The final runtime asset directory (for approved exports, distinct from master source files) will be selected before promoting the first approved asset.
+- Approved runtime exports live in `public/assets/village/` as display-scaled RGBA WebP files (`256×256`–`1024×1024`), keeping untouched `2048×2048` master sources and cleaned intermediates separate in ignored `art-workbench/`.
 
 ## Early prompting and conservative intake-cleanup rule
 

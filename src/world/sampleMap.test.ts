@@ -77,7 +77,7 @@ describe('16x16 sample highland map', () => {
     expect(describeCell(map, { col: 16, row: 15 })).toBeNull();
   });
 
-  it('includes one neutral geometric growing-plot placeholder on lower terraced farmland with a walkable work spot', () => {
+  it('includes illustrated stone houses and growing plot without placeholder labels while preserving landmark placeholders', () => {
     const map = createSampleMap();
     const plotInspection = describeCell(map, { col: 5, row: 13 });
     expect(plotInspection).not.toBeNull();
@@ -87,11 +87,17 @@ describe('16x16 sample highland map', () => {
     expect(plotInspection?.prop).toEqual({
       id: 'growing-plot',
       kind: 'growing-plot',
-      label: 'Growing Plot (Placeholder)',
+      label: 'Growing Plot',
       footprint: { col: 5, row: 13, cols: 1, rows: 1 },
       blocksMovement: true,
       visualHeight: 10,
     });
+
+    expect(describeCell(map, { col: 2, row: 5 })?.prop?.label).toBe('Stone House');
+    expect(describeCell(map, { col: 11, row: 5 })?.prop?.label).toBe('Stone House');
+    expect(describeCell(map, { col: 6, row: 6 })?.prop?.label).toContain('(Placeholder)');
+    expect(describeCell(map, { col: 3, row: 9 })?.prop?.label).toContain('(Placeholder)');
+    expect(describeCell(map, { col: 14, row: 1 })?.prop?.label).toContain('(Placeholder)');
 
     const workCell = getCellAt(map, { col: 6, row: 13 });
     expect(workCell?.terrain).toBe('terrace-soil');

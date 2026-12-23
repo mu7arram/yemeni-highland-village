@@ -2,7 +2,7 @@
 
 ## Status
 
-Initial brief only. No production assets have been approved or generated.
+The first approved village art set (Set 01: three villagers, completed `2×2` highland dwelling, unfinished construction stage, and `1×1` cultivated plot) is exported to `public/assets/village/*.webp` and cataloged in `docs/ASSET_MANIFEST.md` and `docs/ASSET_CREDITS.md`. Remaining terrain tiles, walls, and landmark props still use geometric placeholders.
 
 ## Fixed direction
 

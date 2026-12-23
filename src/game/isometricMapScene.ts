@@ -98,6 +98,15 @@ import {
   type DragState,
   type PinchState,
 } from './pointerInput';
+import {
+  VILLAGE_ASSET_BY_KEY,
+  VILLAGE_ASSET_SPECS,
+  getBuildingAssetSpec,
+  getVillagerAssetKey,
+  resolveVillageAssetUrl,
+  shouldFlipVillagerSprite,
+  type VillageAssetKey,
+} from './villageAssets';
 
 export const DAY_PHASE_LIGHTING: Record<
   DayPhase,
@@ -198,10 +207,14 @@ export class IsometricMapScene extends Phaser.Scene {
   private simulation: VillageSimulationState;
   private tickAccumulatorMs = 0;
   private readonly villagerGraphics = new Map<string, Phaser.GameObjects.Graphics>();
+  private readonly villagerSprites = new Map<string, Phaser.GameObjects.Image>();
   private readonly renderedVillagerKeys = new Map<string, string>();
   private readonly placedBuildingGraphics = new Map<string, Phaser.GameObjects.Graphics>();
+  private readonly placedBuildingSprites = new Map<string, Phaser.GameObjects.Image>();
   private readonly renderedBuildingKeys = new Map<string, string>();
+  private readonly propSprites: Phaser.GameObjects.Image[] = [];
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
+  private foodPlotSprite: Phaser.GameObjects.Image | null = null;
   private renderedFoodPlotKey: string | null = null;
   private placementFeedbackSeq = 0;
   private lastPlacementFeedback: PlacementFeedbackSnapshot | null = null;
@@ -230,16 +243,29 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
+  preload(): void {
+    if (typeof this.load?.image !== 'function') {
+      return;
+    }
+    for (const spec of VILLAGE_ASSET_SPECS) {
+      this.load.image(spec.key, resolveVillageAssetUrl(spec.path));
+    }
+  }
+
   create(): void {
     this.sceneReady = true;
     this.simulation = createVillageSimulation(this.map, this.simulationOptions);
     this.selectedVillagerId = null;
     this.tickAccumulatorMs = 0;
     this.villagerGraphics.clear();
+    this.villagerSprites.clear();
     this.renderedVillagerKeys.clear();
     this.placedBuildingGraphics.clear();
+    this.placedBuildingSprites.clear();
     this.renderedBuildingKeys.clear();
+    this.propSprites.length = 0;
     this.foodPlotGraphics = null;
+    this.foodPlotSprite = null;
     this.renderedFoodPlotKey = null;
     this.daylightOverlayGraphics = null;
     this.renderedDayPhase = null;
@@ -838,11 +864,26 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.destroy();
     }
     this.placedBuildingGraphics.clear();
+    for (const sprite of this.placedBuildingSprites.values()) {
+      sprite.destroy();
+    }
+    this.placedBuildingSprites.clear();
     this.renderedBuildingKeys.clear();
+    if (this.foodPlotSprite) {
+      this.foodPlotSprite.destroy();
+      this.foodPlotSprite = null;
+    }
+    this.renderedFoodPlotKey = null;
     this.syncFoodPlotVisual();
     this.syncPlacedBuildingVisuals();
 
     const activeVillagerIds = new Set(this.simulation.villagers.map((entry) => entry.id));
+    for (const [id, sprite] of this.villagerSprites.entries()) {
+      if (!activeVillagerIds.has(id)) {
+        sprite.destroy();
+        this.villagerSprites.delete(id);
+      }
+    }
     for (const [id, graphics] of this.villagerGraphics.entries()) {
       if (!activeVillagerIds.has(id)) {
         graphics.destroy();
@@ -850,6 +891,7 @@ export class IsometricMapScene extends Phaser.Scene {
       }
     }
     for (const entry of this.simulation.villagers) {
+      this.ensureVillagerSprite(entry.id);
       if (!this.villagerGraphics.has(entry.id)) {
         const graphics = this.add.graphics();
         graphics.setName(`villager-visual-${entry.id}`);
@@ -882,11 +924,27 @@ export class IsometricMapScene extends Phaser.Scene {
     this.activePointers.clear();
     this.dragState = null;
     this.pinchState = null;
+    for (const sprite of this.villagerSprites.values()) {
+      sprite.destroy();
+    }
+    this.villagerSprites.clear();
     this.villagerGraphics.clear();
     this.renderedVillagerKeys.clear();
+    for (const sprite of this.placedBuildingSprites.values()) {
+      sprite.destroy();
+    }
+    this.placedBuildingSprites.clear();
     this.placedBuildingGraphics.clear();
     this.renderedBuildingKeys.clear();
+    for (const sprite of this.propSprites) {
+      sprite.destroy();
+    }
+    this.propSprites.length = 0;
     this.foodPlotGraphics = null;
+    if (this.foodPlotSprite) {
+      this.foodPlotSprite.destroy();
+      this.foodPlotSprite = null;
+    }
     this.renderedFoodPlotKey = null;
     this.daylightOverlayGraphics = null;
     this.renderedDayPhase = null;
@@ -898,8 +956,31 @@ export class IsometricMapScene extends Phaser.Scene {
     this.tickAccumulatorMs = 0;
   }
 
+  private hasLoadedTexture(key: VillageAssetKey): boolean {
+    return typeof this.textures?.exists === 'function' && this.textures.exists(key);
+  }
+
+  private ensureVillagerSprite(villagerId: string): Phaser.GameObjects.Image | null {
+    const existing = this.villagerSprites.get(villagerId);
+    if (existing) {
+      return existing;
+    }
+    const assetKey = getVillagerAssetKey(villagerId);
+    if (!assetKey || !this.hasLoadedTexture(assetKey) || typeof this.add?.image !== 'function') {
+      return null;
+    }
+    const spec = VILLAGE_ASSET_BY_KEY[assetKey];
+    const sprite = this.add.image(0, 0, spec.key);
+    sprite.setName(`villager-sprite-${villagerId}`);
+    sprite.setOrigin(spec.originX, spec.originY);
+    sprite.setDisplaySize(spec.displayWidth, spec.displayHeight);
+    this.villagerSprites.set(villagerId, sprite);
+    return sprite;
+  }
+
   private createVillagerVisuals(): void {
     for (const entry of this.simulation.villagers) {
+      this.ensureVillagerSprite(entry.id);
       const graphics = this.add.graphics();
       graphics.setName(`villager-visual-${entry.id}`);
       this.villagerGraphics.set(entry.id, graphics);
@@ -913,8 +994,16 @@ export class IsometricMapScene extends Phaser.Scene {
       if (!graphics) continue;
 
       const worldPos = gridToWorld(entry.villager.position);
+      const depth = getDepthKey(worldPos, 2);
       graphics.setPosition(worldPos.x, worldPos.y);
-      graphics.setDepth(getDepthKey(worldPos, 2));
+      graphics.setDepth(depth);
+
+      const sprite = this.villagerSprites.get(entry.id);
+      if (sprite) {
+        sprite.setPosition(worldPos.x, worldPos.y);
+        sprite.setDepth(depth);
+        sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
+      }
 
       const isSelected = this.selectedVillagerId === entry.id;
       const progress = getTaskProgress(
@@ -922,19 +1011,101 @@ export class IsometricMapScene extends Phaser.Scene {
         this.simulation.buildingPlacement.placedBuildings,
       );
       const progressBucket = Math.floor(progress * 20);
-      const visualKey = `${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
+      const hasSprite = sprite !== undefined;
+      const visualKey = `${hasSprite}|${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
 
       if (this.renderedVillagerKeys.get(entry.id) !== visualKey) {
         this.renderedVillagerKeys.set(entry.id, visualKey);
-        this.drawVillagerPlaceholder(
-          graphics,
-          entry.id,
-          entry.villager.facing,
-          isSelected,
-          entry.activity,
-          progress,
-        );
+        if (hasSprite) {
+          graphics.clear();
+          this.drawVillagerHudCues(
+            graphics,
+            entry.villager.facing,
+            isSelected,
+            entry.activity,
+            progress,
+            -50,
+          );
+        } else {
+          this.drawVillagerPlaceholder(
+            graphics,
+            entry.id,
+            entry.villager.facing,
+            isSelected,
+            entry.activity,
+            progress,
+          );
+        }
       }
+    }
+  }
+
+  private drawVillagerHudCues(
+    graphics: Phaser.GameObjects.Graphics,
+    facing: CardinalDirection,
+    isSelected: boolean,
+    activity: VillagerActivity,
+    gatheringProgress: number,
+    barY: number,
+  ): void {
+    const facingOffset = VILLAGER_FACING_OFFSETS[facing];
+
+    if (isSelected) {
+      graphics.lineStyle(2.5, 0x263a31, 0.95);
+      graphics.strokeEllipse(0, 1, 34, 17);
+      graphics.lineStyle(1.5, 0xfbf9f3, 0.95);
+      graphics.strokeEllipse(0, 1, 28, 14);
+    }
+
+    if (activity === 'gathering-water') {
+      graphics.fillStyle(0x3a5d53, 1);
+      graphics.lineStyle(1.2, 0x263a31, 0.95);
+      graphics.fillCircle(facingOffset.x * 9, -8, 4);
+      graphics.strokeCircle(facingOffset.x * 9, -8, 4);
+    } else if (activity === 'gathering-stone') {
+      graphics.fillStyle(0xa79d89, 1);
+      graphics.lineStyle(1.2, 0x5c5344, 0.95);
+      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
+      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
+    } else if (activity === 'tending-plot') {
+      graphics.fillStyle(0x5c7a3b, 1);
+      graphics.lineStyle(1.2, 0x3d5c2e, 0.95);
+      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 6);
+      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 6);
+    } else if (activity === 'constructing') {
+      graphics.fillStyle(0xc4b8a0, 1);
+      graphics.lineStyle(1.2, 0x8c5a2b, 0.95);
+      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
+      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
+    }
+
+    if (
+      activity === 'gathering-water' ||
+      activity === 'gathering-stone' ||
+      activity === 'tending-plot' ||
+      activity === 'constructing'
+    ) {
+      const barWidth = 28;
+      const barHeight = 5;
+      const barX = -barWidth / 2;
+      const fillWidth = Math.max(2, Math.round((barWidth - 2) * gatheringProgress));
+
+      graphics.fillStyle(0xfbf9f3, 0.96);
+      graphics.lineStyle(1.2, 0x263a31, 0.95);
+      graphics.fillRect(barX, barY, barWidth, barHeight);
+      graphics.strokeRect(barX, barY, barWidth, barHeight);
+
+      graphics.fillStyle(
+        activity === 'gathering-stone'
+          ? 0x76553d
+          : activity === 'tending-plot'
+            ? 0x3d5c2e
+            : activity === 'constructing'
+              ? 0x8c5a2b
+              : 0x2c6e63,
+        1,
+      );
+      graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
     }
   }
 
@@ -998,29 +1169,6 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillStyle(0x76553d, 0.95);
     graphics.fillCircle(-facingOffset.x * 5, -13, 3);
 
-    // Water vessel, limestone block, or construction masonry block cue at a work spot
-    if (activity === 'gathering-water') {
-      graphics.fillStyle(0x3a5d53, 1);
-      graphics.lineStyle(1.2, 0x263a31, 0.95);
-      graphics.fillCircle(facingOffset.x * 9, -8, 4);
-      graphics.strokeCircle(facingOffset.x * 9, -8, 4);
-    } else if (activity === 'gathering-stone') {
-      graphics.fillStyle(0xa79d89, 1);
-      graphics.lineStyle(1.2, 0x5c5344, 0.95);
-      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
-      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
-    } else if (activity === 'tending-plot') {
-      graphics.fillStyle(0x5c7a3b, 1);
-      graphics.lineStyle(1.2, 0x3d5c2e, 0.95);
-      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 6);
-      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 6);
-    } else if (activity === 'constructing') {
-      graphics.fillStyle(0xc4b8a0, 1);
-      graphics.lineStyle(1.2, 0x8c5a2b, 0.95);
-      graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
-      graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
-    }
-
     // Head and highland wrap/cap
     graphics.fillStyle(0xd5a982, 1);
     graphics.lineStyle(1.5, 0x3f362b, 0.95);
@@ -1036,35 +1184,14 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.fillStyle(0x2f271f, 0.95);
     graphics.fillCircle(facingOffset.x * 2.4, -27 + facingOffset.y * 1.4, 1.5);
 
-    if (
-      activity === 'gathering-water' ||
-      activity === 'gathering-stone' ||
-      activity === 'tending-plot' ||
-      activity === 'constructing'
-    ) {
-      const barWidth = 28;
-      const barHeight = 5;
-      const barX = -barWidth / 2;
-      const barY = -45;
-      const fillWidth = Math.max(2, Math.round((barWidth - 2) * gatheringProgress));
-
-      graphics.fillStyle(0xfbf9f3, 0.96);
-      graphics.lineStyle(1.2, 0x263a31, 0.95);
-      graphics.fillRect(barX, barY, barWidth, barHeight);
-      graphics.strokeRect(barX, barY, barWidth, barHeight);
-
-      graphics.fillStyle(
-        activity === 'gathering-stone'
-          ? 0x76553d
-          : activity === 'tending-plot'
-            ? 0x3d5c2e
-            : activity === 'constructing'
-              ? 0x8c5a2b
-              : 0x2c6e63,
-        1,
-      );
-      graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
-    }
+    this.drawVillagerHudCues(
+      graphics,
+      facing,
+      false,
+      activity,
+      gatheringProgress,
+      -45,
+    );
   }
 
   private getDefaultZoom(viewportWidth: number): number {
@@ -1725,13 +1852,27 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   private drawPlaceholderProps(): void {
+    const hasDwellingTexture = this.hasLoadedTexture('dwelling-completed');
     for (const prop of this.map.props) {
       if (prop.kind === 'growing-plot') {
         continue;
       }
       const anchorWorld = getFootprintAnchorWorld(prop.footprint);
+      const depth = getDepthKey(anchorWorld, 1);
+
+      if (prop.kind === 'stone-house' && hasDwellingTexture && typeof this.add?.image === 'function') {
+        const spec = VILLAGE_ASSET_BY_KEY['dwelling-completed'];
+        const sprite = this.add.image(anchorWorld.x, anchorWorld.y, spec.key);
+        sprite.setName(`prop-sprite-${prop.id}`);
+        sprite.setOrigin(spec.originX, spec.originY);
+        sprite.setDisplaySize(spec.displayWidth, spec.displayHeight);
+        sprite.setDepth(depth);
+        this.propSprites.push(sprite);
+        continue;
+      }
+
       const graphics = this.add.graphics();
-      graphics.setDepth(getDepthKey(anchorWorld, 1));
+      graphics.setDepth(depth);
 
       this.drawFootprintOutline(graphics, prop.footprint, 0x76553d, 0.35, 1.5);
 
@@ -1790,13 +1931,37 @@ export class IsometricMapScene extends Phaser.Scene {
         this.foodPlotGraphics.destroy();
         this.foodPlotGraphics = null;
       }
+      if (this.foodPlotSprite) {
+        this.foodPlotSprite.destroy();
+        this.foodPlotSprite = null;
+      }
       this.renderedFoodPlotKey = null;
       return;
     }
 
-    const renderKey = `${plotProp.id}:${plotProp.footprint.col},${plotProp.footprint.row}`;
+    const hasPlotTexture = this.hasLoadedTexture('cultivated-plot');
+    const renderKey = `${hasPlotTexture}|${plotProp.id}:${plotProp.footprint.col},${plotProp.footprint.row}`;
     if (this.foodPlotGraphics && this.renderedFoodPlotKey === renderKey) {
       return;
+    }
+
+    const anchorWorld = getFootprintAnchorWorld(plotProp.footprint);
+    const depth = getDepthKey(anchorWorld, 1);
+
+    if (hasPlotTexture && typeof this.add?.image === 'function') {
+      const spec = VILLAGE_ASSET_BY_KEY['cultivated-plot'];
+      if (!this.foodPlotSprite) {
+        this.foodPlotSprite = this.add.image(anchorWorld.x, anchorWorld.y, spec.key);
+        this.foodPlotSprite.setName('food-plot-sprite');
+      } else {
+        this.foodPlotSprite.setPosition(anchorWorld.x, anchorWorld.y);
+      }
+      this.foodPlotSprite.setOrigin(spec.originX, spec.originY);
+      this.foodPlotSprite.setDisplaySize(spec.displayWidth, spec.displayHeight);
+      this.foodPlotSprite.setDepth(depth);
+    } else if (this.foodPlotSprite) {
+      this.foodPlotSprite.destroy();
+      this.foodPlotSprite = null;
     }
 
     if (!this.foodPlotGraphics) {
@@ -1804,17 +1969,18 @@ export class IsometricMapScene extends Phaser.Scene {
       this.foodPlotGraphics.setName('food-plot-visual');
     }
 
-    const anchorWorld = getFootprintAnchorWorld(plotProp.footprint);
     this.foodPlotGraphics.clear();
-    this.foodPlotGraphics.setDepth(getDepthKey(anchorWorld, 1));
-    this.drawFootprintOutline(
-      this.foodPlotGraphics,
-      plotProp.footprint,
-      0x76553d,
-      0.35,
-      1.5,
-    );
-    this.drawGrowingPlotPlaceholder(this.foodPlotGraphics, plotProp);
+    this.foodPlotGraphics.setDepth(depth);
+    if (!this.foodPlotSprite) {
+      this.drawFootprintOutline(
+        this.foodPlotGraphics,
+        plotProp.footprint,
+        0x76553d,
+        0.35,
+        1.5,
+      );
+      this.drawGrowingPlotPlaceholder(this.foodPlotGraphics, plotProp);
+    }
     this.renderedFoodPlotKey = renderKey;
   }
 
@@ -2092,6 +2258,12 @@ export class IsometricMapScene extends Phaser.Scene {
     const activeIds = new Set(
       this.simulation.buildingPlacement.placedBuildings.map((building) => building.id),
     );
+    for (const [id, sprite] of this.placedBuildingSprites.entries()) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.placedBuildingSprites.delete(id);
+      }
+    }
     for (const [id, graphics] of this.placedBuildingGraphics.entries()) {
       if (!activeIds.has(id)) {
         graphics.destroy();
@@ -2101,27 +2273,62 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     for (const building of this.simulation.buildingPlacement.placedBuildings) {
-      let graphics = this.placedBuildingGraphics.get(building.id);
       const anchorWorld = getFootprintAnchorWorld(building.footprint);
+      const depth = getDepthKey(anchorWorld, 1);
+      const buildingSpec = getBuildingAssetSpec(building.status);
+      const hasBuildingTexture =
+        this.hasLoadedTexture(buildingSpec.key) && typeof this.add?.image === 'function';
+
+      let sprite = this.placedBuildingSprites.get(building.id);
+      if (hasBuildingTexture) {
+        if (!sprite) {
+          sprite = this.add.image(anchorWorld.x, anchorWorld.y, buildingSpec.key);
+          sprite.setName(`placed-building-sprite-${building.id}`);
+          this.placedBuildingSprites.set(building.id, sprite);
+        } else if (sprite.texture?.key !== buildingSpec.key) {
+          sprite.setTexture(buildingSpec.key);
+        }
+        sprite.setPosition(anchorWorld.x, anchorWorld.y);
+        sprite.setOrigin(buildingSpec.originX, buildingSpec.originY);
+        sprite.setDisplaySize(buildingSpec.displayWidth, buildingSpec.displayHeight);
+        sprite.setDepth(depth);
+      } else if (sprite) {
+        sprite.destroy();
+        this.placedBuildingSprites.delete(building.id);
+        sprite = undefined;
+      }
+
+      let graphics = this.placedBuildingGraphics.get(building.id);
       if (!graphics) {
         graphics = this.add.graphics();
         graphics.setName(`placed-building-${building.id}`);
         graphics.setPosition(anchorWorld.x, anchorWorld.y);
-        graphics.setDepth(getDepthKey(anchorWorld, 1));
+        graphics.setDepth(depth);
         this.placedBuildingGraphics.set(building.id, graphics);
       }
 
       const progress = getConstructionProgress(building);
       const progressBucket = Math.floor(progress * 20);
       const builder = getConstructionSiteBuilder(this.simulation, building.id);
-      const renderKey = `${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
+      const hasSprite = sprite !== undefined;
+      const renderKey = `${hasSprite}|${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
       if (this.renderedBuildingKeys.get(building.id) === renderKey) {
         continue;
       }
       this.renderedBuildingKeys.set(building.id, renderKey);
       graphics.clear();
 
-      if (building.status === 'completed') {
+      if (hasSprite) {
+        if (building.status === 'under-construction') {
+          this.drawConstructionProgressBar(
+            graphics,
+            { x: 0, y: 0 },
+            progress,
+            builder !== null,
+            -44,
+          );
+        }
+      } else if (building.status === 'completed') {
         this.drawNeutralPlaceholderBuilding(
           graphics,
           building.footprint,
@@ -2139,6 +2346,35 @@ export class IsometricMapScene extends Phaser.Scene {
           builder !== null,
         );
       }
+    }
+  }
+
+  private drawConstructionProgressBar(
+    graphics: Phaser.GameObjects.Graphics,
+    localAnchor: WorldPoint,
+    progress: number,
+    hasBuilder: boolean,
+    barY: number,
+  ): void {
+    const barWidth = 52;
+    const barHeight = 6;
+    const barX = localAnchor.x - barWidth / 2;
+    const fillWidth =
+      progress > 0 ? Math.max(2, Math.round((barWidth - 2) * progress)) : 0;
+
+    graphics.fillStyle(0xfbf9f3, 0.96);
+    graphics.lineStyle(1.3, 0x263a31, 0.95);
+    graphics.fillRect(barX, barY, barWidth, barHeight);
+    graphics.strokeRect(barX, barY, barWidth, barHeight);
+
+    if (fillWidth > 0) {
+      graphics.fillStyle(0x8c5a2b, 1);
+      graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
+    }
+
+    if (hasBuilder) {
+      graphics.fillStyle(0x2c6e63, 1);
+      graphics.fillCircle(localAnchor.x, barY - 5, 3);
     }
   }
 
@@ -2235,27 +2471,13 @@ export class IsometricMapScene extends Phaser.Scene {
     graphics.strokePath();
 
     // Site progress bar above the plinth
-    const barWidth = 52;
-    const barHeight = 6;
-    const barX = localAnchor.x - barWidth / 2;
-    const barY = localAnchor.y - postHeight - 16;
-    const fillWidth =
-      progress > 0 ? Math.max(2, Math.round((barWidth - 2) * progress)) : 0;
-
-    graphics.fillStyle(0xfbf9f3, 0.96);
-    graphics.lineStyle(1.3, 0x263a31, 0.95);
-    graphics.fillRect(barX, barY, barWidth, barHeight);
-    graphics.strokeRect(barX, barY, barWidth, barHeight);
-
-    if (fillWidth > 0) {
-      graphics.fillStyle(0x8c5a2b, 1);
-      graphics.fillRect(barX + 1, barY + 1, fillWidth, barHeight - 2);
-    }
-
-    if (hasBuilder) {
-      graphics.fillStyle(0x2c6e63, 1);
-      graphics.fillCircle(localAnchor.x, barY - 5, 3);
-    }
+    this.drawConstructionProgressBar(
+      graphics,
+      localAnchor,
+      progress,
+      hasBuilder,
+      localAnchor.y - postHeight - 16,
+    );
   }
 
   private drawNeutralPlaceholderBuilding(
