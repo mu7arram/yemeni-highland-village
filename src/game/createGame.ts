@@ -13,7 +13,7 @@ function applyCanvasAttributes(canvas: HTMLCanvasElement): void {
   canvas.setAttribute('role', 'img');
   canvas.setAttribute(
     'aria-label',
-    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with three selectable villagers, a village well, a limestone boulder stone source, a growing plot, and 2 by 2 construction sites built into placeholder structures using geometric placeholders. Use the map, villager task controls, placement controls, or keyboard navigation below.',
+    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with illustrated villagers, highland dwellings, construction sites, and cultivated plot alongside remaining geometric landmark placeholders. Use the map, villager task controls, placement controls, or keyboard navigation below.',
   );
 }
 
@@ -32,6 +32,9 @@ export function createGame(
     width: initialWidth,
     height: initialHeight,
     backgroundColor: '#e5dcc8',
+    render: {
+      mipmapFilter: 'LINEAR_MIPMAP_LINEAR',
+    },
     scene: [scene],
     scale: {
       mode: Phaser.Scale.RESIZE,

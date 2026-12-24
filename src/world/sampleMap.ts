@@ -77,7 +77,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'house-north-west',
     kind: 'stone-house',
-    label: 'Stone House (Placeholder)',
+    label: 'Stone House',
     footprint: { col: 2, row: 5, cols: 2, rows: 2 },
     blocksMovement: true,
     visualHeight: 54,
@@ -85,7 +85,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'house-north-east',
     kind: 'stone-house',
-    label: 'Stone House (Placeholder)',
+    label: 'Stone House',
     footprint: { col: 11, row: 5, cols: 2, rows: 2 },
     blocksMovement: true,
     visualHeight: 48,
@@ -157,7 +157,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'growing-plot',
     kind: 'growing-plot',
-    label: 'Growing Plot (Placeholder)',
+    label: 'Growing Plot',
     footprint: { col: 5, row: 13, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 10,

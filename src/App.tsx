@@ -1815,10 +1815,12 @@ export default function App() {
             resources, day/phase progress, chapter progress and preference, villagers, active tasks,
             construction progress, and placed structures locally in this browser (IndexedDB for this
             site origin). Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to
-            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses geometric
-            placeholders; multiple building types, multiple stone sources, additional growing plots,
-            crop-specific art, health/death penalties, weather/seasons, construction animations,
-            refunds/demolition, general pathfinding, and production art are not implemented yet.
+            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses the first
+            reviewed village art set for villagers, highland dwellings, construction sites, and the
+            cultivated plot alongside geometric placeholders for terrain and remaining landmarks;
+            multiple building types, multiple stone sources, additional growing plots, crop-specific
+            art, health/death penalties, weather/seasons, construction animations, refunds/demolition,
+            general pathfinding, and audio are not implemented yet.
           </p>
         </section>
       </main>

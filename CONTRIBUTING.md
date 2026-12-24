@@ -2,11 +2,11 @@
 
 ## Development workflow
 
-1. Codex and the project owner agree on a focused task, scope, and acceptance criteria.
+1. Claude and the project owner agree on a focused task, scope, and acceptance criteria.
 2. Antigravity implements the approved coding task on a short-lived branch.
 3. Keep the diff limited to that task and update relevant documentation.
 4. Antigravity runs the available project checks and reports only results that actually ran.
-5. Codex reviews the diff and verification report; code fixes go back to Antigravity.
+5. Claude reviews the diff and verification report; code fixes go back to Antigravity.
 6. Include screenshots for visible UI changes and note any asset/license changes.
 
 ## Asset contributions

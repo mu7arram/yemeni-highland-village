@@ -22,6 +22,68 @@ interface MockGraphicsCall {
   readonly args: readonly unknown[];
 }
 
+class MockImage {
+  name = '';
+  x = 0;
+  y = 0;
+  originX = 0.5;
+  originY = 0.5;
+  displayWidth = 0;
+  displayHeight = 0;
+  depth = 0;
+  flipX = false;
+  destroyed = false;
+  texture: { key: string };
+
+  constructor(x: number, y: number, key: string) {
+    this.x = x;
+    this.y = y;
+    this.texture = { key };
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
+
+  setName(value: string): this {
+    this.name = value;
+    return this;
+  }
+
+  setPosition(x: number, y: number): this {
+    this.x = x;
+    this.y = y;
+    return this;
+  }
+
+  setOrigin(x: number, y = x): this {
+    this.originX = x;
+    this.originY = y;
+    return this;
+  }
+
+  setDisplaySize(width: number, height: number): this {
+    this.displayWidth = width;
+    this.displayHeight = height;
+    return this;
+  }
+
+  setDepth(depth: number): this {
+    this.depth = depth;
+    return this;
+  }
+
+  setFlipX(value: boolean): this {
+    this.flipX = value;
+    return this;
+  }
+
+  setTexture(key: string): this {
+    this.texture = { key };
+    return this;
+  }
+}
+
 class MockGraphics {
   name = '';
   x = 0;
@@ -122,45 +184,70 @@ class MockGraphics {
 
 vi.mock('phaser', () => {
   class MockEventEmitter {
-    private readonly handlers = new Map<string, Set<(...args: unknown[]) => void>>();
+    private readonly handlers = new Map<
+      string,
+      Set<{ readonly fn: (...args: unknown[]) => void; readonly context: unknown }>
+    >();
 
-    on(event: string, fn: (...args: unknown[]) => void): this {
+    on(event: string, fn: (...args: unknown[]) => void, context?: unknown): this {
       let set = this.handlers.get(event);
       if (!set) {
         set = new Set();
         this.handlers.set(event, set);
       }
-      set.add(fn);
+      set.add({ fn, context });
       return this;
     }
 
-    once(event: string, fn: (...args: unknown[]) => void): this {
+    once(event: string, fn: (...args: unknown[]) => void, context?: unknown): this {
       const wrapper = (...args: unknown[]) => {
-        this.off(event, wrapper);
-        fn(...args);
+        this.off(event, wrapper, context);
+        fn.apply(context, args);
       };
-      return this.on(event, wrapper);
+      return this.on(event, wrapper, context);
     }
 
-    off(event: string, fn: (...args: unknown[]) => void): this {
-      this.handlers.get(event)?.delete(fn);
+    off(event: string, fn: (...args: unknown[]) => void, context?: unknown): this {
+      const set = this.handlers.get(event);
+      if (!set) return this;
+      for (const entry of set) {
+        if (entry.fn === fn && (context === undefined || entry.context === context)) {
+          set.delete(entry);
+        }
+      }
       return this;
     }
 
     emit(event: string, ...args: unknown[]): void {
-      for (const fn of this.handlers.get(event) ?? []) {
-        fn(...args);
+      for (const entry of [...(this.handlers.get(event) ?? [])]) {
+        entry.fn.apply(entry.context, args);
       }
     }
   }
 
   class MockScene {
     readonly createdGraphics: MockGraphics[] = [];
+    readonly createdImages: MockImage[] = [];
+    readonly loadedImages: Array<{ readonly key: string; readonly url: string }> = [];
+    readonly loadedTextureKeys = new Set<string>();
+    readonly load = {
+      image: (key: string, url: string) => {
+        this.loadedImages.push({ key, url });
+      },
+    };
+    readonly textures = {
+      exists: (key: string) => this.loadedTextureKeys.has(key),
+    };
     readonly add = {
       graphics: () => {
         const g = new MockGraphics();
         this.createdGraphics.push(g);
         return g;
+      },
+      image: (x: number, y: number, key: string) => {
+        const img = new MockImage(x, y, key);
+        this.createdImages.push(img);
+        return img;
       },
     };
     readonly cameras = {
@@ -208,6 +295,29 @@ vi.mock('phaser', () => {
 });
 
 import { DAY_PHASE_LIGHTING, IsometricMapScene } from './isometricMapScene';
+import { VILLAGE_ASSET_SPECS } from './villageAssets';
+
+function enableLoadedVillageTextures(scene: IsometricMapScene): void {
+  const textureKeys = (scene as unknown as { loadedTextureKeys: Set<string> })
+    .loadedTextureKeys;
+  for (const spec of VILLAGE_ASSET_SPECS) {
+    textureKeys.add(spec.key);
+  }
+}
+
+function getCreatedImages(scene: IsometricMapScene): MockImage[] {
+  return (scene as unknown as { createdImages: MockImage[] }).createdImages;
+}
+
+function getLoadedImages(
+  scene: IsometricMapScene,
+): Array<{ readonly key: string; readonly url: string }> {
+  return (
+    scene as unknown as {
+      loadedImages: Array<{ readonly key: string; readonly url: string }>;
+    }
+  ).loadedImages;
+}
 
 function getVillagerGraphics(scene: IsometricMapScene, villagerId: string): MockGraphics {
   const graphicsList = (scene as unknown as { createdGraphics: MockGraphics[] })
@@ -1514,5 +1624,169 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(loadedV4.ok).toBe(true);
     expect(loadedV4.message).toMatch(/Guide: Complete/);
     expect(latest().firstChapter.completedOnDay).toBe(2);
+  });
+
+  it('preloads all approved WebP village assets with expected keys and URLs', () => {
+    const map = createSampleMap();
+    const scene = new IsometricMapScene(map, () => {});
+
+    scene.preload();
+
+    const queued = getLoadedImages(scene);
+    expect(queued).toHaveLength(6);
+    expect(queued.map((entry) => entry.key)).toEqual([
+      'villager-1',
+      'villager-2',
+      'villager-3',
+      'dwelling-completed',
+      'dwelling-construction',
+      'cultivated-plot',
+    ]);
+    for (const entry of queued) {
+      expect(entry.url).toMatch(/assets\/village\/[a-z0-9-]+\.webp$/);
+    }
+  });
+
+  it('renders approved sprites for villagers, highland dwellings, and cultivated plot with HUD cues preserved', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (s) => snapshots.push(s), {
+      ticksPerCell: 2,
+      workTicksRequired: 4,
+    });
+    enableLoadedVillageTextures(scene);
+
+    scene.create();
+
+    const images = getCreatedImages(scene);
+    const v1Sprite = images.find((img) => img.name === 'villager-sprite-villager-1');
+    const v2Sprite = images.find((img) => img.name === 'villager-sprite-villager-2');
+    const v3Sprite = images.find((img) => img.name === 'villager-sprite-villager-3');
+    expect(v1Sprite?.texture.key).toBe('villager-1');
+    expect(v2Sprite?.texture.key).toBe('villager-2');
+    expect(v3Sprite?.texture.key).toBe('villager-3');
+    expect(v1Sprite?.originX).toBeCloseTo(0.504, 3);
+    expect(v1Sprite?.originY).toBeCloseTo(0.895, 3);
+    expect(v1Sprite?.displayWidth).toBe(54);
+    expect(v1Sprite?.displayHeight).toBe(54);
+    expect(v1Sprite?.flipX).toBe(false);
+    expect(v2Sprite?.flipX).toBe(true);
+    expect(v3Sprite?.flipX).toBe(true);
+
+    // Selection ring and progress bar still draw into villager-visual Graphics
+    scene.selectVillager('villager-1');
+    expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
+    for (
+      let i = 0;
+      i < 40 &&
+      snapshots[snapshots.length - 1]?.villagers.find((v) => v.id === 'villager-1')
+        ?.activity !== 'gathering-water';
+      i += 1
+    ) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+    const v1Hud = getVillagerGraphics(scene, 'villager-1');
+    expect(
+      v1Hud.calls.some(
+        (c) => c.method === 'strokeEllipse' && c.args[2] === 34 && c.args[3] === 17,
+      ),
+    ).toBe(true);
+    expect(
+      v1Hud.calls.some((c) => c.method === 'strokeRect' && c.args[2] === 28),
+    ).toBe(true);
+
+    // Sample-map dwellings and cultivated plot use approved sprites
+    const houseWest = images.find((img) => img.name === 'prop-sprite-house-north-west');
+    const houseEast = images.find((img) => img.name === 'prop-sprite-house-north-east');
+    const plotSprite = images.find((img) => img.name === 'food-plot-sprite');
+    expect(houseWest?.texture.key).toBe('dwelling-completed');
+    expect(houseEast?.texture.key).toBe('dwelling-completed');
+    expect(houseWest?.displayWidth).toBe(376);
+    expect(plotSprite?.texture.key).toBe('cultivated-plot');
+    expect(plotSprite?.displayWidth).toBe(136);
+  });
+
+  it('renders unfinished construction sprites with progress bar and swaps to completed dwelling upon completion', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (s) => snapshots.push(s), {
+      ticksPerCell: 2,
+      stoneWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 2,
+    });
+    enableLoadedVillageTextures(scene);
+    scene.create();
+
+    const latest = () => snapshots[snapshots.length - 1];
+    for (let cycle = 0; cycle < 3; cycle += 1) {
+      while (
+        latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
+      ) {
+        scene.update(0, SIMULATION_TICK_MS);
+      }
+      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+      const targetStone = cycle + 1;
+      for (let i = 0; i < 80 && latest().stoneCount < targetStone; i += 1) {
+        scene.update(0, SIMULATION_TICK_MS);
+      }
+    }
+
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(scene.confirmPlacement().ok).toBe(true);
+
+    const images = getCreatedImages(scene);
+    const siteSprite = images.find(
+      (img) => img.name === 'placed-building-sprite-placeholder-building-1',
+    );
+    expect(siteSprite?.texture.key).toBe('dwelling-construction');
+    expect(siteSprite?.displayWidth).toBe(276);
+
+    const siteGraphics = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
+    expect(
+      siteGraphics.calls.some((c) => c.method === 'strokeRect' && c.args[2] === 52),
+    ).toBe(true);
+
+    while (
+      latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
+    ) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+    expect(
+      scene.assignConstructBuildingTask('villager-2', 'placeholder-building-1').ok,
+    ).toBe(true);
+    for (let i = 0; i < 80 && latest().completedBuildingCount < 1; i += 1) {
+      scene.update(0, SIMULATION_TICK_MS);
+    }
+
+    expect(siteSprite?.texture.key).toBe('dwelling-completed');
+    expect(siteSprite?.displayWidth).toBe(376);
+  });
+
+  it('destroys and rebuilds sprite visuals cleanly across loadSave and scene shutdown', () => {
+    const map = createSampleMap();
+    const scene = new IsometricMapScene(map, () => {});
+    enableLoadedVillageTextures(scene);
+    scene.create();
+
+    const save = JSON.parse(
+      JSON.stringify(scene.exportSave('2026-12-15T15:10:00.000Z')),
+    ) as unknown;
+    const beforeLoad = [...getCreatedImages(scene)];
+    const loadResult = scene.loadSave(save);
+    expect(loadResult.ok).toBe(true);
+
+    const oldPlot = beforeLoad.find((img) => img.name === 'food-plot-sprite');
+    expect(oldPlot?.destroyed).toBe(true);
+
+    const afterLoadActive = getCreatedImages(scene).filter((img) => !img.destroyed);
+    expect(
+      afterLoadActive.filter((img) => img.name.startsWith('villager-sprite-')),
+    ).toHaveLength(3);
+    expect(
+      afterLoadActive.filter((img) => img.name === 'food-plot-sprite'),
+    ).toHaveLength(1);
+
+    (scene.events as unknown as { emit: (ev: string) => void }).emit('shutdown');
+    expect(getCreatedImages(scene).every((img) => img.destroyed)).toBe(true);
   });
 });

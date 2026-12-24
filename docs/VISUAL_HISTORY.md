@@ -48,3 +48,13 @@ Copy this template for each qualifying milestone (newest entries can be added at
 - **Visible state / change:** Renders the `Cycle 1 · Food-growing loop` header, hero title, resource counters (`Water: 0`, `Stone: 0`, `Food: 0`), `16×16 isometric map` badge, and the isometric stage with geometric placeholders (terrace walls, footpaths, central well, upper stone boulder, placeholder houses, lower-left food plot, and three walking villagers).
 
 ![Yemeni Highland Village baseline at commit 960a6db](screenshots/2026-12-14-baseline-960a6db-1280x800.png)
+
+### 2026-12-23 — First reviewed village art set (Set 01)
+
+- **Date:** `2026-12-23`
+- **Milestone:** Candidate Set 01 approved and integrated for the first guided village chapter ([issue #40](https://github.com/mu7arram/yemeni-highland-village/issues/40), captured from the uncommitted local working tree on branch `codex/issue-39-guided-first-chapter`, prior to branching from `main` after review)
+- **Commit / build:** `26e1d27` + uncommitted issue #40 working tree (`npm run build`, `vite preview` on `http://localhost:4175/`)
+- **Capture viewport:** `1280×800` (1× DPR, `75%` default desktop zoom)
+- **Visible state / change:** Renders the mipmap-smoothed (`LINEAR_MIPMAP_LINEAR`) Set 01 RGBA WebP sprites (`public/assets/village/*.webp`, including the power-of-two `512×512` `dwelling-construction.webp` asset) for villagers, highland dwellings, construction sites, and the cultivated plot alongside updated `Stone House` / `Growing Plot` labels, remaining geometric placeholders for terrain, retaining walls, well, granary, trees, and boulders, and the `First village chapter` panel.
+
+![Yemeni Highland Village with mipmap-smoothed Set 01 art on commit 26e1d27 working tree](screenshots/2026-12-23-first-village-art-set-26e1d27-1280x800.png)

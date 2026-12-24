@@ -17,4 +17,4 @@ Before a set is approved, align camera projection, scale, light direction, palet
 
 ## Current status
 
-The browser foundation preview uses temporary CSS colors and text. It is not an approved game art sample. No production art exists.
+The first reviewed village art set (`public/assets/village/*.webp`, Set 01) renders the three villagers, highland dwellings, unfinished construction stages, and cultivated plot in the Phaser scene. Ground tiles, terrace retaining walls, the village well, granary, trees, and boulders remain geometric placeholders pending later art sets.
