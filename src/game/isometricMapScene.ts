@@ -126,6 +126,11 @@ import {
   type VillageAssetKey,
   type VillageAssetSpec,
 } from './villageAssets';
+import {
+  SURROUNDING_ITEMS,
+  getCameraPadding,
+  getMinZoomForViewport,
+} from './surroundings';
 
 export const DAY_PHASE_LIGHTING: Record<
   DayPhase,
@@ -333,6 +338,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.sessionRevision = 0;
     this.input.addPointer(1);
 
+    this.drawSurroundings();
     this.drawGroundLayer();
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
@@ -426,7 +432,7 @@ export class IsometricMapScene extends Phaser.Scene {
   resetView(): void {
     if (!this.sceneReady) return;
     const cam = this.cameras.main;
-    const defaultZoom = this.getDefaultZoom(cam.width);
+    const defaultZoom = this.getDefaultZoom(cam.width, cam.height);
     this.applyCameraState(
       { x: this.mapBounds.centerX, y: this.mapBounds.centerY },
       defaultZoom,
@@ -1447,14 +1453,20 @@ export class IsometricMapScene extends Phaser.Scene {
     );
   }
 
-  private getDefaultZoom(viewportWidth: number): number {
+  private getMinZoom(): number {
+    const cam = this.cameras.main;
+    return getMinZoomForViewport(cam.width, cam.height, MIN_ZOOM, MAX_ZOOM);
+  }
+
+  private getDefaultZoom(viewportWidth: number, viewportHeight: number): number {
     if (viewportWidth < 460) {
       return clampZoom(0.5);
     }
     if (viewportWidth < 720) {
       return clampZoom(0.6);
     }
-    return clampZoom(0.75);
+    // Larger windows show the village larger, not just more land around it.
+    return clampZoom(Math.max(0.75, Math.min(viewportWidth / 1920, viewportHeight / 1150, 1.1)));
   }
 
   private getCameraTransform(): CameraTransform {
@@ -1470,13 +1482,14 @@ export class IsometricMapScene extends Phaser.Scene {
 
   private applyCameraState(targetCenter: WorldPoint, targetZoom: number): void {
     const cam = this.cameras.main;
-    const zoom = clampZoom(targetZoom, MIN_ZOOM, MAX_ZOOM);
+    const zoom = clampZoom(targetZoom, this.getMinZoom(), MAX_ZOOM);
     const clampedCenter = clampCameraCenter(
       targetCenter,
       this.mapBounds,
       cam.width,
       cam.height,
       zoom,
+      getCameraPadding(zoom),
     );
 
     cam.setZoom(zoom);
@@ -1491,8 +1504,9 @@ export class IsometricMapScene extends Phaser.Scene {
     const world = gridToWorld(this.selectedCell);
     const halfViewW = cam.width / (2 * cam.zoom);
     const halfViewH = cam.height / (2 * cam.zoom);
-    const marginX = Math.min(96, halfViewW * 0.45);
-    const marginY = Math.min(64, halfViewH * 0.45);
+    // Wide enough to keep the selected tile clear of the controls over the map edges.
+    const marginX = Math.min(120 / cam.zoom, halfViewW * 0.45);
+    const marginY = Math.min(200 / cam.zoom, halfViewH * 0.6);
 
     let nextX = this.cameraCenter.x;
     let nextY = this.cameraCenter.y;
@@ -1764,7 +1778,7 @@ export class IsometricMapScene extends Phaser.Scene {
       firstChapter: deriveFirstChapterProgress(this.simulation),
       secondChapter: deriveSecondChapterProgress(this.simulation),
       zoom: cam.zoom,
-      minZoom: MIN_ZOOM,
+      minZoom: this.getMinZoom(),
       maxZoom: MAX_ZOOM,
       viewportWidth: cam.width,
       viewportHeight: cam.height,
@@ -1974,7 +1988,7 @@ export class IsometricMapScene extends Phaser.Scene {
         if (deltaY === 0) return;
         const cam = this.cameras.main;
         const zoomStep = deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP;
-        const nextZoom = clampZoom(cam.zoom + zoomStep, MIN_ZOOM, MAX_ZOOM);
+        const nextZoom = clampZoom(cam.zoom + zoomStep, this.getMinZoom(), MAX_ZOOM);
         if (nextZoom === cam.zoom) return;
 
         const worldBefore = screenToWorld(
@@ -2008,7 +2022,11 @@ export class IsometricMapScene extends Phaser.Scene {
     const cam = this.cameras.main;
     let nextZoom = cam.zoom;
     if (prev.distance > 0 && next.distance > 0) {
-      nextZoom = clampZoom(cam.zoom * (next.distance / prev.distance), MIN_ZOOM, MAX_ZOOM);
+      nextZoom = clampZoom(
+        cam.zoom * (next.distance / prev.distance),
+        this.getMinZoom(),
+        MAX_ZOOM,
+      );
     }
 
     const dxWorld = (prev.midX - next.midX) / cam.zoom;
@@ -2021,6 +2039,28 @@ export class IsometricMapScene extends Phaser.Scene {
       },
       nextZoom,
     );
+  }
+
+  /** Draws the land around the village. Without its picture, the plain background shows. */
+  private drawSurroundings(): void {
+    const outerLand = this.addPicture(
+      VILLAGE_ASSET_BY_KEY['outer-land'],
+      { x: this.mapBounds.centerX, y: this.mapBounds.centerY },
+      5,
+      'outer-land-sprite',
+    );
+    if (!outerLand) return;
+
+    for (const item of SURROUNDING_ITEMS) {
+      const anchor = gridToWorld(item);
+      this.addPicture(
+        VILLAGE_ASSET_BY_KEY[item.assetKey],
+        anchor,
+        getDepthKey(anchor, 1),
+        `surrounding-${item.assetKey}`,
+        item.displayWidth,
+      );
+    }
   }
 
   private drawGroundLayer(): void {
@@ -2040,26 +2080,24 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     // Subtle outer border around the 16x16 village diamond
-    const northCorner = gridToWorld({ col: -0.5, row: -0.5 });
-    const eastCorner = gridToWorld({
-      col: this.map.size.cols - 0.5,
-      row: -0.5,
-    });
-    const southCorner = gridToWorld({
-      col: this.map.size.cols - 0.5,
-      row: this.map.size.rows - 0.5,
-    });
-    const westCorner = gridToWorld({
-      col: -0.5,
-      row: this.map.size.rows - 0.5,
-    });
-
     graphics.lineStyle(2, 0x76553d, 0.55);
+    this.strokeVillageBorder(graphics);
+  }
+
+  private strokeVillageBorder(graphics: Phaser.GameObjects.Graphics): void {
+    const { cols, rows } = this.map.size;
+    const [north, east, south, west] = [
+      { col: -0.5, row: -0.5 },
+      { col: cols - 0.5, row: -0.5 },
+      { col: cols - 0.5, row: rows - 0.5 },
+      { col: -0.5, row: rows - 0.5 },
+    ].map(gridToWorld);
+
     graphics.beginPath();
-    graphics.moveTo(northCorner.x, northCorner.y);
-    graphics.lineTo(eastCorner.x, eastCorner.y);
-    graphics.lineTo(southCorner.x, southCorner.y);
-    graphics.lineTo(westCorner.x, westCorner.y);
+    graphics.moveTo(north.x, north.y);
+    graphics.lineTo(east.x, east.y);
+    graphics.lineTo(south.x, south.y);
+    graphics.lineTo(west.x, west.y);
     graphics.closePath();
     graphics.strokePath();
   }
@@ -3062,6 +3100,14 @@ export class IsometricMapScene extends Phaser.Scene {
     const graphics = this.overlayGraphics;
     if (!graphics) return;
     graphics.clear();
+
+    if (this.simulation.buildingPlacement.mode.active) {
+      // The land carries on past the village, so show where building is possible.
+      graphics.lineStyle(5, 0xfbf9f3, 0.85);
+      this.strokeVillageBorder(graphics);
+      graphics.lineStyle(2, 0x263a31, 0.9);
+      this.strokeVillageBorder(graphics);
+    }
 
     for (const building of this.simulation.buildingPlacement.placedBuildings) {
       if (building.status !== 'under-construction') continue;

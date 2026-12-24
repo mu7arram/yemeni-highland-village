@@ -13,8 +13,8 @@ import {
 } from './villageAssets';
 
 describe('villageAssets catalog', () => {
-  it('defines all fifteen approved WebP runtime assets with valid origins and dimensions', () => {
-    expect(VILLAGE_ASSET_SPECS).toHaveLength(15);
+  it('defines all sixteen approved WebP runtime assets with valid origins and dimensions', () => {
+    expect(VILLAGE_ASSET_SPECS).toHaveLength(16);
 
     for (const spec of VILLAGE_ASSET_SPECS) {
       expect(spec.path).toMatch(/^assets\/village\/[a-z0-9-]+\.webp$/);

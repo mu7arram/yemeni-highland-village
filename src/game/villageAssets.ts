@@ -15,6 +15,7 @@ export type VillageAssetKey =
   | 'dwelling-construction'
   | 'cultivated-plot'
   | 'village-ground'
+  | 'outer-land'
   | 'terrace-walls'
   | 'tree-juniper-a'
   | 'tree-juniper-b'
@@ -110,6 +111,16 @@ export const VILLAGE_ASSET_SPECS: readonly VillageAssetSpec[] = [
     path: 'assets/village/village-ground.webp',
     displayWidth: 2048,
     displayHeight: 1024,
+    originX: 0.5,
+    originY: 0.5,
+    pixelWidth: 4096,
+    pixelHeight: 2048,
+  },
+  {
+    key: 'outer-land',
+    path: 'assets/village/outer-land.webp',
+    displayWidth: 5120,
+    displayHeight: 2560,
     originX: 0.5,
     originY: 0.5,
     pixelWidth: 4096,

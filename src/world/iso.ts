@@ -245,13 +245,13 @@ export function clampCameraCenter(
   viewportWidth: number,
   viewportHeight: number,
   zoom: number,
-  padding = 96,
+  padding: WorldPoint = { x: 96, y: 96 },
 ): WorldPoint {
   const safeZoom = Math.max(0.01, zoom);
-  const paddedMinX = bounds.minX - padding;
-  const paddedMaxX = bounds.maxX + padding;
-  const paddedMinY = bounds.minY - padding;
-  const paddedMaxY = bounds.maxY + padding;
+  const paddedMinX = bounds.minX - padding.x;
+  const paddedMaxX = bounds.maxX + padding.x;
+  const paddedMinY = bounds.minY - padding.y;
+  const paddedMaxY = bounds.maxY + padding.y;
 
   const halfViewW = viewportWidth / (2 * safeZoom);
   const halfViewH = viewportHeight / (2 * safeZoom);

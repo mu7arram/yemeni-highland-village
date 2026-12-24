@@ -213,3 +213,13 @@
 - Removed `(Placeholder)` from landmark labels, renamed `Granary` to `Grain Store`, and fixed the missing space between each `"A growing village"` goal and its progress.
 - **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (`28` files, `174` tests), and `npm run build` passed. In a browser at `1280×800`, `375×667`, and `320×667`, all four parts of the day showed no console errors and no sideways scrolling. Blocking each new picture in turn showed only its drawing, with no crash. Moving and zooming at `375×667` averaged `59.8` frames per second before and `60.0` after, on a desktop browser with software rendering; a real phone was not tested.
 - **Status:** In review on `feature/issue-48-village-surroundings`.
+
+## 2026-12-24 — Full-screen village (issue #51)
+
+- `src/App.tsx` and `src/App.css`: the map fills the window and the page never scrolls. The old page sections became five panels opened from a bottom menu, one at a time. Job and placement buttons appear above that menu, and a button turns on the browser's full-screen mode where it exists.
+- `outer-land.webp` (one new picture, combined by script from the approved ground and wall pictures) and `src/game/surroundings.ts` put fields, walls, trees and road around the village. If the picture fails to load, the plain background shows and the scenery is left out.
+- The camera can move far enough past the village edge to clear the controls. Very large windows start more zoomed in and limit zooming out, so the land always fills most of the view. A border marks the village edge while placing a building.
+- Screen reader messages now come from one always-present block, so they are announced while their panel is closed.
+- **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (`29` files, `178` tests), and `npm run build` passed. In headless Chromium at `1440×900`, `1280×800`, `375×667`, `320×667`, and `640×400`, with a saved 9-villager village: no console errors, no page scrolling, and nothing cut off. At `640×400` an open panel covers the supplies on purpose. Also checked: `2560×1440`, full screen on and off, `Escape` and focus return, tapping on a phone-size touch screen, and a blocked `outer-land.webp`.
+- **Speed:** without a graphics card (software rendering), moving and zooming ran at about `56` frames per second at `375×667` and `13` at `1440×900`. Game code took about `1 ms` per frame at `1440×900`; the rest is drawing. Not measured on a real Mac or phone.
+- **Status:** In review on `feature/issue-51-full-screen-view`.

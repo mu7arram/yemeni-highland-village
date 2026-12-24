@@ -82,3 +82,15 @@ Copy this template for each qualifying milestone (newest entries can be added at
 - **Visible state / change:** The whole map is hand-painted. A saved village with 5 villagers, a family house, and a second field at midday.
 
 ![Yemeni Highland Village with hand-painted ground, terrace walls, trees and landmarks at 1280x800](screenshots/2026-12-24-village-surroundings-1280x800.png)
+
+### 2026-12-24 — Full-screen village (issue #51)
+
+- **Date:** `2026-12-24`
+- **Milestone:** The map fills the window with controls on top, and land surrounds the village ([issue #51](https://github.com/mu7arram/yemeni-highland-village/issues/51))
+- **Commit / build:** `feature/issue-51-full-screen-view`, on top of `ba65be6` (`npm run build`, `vite preview`)
+- **Capture viewports:** `1440×900` and `375×667` (1× DPR)
+- **Visible state / change:** A saved village with 9 villagers. `Villager 1` is selected and walking to the well.
+
+![Yemeni Highland Village filling a 1440x900 window with controls over the map](screenshots/2026-12-24-full-screen-1440x900.png)
+
+![Yemeni Highland Village filling a 375x667 phone-size window](screenshots/2026-12-24-full-screen-375x667.png)

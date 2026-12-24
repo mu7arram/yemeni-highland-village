@@ -1755,7 +1755,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     scene.preload();
 
     const queued = getLoadedImages(scene);
-    expect(queued).toHaveLength(15);
+    expect(queued).toHaveLength(16);
     expect(queued.map((entry) => entry.key)).toEqual([
       'villager-1',
       'villager-2',
@@ -1764,6 +1764,7 @@ describe('IsometricMapScene local save export and load integration', () => {
       'dwelling-construction',
       'cultivated-plot',
       'village-ground',
+      'outer-land',
       'terrace-walls',
       'tree-juniper-a',
       'tree-juniper-b',
@@ -1965,10 +1966,43 @@ describe('IsometricMapScene local save export and load integration', () => {
 
       const complete = create(null);
       expect(create(missingKey)).toEqual(
-        complete.filter((entry) => !entry.endsWith(`:${missingKey}`)),
+        complete.filter(
+          (entry) =>
+            !entry.endsWith(`:${missingKey}`) &&
+            // Scenery needs land to stand on.
+            !(missingKey === 'outer-land' && entry.startsWith('surrounding-')),
+        ),
       );
     },
   );
+
+  it('lets the camera move past the village edge and fills large windows with land', () => {
+    let snapshot: MapSnapshot | null = null;
+    const scene = new IsometricMapScene(createSampleMap(), (next) => {
+      snapshot = next;
+    });
+    scene.create();
+    const latest = () => snapshot as unknown as MapSnapshot;
+    const cam = (
+      scene as unknown as {
+        cameras: { main: { scrollX: number; width: number; zoom: number } };
+      }
+    ).cameras.main;
+
+    expect(latest().minZoom).toBe(0.45);
+    for (let i = 0; i < 20; i += 1) scene.panDirection('right');
+    const rightEdge = cam.scrollX + cam.width / 2 + cam.width / 2 / cam.zoom;
+    expect(rightEdge).toBeCloseTo(1024 + 420 / cam.zoom);
+
+    (
+      scene as unknown as {
+        scale: { emit: (event: string, size: { width: number; height: number }) => void };
+      }
+    ).scale.emit('resize', { width: 3840, height: 2160 });
+    expect(latest().minZoom).toBeGreaterThan(0.8);
+    for (let i = 0; i < 20; i += 1) scene.zoomOut();
+    expect(latest().zoom).toBe(latest().minZoom);
+  });
 
   it('fades a tree to half strength only while a villager is behind it', () => {
     const scene = new IsometricMapScene(createSampleMap(), () => {});
