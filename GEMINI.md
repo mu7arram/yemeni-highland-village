@@ -2,12 +2,12 @@
 
 ## Project contract
 
-Build a cozy, browser-first isometric village-management game inspired by researched Yemeni western-highland references. The technical foundation is complete and first-playable planning is next; no gameplay is available yet, and do not describe planned features as implemented.
+Build a cozy, browser-first isometric village-management game inspired by researched Yemeni western-highland references. A playable first-village loop is implemented (three controllable villagers, repeating water/stone/food jobs, construction, daily food and water upkeep, guided onboarding chapter, local saves, and synthesized Web Audio sound); do not describe planned or unapproved features as implemented.
 
 - Follow the roles, approval gates, and cycle handoff in `AGENTS.md` and `.agents/rules/00-project-cycle.md`.
 - Include a task-matched model/mode recommendation in every Antigravity handoff. Default to Orchestrator (Gemini 4 Neon planner + Gemini 4 Hydrogen executor) for a normal feature cycle; use Neon for planning, exploration, or review, Hydrogen directly for small isolated implementation tasks, and reserve Carbon for unusually difficult architecture, simulation/pathfinding, debugging, or high-impact trade-offs. Keep image generation separate from coding-model selection; verify available model names and pairings in the IDE selector.
 - Use TypeScript, React, Vite, and Phaser 4 for the web project, keeping simulation rules independent from React UI and Phaser display objects.
-- For multi-file changes, outline a short plan first and keep each cycle focused and reviewable.
+- For multi-file changes, outline a short plan first and keep each cycle to one player-facing outcome, built and checked part by part.
 - Never create or promote production art without the user's visual/cultural approval and recorded provenance/license.
 - Do not add accounts, backend services, multiplayer, cloud saves, or analytics without approval; treat in-game generative AI, Rust, and a separate asset repository as deferred decisions.
 

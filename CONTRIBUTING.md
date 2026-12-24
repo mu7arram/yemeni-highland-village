@@ -2,7 +2,7 @@
 
 ## Development workflow
 
-1. Claude and the project owner agree on a focused task, scope, and acceptance criteria.
+1. Claude and the project owner agree on one task with a single player-facing outcome, its scope, and acceptance criteria. It may have several related parts.
 2. Antigravity implements the approved coding task on a short-lived branch.
 3. Keep the diff limited to that task and update relevant documentation.
 4. Antigravity runs the available project checks and reports only results that actually ran.
