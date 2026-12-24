@@ -7,7 +7,7 @@ export interface TaskKeyboardResult {
 }
 
 export const INITIAL_TASK_STATUS_MESSAGE =
-  'Select Villager 1, Villager 2, or Villager 3 to assign water gathering, stone gathering, growing-plot tending, or construction on a placed site.';
+  'Select a villager to assign water gathering, stone gathering, growing-plot tending, or construction on a placed site.';
 
 function formatJoinedLabels(labels: readonly string[]): string {
   if (labels.length === 0) return 'Villager';
@@ -20,7 +20,7 @@ function formatJoinedLabels(labels: readonly string[]): string {
 export function formatShortActivity(villager: VillagerSnapshot): string {
   switch (villager.activity) {
     case 'walking-route':
-      return 'Walking';
+      return villager.isStationaryHome ? 'Resting' : 'Walking';
     case 'moving-to-well':
       return 'To well';
     case 'gathering-water':
@@ -48,7 +48,9 @@ export function formatShortActivity(villager: VillagerSnapshot): string {
 export function formatActivityLabel(villager: VillagerSnapshot): string {
   switch (villager.activity) {
     case 'walking-route':
-      return `Walking idle route (Col ${villager.currentCell.col}, Row ${villager.currentCell.row})`;
+      return villager.isStationaryHome
+        ? `Resting at home (Col ${villager.currentCell.col}, Row ${villager.currentCell.row})`
+        : `Walking idle route (Col ${villager.currentCell.col}, Row ${villager.currentCell.row})`;
     case 'moving-to-well':
       return villager.assignedWorkCell
         ? `Walking to village well (Col ${villager.assignedWorkCell.col}, Row ${villager.assignedWorkCell.row})`
@@ -109,8 +111,8 @@ export function deriveVillagerTaskHint(
 
   if (!selectedVillager) {
     return snapshot.unfinishedSiteCount > 0
-      ? 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water, Gather stone, Tend plot, or Build site (C).'
-      : 'Select Villager 1, Villager 2, or Villager 3 (click on the map, press V or 1–3, or use the roster) to assign Gather water, Gather stone, or Tend plot.';
+      ? 'Select a villager (click on the map, press V or 1–9, or use the roster) to assign Gather water, Gather stone, Tend plot, or Build site (C).'
+      : 'Select a villager (click on the map, press V or 1–9, or use the roster) to assign Gather water, Gather stone, or Tend plot.';
   }
 
   if (selectedVillager.activeTaskKind === 'construct-building') {

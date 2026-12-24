@@ -85,7 +85,7 @@ function getStepInstruction(
 ): string {
   switch (stepId) {
     case 'select-villager':
-      return 'Click any villager on the map, choose a card in the Villagers roster, or focus the map and press V or 1–3.';
+      return 'Click any villager on the map, choose a card in the Villagers roster, or focus the map and press V or 1–9.';
     case 'gather-water':
       return 'With a villager selected, select Gather water or press G while the map is focused. Gathering repeats until you stop or switch jobs.';
     case 'gather-stone':
@@ -93,7 +93,7 @@ function getStepInstruction(
     case 'harvest-food':
       return `Select a villager and choose Tend plot (or press F on the focused map) to harvest food (+${snapshot.foodHarvestYield} food per cycle; uses 1 water each round).`;
     case 'place-building':
-      return `Choose Place structure (2×2) or press B on the focused map, move to a valid open site (arrow keys or pointer), and press Enter or Confirm placement (${snapshot.buildingStoneCost} stone).`;
+      return `Choose Highland House in the build menu (or press B on the focused map), move to a valid open site (arrow keys or pointer), and press Enter or Confirm placement (${snapshot.buildingStoneCost} stone).`;
     case 'complete-building':
       return 'Select any villager and choose Build site (C on the focused map) or Assign builder on the site card to finish construction.';
     case 'daily-food-cycle':
@@ -328,7 +328,7 @@ function deriveActiveCallout(
       return {
         tone: 'in-progress',
         icon: '▸',
-        text: `In progress: Valid 2×2 site previewed at Col ${col}, Row ${row}. Press Enter or choose Confirm placement to place it.`,
+        text: `In progress: Valid ${snapshot.placementPreview.footprint.cols}×${snapshot.placementPreview.footprint.rows} site previewed at Col ${col}, Row ${row}. Press Enter or choose Confirm placement to place it.`,
         isShortageCallout: false,
       };
     }

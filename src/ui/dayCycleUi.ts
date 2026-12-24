@@ -254,11 +254,19 @@ export function describeDayCycleTransition(
       return `Day ${lu.day} started (${phaseLabel}). Short by ${detail.missingText}.${tiredClause} ${detail.actionText}`;
     }
     const recoveryClause = prev.isTired && !next.isTired ? ' Villagers are rested again.' : '';
+    const cisternClause =
+      lu.cisternWaterAdded > 0
+        ? ` Rain Cistern added +${lu.cisternWaterAdded} water.`
+        : '';
+    const familyClause =
+      lu.arrivedVillagerIds.length > 0
+        ? ` A new family moved in! Welcome ${lu.arrivedVillagerIds.length === 2 ? '2 new villagers' : `${lu.arrivedVillagerIds.length} new villagers`} (village population: ${next.villagers.length}).`
+        : '';
     const consumedText =
       lu.waterRequired > 0
         ? `${lu.consumed} food and ${lu.waterConsumed} water`
         : `${lu.consumed} food`;
-    return `Day ${lu.day} started (${phaseLabel}). Consumed ${consumedText} (${lu.remainingFood} food, ${next.waterCount} water remaining).${recoveryClause}`;
+    return `Day ${lu.day} started (${phaseLabel}). Consumed ${consumedText} (${lu.remainingFood} food, ${next.waterCount} water remaining).${cisternClause}${familyClause}${recoveryClause}`;
   }
 
   const prevWarning = deriveUpcomingShortageWarning(prev);

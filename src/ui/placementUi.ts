@@ -1,6 +1,6 @@
 import type { MapController, MapSnapshot } from '../game/mapBridge';
 import {
-  PLACEHOLDER_BUILDING_SPEC,
+  BUILDING_SPECS,
   getPlacedBuildingAtCell,
   type PlacedBuilding,
 } from '../sim/buildingPlacement';
@@ -15,7 +15,7 @@ import {
 export interface PlacementUiState {
   readonly badgeTone: 'inactive' | 'valid' | 'invalid' | 'insufficient-stone';
   readonly badgeIcon: '○' | '✓' | '✕' | '!';
-  readonly badgeText: 'Inactive' | 'Valid 2×2 site' | 'Invalid site' | 'Needs 3 stone';
+  readonly badgeText: string;
   readonly stoneCostLabel: string;
   readonly hasEnoughStone: boolean;
   readonly candidateSummary: string;
@@ -34,17 +34,18 @@ export interface CellInspectionWithBuildings extends CellInspection {
 }
 
 export const PLACEMENT_IDLE_MESSAGE =
-  'Placement mode is off. Select Place structure (2×2) or press B when the map is focused to preview a 2×2 construction site (cost: 3 stone).';
+  'Placement mode is off. Choose a building below (Highland House, Growing Field, or Rain Cistern) or press B when the map is focused to preview a site.';
 
 export const PLACEMENT_ENTER_MESSAGE =
-  'Placement mode active. Choose an open 2×2 site with the pointer or arrow keys, then click or press Enter to place a construction site (cost: 3 stone).';
+  'Placement mode active. Choose an open site with the pointer or arrow keys, then click or press Enter to place the construction site.';
 
 export const PLACEMENT_EXIT_MESSAGE = 'Exited building placement mode.';
 
 /** Derives accessible status badges, summaries, and controls state from a map snapshot. */
 export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState {
   const preview = snapshot.placementPreview;
-  const cost = preview?.stoneCost ?? snapshot.buildingStoneCost;
+  const activeSpec = BUILDING_SPECS[preview?.kind ?? snapshot.placementKind];
+  const cost = preview?.stoneCost ?? activeSpec.stoneCost;
   const available = preview?.availableStone ?? snapshot.stoneCount;
   const hasEnoughStone = preview ? preview.hasEnoughStone : available >= cost;
   const stoneCostLabel = hasEnoughStone
@@ -60,7 +61,7 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
       badgeText: 'Inactive',
       stoneCostLabel,
       hasEnoughStone,
-      candidateSummary: `${PLACEHOLDER_BUILDING_SPEC.label} · In progress: ${snapshot.unfinishedSiteCount} · Built: ${snapshot.completedBuildingCount}`,
+      candidateSummary: `Choose a building below · In progress: ${snapshot.unfinishedSiteCount} · Built: ${snapshot.completedBuildingCount}`,
       canConfirm: false,
       liveAnnouncement,
     };
@@ -68,13 +69,17 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
 
   const endCol = preview.footprint.col + preview.footprint.cols - 1;
   const endRow = preview.footprint.row + preview.footprint.rows - 1;
-  const candidateSummary = `Candidate: Col ${preview.footprint.col}–${endCol}, Row ${preview.footprint.row}–${endRow} (2×2 footprint)`;
+  const sizeLabel = `${preview.footprint.cols}×${preview.footprint.rows}`;
+  const candidateSummary =
+    preview.footprint.cols === 1 && preview.footprint.rows === 1
+      ? `${activeSpec.shortName}: Col ${preview.footprint.col}, Row ${preview.footprint.row} (${sizeLabel})`
+      : `${activeSpec.shortName}: Col ${preview.footprint.col}–${endCol}, Row ${preview.footprint.row}–${endRow} (${sizeLabel} footprint)`;
 
   if (preview.valid) {
     return {
       badgeTone: 'valid',
       badgeIcon: '✓',
-      badgeText: 'Valid 2×2 site',
+      badgeText: `Valid ${sizeLabel} site`,
       stoneCostLabel,
       hasEnoughStone: true,
       candidateSummary,
@@ -87,7 +92,7 @@ export function derivePlacementUiState(snapshot: MapSnapshot): PlacementUiState 
     return {
       badgeTone: 'insufficient-stone',
       badgeIcon: '!',
-      badgeText: 'Needs 3 stone',
+      badgeText: `Needs ${cost} stone`,
       stoneCostLabel,
       hasEnoughStone: false,
       candidateSummary,

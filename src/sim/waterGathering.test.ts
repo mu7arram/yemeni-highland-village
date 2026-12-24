@@ -18,7 +18,7 @@ import {
   assignGatherStoneTask,
   assignGatherWaterTask,
   assignTendPlotTask,
-  buildValidatedRouteToWorkCell,
+  buildShortestRouteToWorkCell,
   createVillageSimulation,
   findWellProp,
   getAvailableWellWorkCells,
@@ -65,7 +65,9 @@ describe('multi-villager water-gathering simulation', () => {
       expect(entry.activity).toBe('walking-route');
       expect(entry.activeTask).toBeNull();
       expect(entry.returnState).toBeNull();
-      expect(entry.wellWorkConnectors).toHaveLength(2);
+      for (const workCell of sim.wellWorkCells) {
+        expect(buildShortestRouteToWorkCell(map, entry, workCell)).not.toBeNull();
+      }
       for (const cell of entry.villager.route) {
         const key = `${cell.col},${cell.row}`;
         expect(seenIdleCells.has(key)).toBe(false);
@@ -375,8 +377,7 @@ describe('multi-villager water-gathering simulation', () => {
     expect(v1Mid.activity).toBe('returning-to-route');
     expect(v1Mid.villager.position).toEqual({ col: 5.75, row: 7 });
 
-    const connectorTo67 = v1Mid.wellWorkConnectors[0];
-    const turnAround = buildValidatedRouteToWorkCell(map, v1Mid, connectorTo67);
+    const turnAround = buildShortestRouteToWorkCell(map, v1Mid, { col: 6, row: 7 });
     expect(turnAround).not.toBeNull();
     expect(turnAround?.route).toEqual([
       { col: 5, row: 7 },

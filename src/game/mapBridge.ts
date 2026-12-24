@@ -1,12 +1,18 @@
 import type {
+  BuildingKind,
   PlacedBuilding,
   PlacementRejectionReason,
 } from '../sim/buildingPlacement';
 import type { BuildingConstructionStatus } from '../sim/construction';
 import type { DailyFoodUpkeepReport, DayPhase } from '../sim/dayCycle';
 import type { FirstChapterProgressSummary } from '../sim/firstChapter';
+import type { SecondChapterProgressSummary } from '../sim/secondChapter';
 import type { VillageSave, VillageSaveSummary } from '../sim/villageSave';
-import type { VillagerActivity } from '../sim/waterGathering';
+import type {
+  ArrivedFamilyRecord,
+  FamilyArrivalStatus,
+  VillagerActivity,
+} from '../sim/waterGathering';
 import type { CardinalDirection, Footprint, GridCell, GridPoint } from '../world/iso';
 
 export type PanDirection = 'up' | 'down' | 'left' | 'right';
@@ -25,6 +31,7 @@ export interface VillagerSnapshot {
     | 'construct-building'
     | null;
   readonly isWaitingForWater: boolean;
+  readonly isStationaryHome?: boolean;
   readonly gatheringProgress: number;
   readonly assignedWorkCell: GridCell | null;
   readonly assignedBuildingId: string | null;
@@ -43,6 +50,7 @@ export interface PlacementCommandResult {
 }
 
 export interface PlacementPreviewSnapshot {
+  readonly kind: BuildingKind;
   readonly origin: GridCell;
   readonly footprint: Footprint;
   readonly anchor: GridPoint;
@@ -70,6 +78,7 @@ export interface LoadSaveCommandResult {
 
 export interface ConstructionSiteSnapshot {
   readonly id: string;
+  readonly kind: BuildingKind;
   readonly label: string;
   readonly origin: GridCell;
   readonly footprint: Footprint;
@@ -82,6 +91,8 @@ export interface ConstructionSiteSnapshot {
   readonly assignedBuilderId: string | null;
   readonly assignedBuilderLabel: string | null;
   readonly builderPhase: 'moving-to-site' | 'constructing' | null;
+  readonly hasFamily: boolean;
+  readonly familyMessage: string | null;
 }
 
 export interface MapSnapshot {
@@ -118,15 +129,20 @@ export interface MapSnapshot {
   readonly isTired: boolean;
   readonly isPlotWaitingForWater: boolean;
   readonly lastDailyUpkeep: DailyFoodUpkeepReport | null;
+  readonly arrivedFamilies: readonly ArrivedFamilyRecord[];
+  readonly familyStatus: FamilyArrivalStatus;
+  readonly rainCisternCompleted: boolean;
   readonly buildingStoneCost: number;
   readonly unfinishedSiteCount: number;
   readonly completedBuildingCount: number;
   readonly constructionSites: readonly ConstructionSiteSnapshot[];
   readonly placementActive: boolean;
+  readonly placementKind: BuildingKind;
   readonly placementPreview: PlacementPreviewSnapshot | null;
   readonly placedBuildings: readonly PlacedBuilding[];
   readonly lastPlacementFeedback: PlacementFeedbackSnapshot | null;
   readonly firstChapter: FirstChapterProgressSummary;
+  readonly secondChapter: SecondChapterProgressSummary;
   readonly zoom: number;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -146,19 +162,21 @@ export interface MapController {
   deselectVillager(): void;
   assignGatherWaterTask(villagerId?: string): TaskCommandResult;
   assignGatherStoneTask(villagerId?: string): TaskCommandResult;
-  assignTendPlotTask(villagerId?: string): TaskCommandResult;
+  assignTendPlotTask(villagerId?: string, fieldId?: string): TaskCommandResult;
   stopTendPlotTask(villagerId?: string): TaskCommandResult;
   stopWorkingTask(villagerId?: string): TaskCommandResult;
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,
   ): TaskCommandResult;
-  enterPlacementMode(origin?: GridCell): void;
+  enterPlacementMode(origin?: GridCell, kind?: BuildingKind): void;
   exitPlacementMode(): void;
   setPlacementCandidate(origin: GridCell): void;
   confirmPlacement(): PlacementCommandResult;
   skipFirstChapter(): void;
   resumeFirstChapter(): void;
+  skipSecondChapter(): void;
+  resumeSecondChapter(): void;
   refreshBounds(): void;
   exportSave(savedAt?: string): VillageSave;
   loadSave(raw: unknown): LoadSaveCommandResult;

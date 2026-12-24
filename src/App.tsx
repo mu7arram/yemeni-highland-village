@@ -14,6 +14,12 @@ import {
 import { detectVillageSoundEvents } from './audio/villageSoundEvents';
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
+  BUILDING_KINDS,
+  BUILDING_SPECS,
+  GROWING_FIELD_KIND,
+  type BuildingKind,
+} from './sim/buildingPlacement';
+import {
   CONSTRUCTION_STONE_COST,
   DAILY_FOOD_PER_VILLAGER,
   DAILY_WATER_PER_VILLAGER,
@@ -25,7 +31,9 @@ import {
   DEFAULT_VILLAGER_SPECS,
   DEFAULT_WELL_WORK_CELLS,
   FIRST_CHAPTER_STEP_ORDER,
+  SECOND_CHAPTER_STEP_ORDER,
   type FirstChapterProgressSummary,
+  type SecondChapterProgressSummary,
 } from './sim/waterGathering';
 import { MAX_ZOOM, MIN_ZOOM, type CardinalDirection } from './world/iso';
 import {
@@ -46,6 +54,7 @@ import {
   type ChapterActionFailure,
   type ChapterFeedbackTone,
 } from './ui/firstChapterUi';
+import { deriveSecondChapterUiState } from './ui/secondChapterUi';
 import {
   PLACEMENT_EXIT_MESSAGE,
   PLACEMENT_IDLE_MESSAGE,
@@ -104,6 +113,22 @@ const INITIAL_FIRST_CHAPTER: FirstChapterProgressSummary = {
   })),
 };
 
+const INITIAL_SECOND_CHAPTER: SecondChapterProgressSummary = {
+  mode: 'locked',
+  completedOnDay: null,
+  sustainedNineAtDawn: false,
+  activeStepId: null,
+  completedCount: 0,
+  totalCount: SECOND_CHAPTER_STEP_ORDER.length,
+  steps: SECOND_CHAPTER_STEP_ORDER.map((id) => ({
+    id,
+    completed: false,
+    status: 'upcoming',
+    currentCount: 0,
+    targetCount: id === 'reach-nine-and-sustain' ? 9 : 1,
+  })),
+};
+
 const INITIAL_SNAPSHOT: MapSnapshot = {
   sessionRevision: 0,
   selectedCell: DEFAULT_SELECTED_CELL,
@@ -138,15 +163,34 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   isTired: false,
   isPlotWaitingForWater: false,
   lastDailyUpkeep: null,
+  arrivedFamilies: [],
+  familyStatus: {
+    arrivedFamilyCount: 0,
+    maxFamilies: 3,
+    completedPlayerHouseCount: 0,
+    noMoreFamiliesWaiting: false,
+    waitingHouseId: null,
+    waitingHouseCount: 0,
+    nextVillagerCount: 5,
+    foodTargetForNextFamily: 0,
+    waterTargetForNextFamily: 0,
+    missingFood: 0,
+    missingWater: 0,
+    goalsReadyForFamilies: false,
+    statusMessage: null,
+  },
   buildingStoneCost: CONSTRUCTION_STONE_COST,
+  rainCisternCompleted: false,
   unfinishedSiteCount: 0,
   completedBuildingCount: 0,
   constructionSites: [],
   placementActive: false,
+  placementKind: 'placeholder-structure',
   placementPreview: null,
   placedBuildings: [],
   lastPlacementFeedback: null,
   firstChapter: INITIAL_FIRST_CHAPTER,
+  secondChapter: INITIAL_SECOND_CHAPTER,
   zoom: 0.75,
   minZoom: MIN_ZOOM,
   maxZoom: MAX_ZOOM,
@@ -159,6 +203,8 @@ export default function App() {
   const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
   const chapterBannerRef = useRef<HTMLElement>(null);
+  const villagerRosterRef = useRef<HTMLDivElement>(null);
+  const villagerCardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const controllerRef = useRef<MapController | null>(null);
   const audioEngineRef = useRef<VillageAudioEngine | null>(null);
   const saveBusyRef = useRef(false);
@@ -168,6 +214,7 @@ export default function App() {
     loadSoundPreferences(),
   );
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
+  const [rosterCanScroll, setRosterCanScroll] = useState(false);
   const [chapterFailure, setChapterFailure] = useState<ChapterActionFailure | null>(null);
   const [chapterFeedback, setChapterFeedback] = useState<{
     readonly tone: ChapterFeedbackTone;
@@ -390,10 +437,21 @@ export default function App() {
     () => deriveFirstChapterUiState(snapshot, chapterFailure),
     [snapshot, chapterFailure],
   );
+  const secondChapterUi = useMemo(
+    () => deriveSecondChapterUiState(snapshot),
+    [snapshot],
+  );
 
   useLayoutEffect(() => {
     controllerRef.current?.refreshBounds();
-  }, [chapterUi.mode, chapterUi.activeStep?.id, chapterUi.summaryText]);
+  }, [
+    chapterUi.mode,
+    chapterUi.activeStep?.id,
+    chapterUi.summaryText,
+    secondChapterUi.mode,
+    secondChapterUi.activeStep?.id,
+    secondChapterUi.summaryText,
+  ]);
 
   useEffect(() => {
     const banner = chapterBannerRef.current;
@@ -406,6 +464,38 @@ export default function App() {
       observer.disconnect();
     };
   }, []);
+  useEffect(() => {
+    const container = villagerRosterRef.current;
+    if (!container) return;
+    const updateScrollable = () => {
+      setRosterCanScroll(container.scrollHeight > container.clientHeight + 2);
+    };
+    updateScrollable();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(updateScrollable);
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+    };
+  }, [snapshot.villagers.length]);
+
+  useEffect(() => {
+    const selectedId = snapshot.selectedVillagerId;
+    const container = villagerRosterRef.current;
+    if (!selectedId || !container) return;
+    const card = villagerCardRefs.current.get(selectedId);
+    if (!card) return;
+    const containerTop = container.scrollTop;
+    const containerBottom = containerTop + container.clientHeight;
+    const cardTop = card.offsetTop;
+    const cardBottom = cardTop + card.offsetHeight;
+    if (cardTop < containerTop) {
+      container.scrollTop = cardTop;
+    } else if (cardBottom > containerBottom) {
+      container.scrollTop = cardBottom - container.clientHeight;
+    }
+  }, [snapshot.selectedVillagerId]);
+
   const dayCycleUi = useMemo(() => deriveDayCycleUiState(snapshot), [snapshot]);
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
   const saveUi = useMemo(() => deriveSaveUiViewModel(saveUiState), [saveUiState]);
@@ -416,6 +506,11 @@ export default function App() {
         ? snapshot.villagers.find((item) => item.id === snapshot.selectedVillagerId) ?? null
         : null,
     [snapshot.selectedVillagerId, snapshot.villagers],
+  );
+
+  const idleVillagerCount = useMemo(
+    () => snapshot.villagers.filter((item) => !item.hasActiveTask).length,
+    [snapshot.villagers],
   );
 
   const gatheringVillagers = useMemo(
@@ -496,6 +591,14 @@ export default function App() {
     controllerRef.current?.resumeFirstChapter();
   };
 
+  const handleSkipSecondChapter = () => {
+    controllerRef.current?.skipSecondChapter();
+  };
+
+  const handleResumeSecondChapter = () => {
+    controllerRef.current?.resumeSecondChapter();
+  };
+
   const handleSelectRosterVillager = (villagerId: string) => {
     const controller = controllerRef.current;
     if (!controller) return;
@@ -567,6 +670,17 @@ export default function App() {
     }
   };
 
+  const handleStartBuildingPlacement = (kind: BuildingKind) => {
+    const controller = controllerRef.current;
+    if (!controller) return;
+    setChapterFailure(null);
+    const defaultOrigin =
+      kind === GROWING_FIELD_KIND
+        ? { col: 10, row: 13 }
+        : snapshot.selectedCell;
+    controller.enterPlacementMode(defaultOrigin, kind);
+  };
+
   const handleTogglePlacementMode = () => {
     const controller = controllerRef.current;
     if (!controller) return;
@@ -574,7 +688,7 @@ export default function App() {
     if (snapshot.placementActive) {
       controller.exitPlacementMode();
     } else {
-      controller.enterPlacementMode();
+      controller.enterPlacementMode(undefined, snapshot.placementKind);
     }
   };
 
@@ -744,17 +858,21 @@ export default function App() {
         controller.selectVillager();
         break;
       case '1':
-        event.preventDefault();
-        controller.selectVillager('villager-1');
-        break;
       case '2':
-        event.preventDefault();
-        controller.selectVillager('villager-2');
-        break;
       case '3':
+      case '4':
+      case '5':
+      case '6':
+      case '7':
+      case '8':
+      case '9': {
         event.preventDefault();
-        controller.selectVillager('villager-3');
+        const targetId = `villager-${event.key}`;
+        if (snapshot.villagers.some((item) => item.id === targetId)) {
+          controller.selectVillager(targetId);
+        }
         break;
+      }
       case 'Escape':
         if (snapshot.selectedVillagerId !== null) {
           event.preventDefault();
@@ -964,63 +1082,133 @@ export default function App() {
             className="chapter-banner"
             aria-labelledby="chapter-banner-heading"
           >
-            <div className="chapter-banner-header">
-              <div className="chapter-banner-identity">
-                <span
-                  className={
-                    chapterUi.headerBadgeTone === 'walkable'
-                      ? 'status-badge status-badge-walkable'
-                      : chapterUi.headerBadgeTone === 'warning'
-                        ? 'status-badge status-badge-warning'
-                        : chapterUi.headerBadgeTone === 'blocked'
-                          ? 'status-badge status-badge-blocked'
-                          : 'status-badge status-badge-inactive'
-                  }
-                >
-                  <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
-                  <span>{chapterUi.headerBadgeText}</span>
-                </span>
-                {chapterUi.mode === 'active' && chapterUi.activeStep ? (
-                  <>
-                    <h3 id="chapter-banner-heading" className="chapter-banner-title">
-                      Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
-                    </h3>
-                    <span className="chapter-active-progress">
-                      {chapterUi.activeStep.progressLabel}
+            {secondChapterUi.visible ? (
+              <>
+                <div className="chapter-banner-header">
+                  <div className="chapter-banner-identity">
+                    <span
+                      className={
+                        secondChapterUi.mode === 'completed'
+                          ? 'status-badge status-badge-walkable'
+                          : secondChapterUi.mode === 'skipped'
+                            ? 'status-badge status-badge-inactive'
+                            : 'status-badge status-badge-warning'
+                      }
+                    >
+                      <span aria-hidden="true">
+                        {secondChapterUi.mode === 'completed'
+                          ? '✓'
+                          : secondChapterUi.mode === 'skipped'
+                            ? '○'
+                            : '▸'}
+                      </span>
+                      <span>{secondChapterUi.headerBadgeText}</span>
                     </span>
-                  </>
+                    {secondChapterUi.mode === 'active' && secondChapterUi.activeStep ? (
+                      <>
+                        <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                          Goal {secondChapterUi.activeStep.stepNumber}:{' '}
+                          {secondChapterUi.activeStep.title}
+                        </h3>
+                        <span className="chapter-active-progress">
+                          {secondChapterUi.activeStep.progressLabel}
+                        </span>
+                      </>
+                    ) : (
+                      <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                        A growing village
+                      </h3>
+                    )}
+                  </div>
+
+                  {secondChapterUi.mode === 'active' ? (
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={handleSkipSecondChapter}
+                    >
+                      Skip guide
+                    </button>
+                  ) : secondChapterUi.mode === 'skipped' ? (
+                    <button
+                      type="button"
+                      className="control-button control-button-primary"
+                      onClick={handleResumeSecondChapter}
+                    >
+                      Resume guide
+                    </button>
+                  ) : null}
+                </div>
+
+                {secondChapterUi.mode === 'active' && secondChapterUi.activeStep ? (
+                  <p className="chapter-instruction">
+                    {secondChapterUi.activeStep.instruction}
+                  </p>
                 ) : (
-                  <h3 id="chapter-banner-heading" className="chapter-banner-title">
-                    First village chapter
-                  </h3>
+                  <p className="chapter-summary">{secondChapterUi.summaryText}</p>
                 )}
-              </div>
-
-              {chapterUi.mode === 'active' ? (
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={handleSkipFirstChapter}
-                >
-                  Skip guide
-                </button>
-              ) : chapterUi.mode === 'skipped' ? (
-                <button
-                  type="button"
-                  className="control-button control-button-primary"
-                  onClick={handleResumeFirstChapter}
-                >
-                  Resume guide
-                </button>
-              ) : null}
-            </div>
-
-            {chapterUi.mode === 'active' && chapterUi.activeStep ? (
-              <p className="chapter-instruction">
-                {chapterUi.activeStep.instruction}
-              </p>
+              </>
             ) : (
-              <p className="chapter-summary">{chapterUi.summaryText}</p>
+              <>
+                <div className="chapter-banner-header">
+                  <div className="chapter-banner-identity">
+                    <span
+                      className={
+                        chapterUi.headerBadgeTone === 'walkable'
+                          ? 'status-badge status-badge-walkable'
+                          : chapterUi.headerBadgeTone === 'warning'
+                            ? 'status-badge status-badge-warning'
+                            : chapterUi.headerBadgeTone === 'blocked'
+                              ? 'status-badge status-badge-blocked'
+                              : 'status-badge status-badge-inactive'
+                      }
+                    >
+                      <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
+                      <span>{chapterUi.headerBadgeText}</span>
+                    </span>
+                    {chapterUi.mode === 'active' && chapterUi.activeStep ? (
+                      <>
+                        <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                          Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
+                        </h3>
+                        <span className="chapter-active-progress">
+                          {chapterUi.activeStep.progressLabel}
+                        </span>
+                      </>
+                    ) : (
+                      <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                        First village chapter
+                      </h3>
+                    )}
+                  </div>
+
+                  {chapterUi.mode === 'active' ? (
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={handleSkipFirstChapter}
+                    >
+                      Skip guide
+                    </button>
+                  ) : chapterUi.mode === 'skipped' ? (
+                    <button
+                      type="button"
+                      className="control-button control-button-primary"
+                      onClick={handleResumeFirstChapter}
+                    >
+                      Resume guide
+                    </button>
+                  ) : null}
+                </div>
+
+                {chapterUi.mode === 'active' && chapterUi.activeStep ? (
+                  <p className="chapter-instruction">
+                    {chapterUi.activeStep.instruction}
+                  </p>
+                ) : (
+                  <p className="chapter-summary">{chapterUi.summaryText}</p>
+                )}
+              </>
             )}
           </section>
 
@@ -1116,6 +1304,62 @@ export default function App() {
           </div>
 
           <div className="map-hud">
+            {secondChapterUi.visible ? (
+              <section
+                className="chapter-panel second-chapter-panel"
+                aria-labelledby="second-chapter-heading"
+              >
+                <div className="chapter-header">
+                  <div className="chapter-identity">
+                    <h3 id="second-chapter-heading" className="villager-name">
+                      A growing village
+                    </h3>
+                    <span
+                      className={
+                        secondChapterUi.mode === 'completed'
+                          ? 'status-badge status-badge-walkable'
+                          : secondChapterUi.mode === 'skipped'
+                            ? 'status-badge status-badge-inactive'
+                            : 'status-badge status-badge-warning'
+                      }
+                    >
+                      <span aria-hidden="true">
+                        {secondChapterUi.mode === 'completed'
+                          ? '✓'
+                          : secondChapterUi.mode === 'skipped'
+                            ? '○'
+                            : '▸'}
+                      </span>
+                      <span>
+                        {secondChapterUi.completedCount} / {secondChapterUi.totalCount}
+                      </span>
+                    </span>
+                  </div>
+                </div>
+                <ol className="chapter-steps" aria-label="A growing village goals">
+                  {secondChapterUi.steps.map((step) => (
+                    <li
+                      key={step.id}
+                      className={
+                        step.status === 'completed'
+                          ? 'chapter-step chapter-step-completed'
+                          : step.status === 'active'
+                            ? 'chapter-step chapter-step-active'
+                            : 'chapter-step'
+                      }
+                    >
+                      <div className="chapter-step-row">
+                        <span className="chapter-step-title">
+                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                          {step.stepNumber}. {step.title}
+                        </span>
+                        <span className="chapter-step-count">{step.progressLabel}</span>
+                      </div>
+                    </li>
+                  ))}
+                </ol>
+              </section>
+            ) : null}
             <section
               className="chapter-panel"
               aria-labelledby="chapter-panel-heading"
@@ -1319,6 +1563,11 @@ export default function App() {
               </div>
 
               <p className="rhythm-summary">{dayCycleUi.summaryText}</p>
+              {snapshot.familyStatus.statusMessage ? (
+                <p className="rhythm-summary family-status-summary">
+                  {snapshot.familyStatus.statusMessage}
+                </p>
+              ) : null}
 
               <p
                 className={
@@ -1340,7 +1589,7 @@ export default function App() {
               <div className="villager-header">
                 <div className="villager-identity">
                   <h3 id="villager-panel-heading" className="villager-name">
-                    Villagers ({snapshot.villagers.length})
+                    Villagers ({snapshot.villagers.length}), {idleVillagerCount} idle
                   </h3>
                   <span
                     className={
@@ -1419,41 +1668,66 @@ export default function App() {
                 </p>
               </div>
 
-              <div
-                className="villager-roster"
-                role="group"
-                aria-label="Select villager"
-              >
-                {snapshot.villagers.map((villager) => {
-                  const isSelected = snapshot.selectedVillagerId === villager.id;
-                  return (
-                    <button
-                      key={villager.id}
-                      type="button"
-                      className={
-                        isSelected
-                          ? 'control-button villager-card villager-card-selected'
-                          : 'control-button villager-card'
-                      }
-                      aria-pressed={isSelected}
-                      onClick={() => handleSelectRosterVillager(villager.id)}
-                    >
-                      <span
-                        className={`villager-swatch villager-swatch-${villager.id}`}
-                        aria-hidden="true"
-                      />
-                      <span className="villager-card-text">
-                        <span className="villager-card-title">
-                          <span aria-hidden="true">{isSelected ? '✓' : '○'}</span>{' '}
-                          {villager.label}
+              <div className="villager-roster-wrap">
+                <div
+                  ref={villagerRosterRef}
+                  className="villager-roster"
+                  role="group"
+                  aria-label="Select villager"
+                >
+                  {snapshot.villagers.map((villager) => {
+                    const isSelected = snapshot.selectedVillagerId === villager.id;
+                    const isIdle = !villager.hasActiveTask;
+                    const cycleMatch = /^villager-(\d+)$/.exec(villager.id);
+                    const swatchIndex = cycleMatch
+                      ? ((Number.parseInt(cycleMatch[1], 10) - 1) % 3) + 1
+                      : 1;
+                    return (
+                      <button
+                        key={villager.id}
+                        ref={(el) => {
+                          if (el) {
+                            villagerCardRefs.current.set(villager.id, el);
+                          } else {
+                            villagerCardRefs.current.delete(villager.id);
+                          }
+                        }}
+                        type="button"
+                        className={
+                          isSelected
+                            ? 'control-button villager-card villager-card-selected'
+                            : isIdle
+                              ? 'control-button villager-card villager-card-idle'
+                              : 'control-button villager-card'
+                        }
+                        aria-pressed={isSelected}
+                        onClick={() => handleSelectRosterVillager(villager.id)}
+                      >
+                        <span
+                          className={`villager-swatch villager-swatch-villager-${swatchIndex}`}
+                          aria-hidden="true"
+                        />
+                        <span className="villager-card-text">
+                          <span className="villager-card-title">
+                            <span aria-hidden="true">{isSelected ? '✓' : '○'}</span>{' '}
+                            {villager.label}
+                            {isIdle ? (
+                              <span className="villager-idle-badge">Idle</span>
+                            ) : null}
+                          </span>
+                          <span className="villager-card-status">
+                            {formatShortActivity(villager)}
+                          </span>
                         </span>
-                        <span className="villager-card-status">
-                          {formatShortActivity(villager)}
-                        </span>
-                      </span>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  })}
+                </div>
+                {rosterCanScroll ? (
+                  <p className="villager-roster-scroll-hint">
+                    Scroll list to see all {snapshot.villagers.length} villagers
+                  </p>
+                ) : null}
               </div>
 
               {gatheringVillagers.length > 0 ? (
@@ -1623,21 +1897,48 @@ export default function App() {
               </div>
 
               <p className="placement-summary">{placementUi.candidateSummary}</p>
+              {snapshot.familyStatus.noMoreFamiliesWaiting ? (
+                <p className="placement-summary">No more families are waiting</p>
+              ) : null}
 
               <div
-                className="placement-actions"
+                className="placement-actions build-menu"
                 role="group"
-                aria-label="Building placement controls"
+                aria-label="Choose a building to place"
               >
                 {!snapshot.placementActive ? (
-                  <button
-                    type="button"
-                    className="control-button control-button-primary"
-                    aria-describedby="placement-live-status"
-                    onClick={handleTogglePlacementMode}
-                  >
-                    Place structure (2×2)
-                  </button>
+                  BUILDING_KINDS.map((kind) => {
+                    const spec = BUILDING_SPECS[kind];
+                    const existingCount = snapshot.placedBuildings.filter(
+                      (b) => b.kind === kind,
+                    ).length;
+                    const atLimit = spec.limit !== null && existingCount >= spec.limit;
+                    const limitLabel =
+                      spec.limit !== null
+                        ? `${existingCount} / ${spec.limit}`
+                        : snapshot.familyStatus.noMoreFamiliesWaiting
+                          ? 'No more families waiting'
+                          : `${existingCount} built`;
+                    return (
+                      <button
+                        key={kind}
+                        type="button"
+                        className="control-button build-menu-item"
+                        aria-describedby="placement-live-status"
+                        disabled={atLimit}
+                        onClick={() => handleStartBuildingPlacement(kind)}
+                      >
+                        <span className="build-menu-item-title">
+                          <strong>{spec.shortName}</strong>{' '}
+                          <span>
+                            ({spec.footprintSize.cols}×{spec.footprintSize.rows} ·{' '}
+                            {spec.stoneCost} stone · {limitLabel})
+                          </span>
+                        </span>
+                        <span className="build-menu-item-desc">{spec.description}</span>
+                      </button>
+                    );
+                  })
                 ) : (
                   <>
                     <button
@@ -1726,6 +2027,9 @@ export default function App() {
                         </div>
 
                         <p className="construction-site-meta">{builderText}</p>
+                        {site.familyMessage ? (
+                          <p className="construction-site-meta">{site.familyMessage}</p>
+                        ) : null}
 
                         {!isCompleted ? (
                           <div className="construction-site-controls">
@@ -2029,27 +2333,21 @@ export default function App() {
           </div>
 
           <p id="map-controls-help" className="world-caption">
-            Follow the guided First village chapter above (or choose Skip guide / Resume guide to switch between guided onboarding and free sandbox play). Click a villager (or press V to cycle / 1–3 to select directly when the map is focused)
-            and press G or Gather water to draw water at one of two well-adjacent work spots, press
-            T or Gather stone to gather stone at the single-capacity upper limestone boulder work
-            spot, press F or Tend plot to tend the single-capacity growing plot at Col 5, Row 13
-            repeatedly (+2 food per cycle until stopped or reassigned), or press C or Build site to
-            send one builder to an unfinished construction site. Each day advances through Morning,
-            Midday, Evening, and Night and consumes 1 shared food per villager (3 food/day) at the
-            day boundary without negative totals or villager penalties. Select Place structure
-            (2×2) or press B to preview a 2×2 site (cost: 3 stone), click or press Enter to place an
-            unfinished site when valid and affordable, and press Escape to cancel. Switching a
-            builder to another task preserves construction progress without refunding stone and opens
-            the work spot for another villager. Use Save village and Load saved village to persist
-            resources, day/phase progress, chapter progress and preference, villagers, active tasks,
-            construction progress, and placed structures locally in this browser (IndexedDB for this
-            site origin). Drag or use WASD / Shift+Arrows to pan, scroll, pinch, or press + / − to
-            zoom, click or press Arrow keys to inspect tiles, and press 0 to reset. Uses the first
-            reviewed village art set for villagers, highland dwellings, construction sites, and the
-            cultivated plot alongside geometric placeholders for terrain and remaining landmarks;
-            multiple building types, multiple stone sources, additional growing plots, crop-specific
-            art, health/death penalties, weather/seasons, construction animations, refunds/demolition,
-            general pathfinding, and audio are not implemented yet.
+            Follow the goal banner above the map (First village chapter goals 1–7, followed by A
+            growing village; use Skip guide / Resume guide anytime). Click a villager (or press V
+            to cycle / 1–9 to select directly when the map is focused) and press G or Gather water
+            to draw water at the well, T or Gather stone at the upper limestone boulder, F or Tend
+            plot to tend the nearest free growing field (+2 food per cycle, 1 water per round), or
+            C or Build site to send a builder to an unfinished site. Each day advances through
+            Morning, Midday, Evening, and Night and consumes 1 food per villager (plus 1 water per
+            villager once goals 1–6 are met). Choose Highland House (2×2, 3 stone), Growing Field
+            (1×1, 2 stone, terraced farmland rows 12–15), or Rain Cistern (1×1, 4 stone, +6 water
+            at dawn) below, or press B to preview a Highland House; click or press Enter to place,
+            and press Escape to cancel. Finished Highland Houses bring families of 2 at good dawns
+            (up to 9 villagers). Use Save village and Load saved village to store progress locally
+            in this browser (IndexedDB schema v7, migrating v1–v6). Drag or use WASD / Shift+Arrows
+            to pan, scroll, pinch, or press + / − to zoom, click or press Arrow keys to inspect
+            tiles, and press 0 to reset.
           </p>
         </section>
       </main>

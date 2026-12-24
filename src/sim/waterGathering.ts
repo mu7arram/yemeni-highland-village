@@ -6,6 +6,7 @@ import {
 } from '../world/iso';
 import {
   getCellAt,
+  createSampleMap,
   withGrowingPlotAt,
   type MapProp,
   type SampleMap,
@@ -18,14 +19,17 @@ import {
   createVillagerState,
   getCardinalDirectionBetween,
   interpolateSegmentPosition,
-  validateWalkablePath,
   type VillagerState,
 } from './villagerMovement';
 import {
+  GROWING_FIELD_KIND,
+  RAIN_CISTERN_DAWN_WATER,
+  RAIN_CISTERN_KIND,
   confirmCandidatePlacement,
   createInitialBuildingPlacementState,
   getPlacedBuildingAtCell,
   placeBuildingAt,
+  type BuildingKind,
   type BuildingPlacementState,
   type PlacedBuilding,
   type PlacementEvaluation,
@@ -33,10 +37,15 @@ import {
 import {
   CONSTRUCTION_STONE_COST,
   DEFAULT_CONSTRUCTION_TICKS,
-  buildVillagerConnectorToWorkCell,
   getPlacedFootprintCellKeys,
   validateWalkablePathWithoutBuildings,
 } from './construction';
+import {
+  collectReachableFromFootpath,
+  findShortestReturnToLoop,
+  findShortestWalkableRoute,
+  isWalkableGridCell,
+} from './pathfinding';
 import {
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
@@ -98,6 +107,20 @@ import {
   type FirstChapterStepProgress,
   type FirstChapterStepStatus,
 } from './firstChapter';
+import {
+  SECOND_CHAPTER_STEP_ORDER,
+  areAllSecondChapterStepsCompleted,
+  createInitialSecondChapterState,
+  deriveMigratedSecondChapterState,
+  deriveSecondChapterProgress,
+  syncSecondChapterState,
+  type SecondChapterMode,
+  type SecondChapterProgressSummary,
+  type SecondChapterState,
+  type SecondChapterStepId,
+  type SecondChapterStepProgress,
+  type SecondChapterStepStatus,
+} from './secondChapter';
 
 export {
   CONSTRUCTION_STONE_COST,
@@ -122,13 +145,19 @@ export {
   FOOD_PLOT_PROP_ID,
   FOOD_ROUND_WATER_COST,
   MIN_TICKS_PER_DAY,
+  RAIN_CISTERN_DAWN_WATER,
+  SECOND_CHAPTER_STEP_ORDER,
   STONE_PROP_ID,
   TIRED_WORK_DURATION_MULTIPLIER,
   areAllFirstChapterStepsCompleted,
+  areAllSecondChapterStepsCompleted,
   areFirstChapterPrerequisitesCompleted,
   createInitialFirstChapterState,
+  createInitialSecondChapterState,
   deriveFirstChapterProgress,
   deriveMigratedFirstChapterState,
+  deriveMigratedSecondChapterState,
+  deriveSecondChapterProgress,
   evaluateFirstChapterStepCompletion,
   findFoodPlotProp,
   findStoneProp,
@@ -142,6 +171,7 @@ export {
   isFullUpkeepActiveNow,
   isStoneAdjacentWorkCell,
   syncFirstChapterState,
+  syncSecondChapterState,
   type DailyFoodUpkeepReport,
   type DayCycleState,
   type DayPhase,
@@ -152,6 +182,12 @@ export {
   type FirstChapterStepProgress,
   type FirstChapterStepStatus,
   type FoodPlotPlacementCandidate,
+  type SecondChapterMode,
+  type SecondChapterProgressSummary,
+  type SecondChapterState,
+  type SecondChapterStepId,
+  type SecondChapterStepProgress,
+  type SecondChapterStepStatus,
 };
 
 /** Identifier of the central village well prop on the sample map. */
@@ -165,6 +201,53 @@ export const DEFAULT_WELL_WORK_CELLS: readonly GridCell[] = [
   { col: 6, row: 7 },
   { col: 7, row: 6 },
 ];
+
+/** Number of villagers in each arriving family. */
+export const FAMILY_SIZE = 2;
+
+/** Maximum number of new families that can move into player-built houses. */
+export const MAX_ARRIVING_FAMILIES = 3;
+
+/** Maximum village population (3 starting residents + 3 families of 2). */
+export const MAX_VILLAGERS = 3 + MAX_ARRIVING_FAMILIES * FAMILY_SIZE;
+
+/** Saved per-field water and growing progress, preserved when a farmer leaves mid-round. */
+export interface FieldWorkState {
+  readonly watered: boolean;
+  readonly workTicksElapsed: number;
+}
+
+/** Descriptor for any usable food-growing field (original plot or completed extra field). */
+export interface FoodFieldDescriptor {
+  readonly id: string;
+  readonly label: string;
+  readonly plotCell: GridCell;
+  readonly workCell: GridCell;
+}
+
+/** Record of a family that moved into a completed player-built house. */
+export interface ArrivedFamilyRecord {
+  readonly houseId: string;
+  readonly villagerIds: readonly [string, string];
+  readonly arrivedOnDay: number;
+}
+
+/** Player-facing status summary of house-driven family arrivals. */
+export interface FamilyArrivalStatus {
+  readonly arrivedFamilyCount: number;
+  readonly maxFamilies: number;
+  readonly completedPlayerHouseCount: number;
+  readonly noMoreFamiliesWaiting: boolean;
+  readonly waitingHouseId: string | null;
+  readonly waitingHouseCount: number;
+  readonly nextVillagerCount: number;
+  readonly foodTargetForNextFamily: number;
+  readonly waterTargetForNextFamily: number;
+  readonly missingFood: number;
+  readonly missingWater: number;
+  readonly goalsReadyForFamilies: boolean;
+  readonly statusMessage: string | null;
+}
 
 /** Fixed simulation ticks spent drawing water at the well (100 * 20 ms = 2.0 s). */
 export const DEFAULT_WATER_GATHER_TICKS = 100;
@@ -187,13 +270,16 @@ export type GatherStoneTaskPhase = 'moving-to-stone' | 'gathering';
 export type TendPlotTaskPhase = 'moving-to-plot' | 'waiting-for-water' | 'tending';
 export type ConstructBuildingTaskPhase = 'moving-to-site' | 'constructing';
 
-export interface WorkConnector {
-  readonly workCell: GridCell;
-  readonly path: readonly GridCell[];
-  readonly routeIndex: number;
+export interface VillageVillagerState {
+  readonly id: string;
+  readonly label: string;
+  readonly villager: VillagerState;
+  readonly homeCell: GridCell | null;
+  readonly activity: VillagerActivity;
+  readonly workSubTick: 0 | 1;
+  readonly activeTask: VillagerTask | null;
+  readonly returnState: ReturnRouteState | null;
 }
-
-export type WellWorkConnector = WorkConnector;
 
 export interface ReturnRouteState {
   readonly route: readonly GridCell[];
@@ -275,17 +361,11 @@ export interface VillageResources {
   readonly food: number;
 }
 
-export interface VillageVillagerState {
+export interface CreateVillageVillagerOptions {
   readonly id: string;
   readonly label: string;
-  readonly villager: VillagerState;
-  readonly activity: VillagerActivity;
-  readonly workSubTick: 0 | 1;
-  readonly activeTask: VillagerTask | null;
-  readonly returnState: ReturnRouteState | null;
-  readonly wellWorkConnectors: readonly WellWorkConnector[];
-  readonly stoneWorkConnector: WorkConnector | null;
-  readonly foodWorkConnector: WorkConnector | null;
+  readonly route: readonly GridCell[];
+  readonly ticksPerCell?: number;
 }
 
 export interface VillageSimulationState {
@@ -311,17 +391,10 @@ export interface VillageSimulationState {
   readonly constructionWorkTicksRequired: number;
   readonly dayCycle: DayCycleState;
   readonly buildingPlacement: BuildingPlacementState;
+  readonly fieldStates: Readonly<Record<string, FieldWorkState>>;
+  readonly arrivedFamilies: readonly ArrivedFamilyRecord[];
   readonly firstChapter: FirstChapterState;
-}
-
-export interface CreateVillageVillagerOptions {
-  readonly id: string;
-  readonly label: string;
-  readonly route: readonly GridCell[];
-  readonly wellWorkConnectors: readonly (readonly GridCell[])[];
-  readonly stoneWorkConnector?: readonly GridCell[];
-  readonly foodWorkConnector?: readonly GridCell[];
-  readonly ticksPerCell?: number;
+  readonly secondChapter: SecondChapterState;
 }
 
 export interface CreateVillageSimulationOptions {
@@ -397,12 +470,14 @@ export interface VillageElapsedStep {
 export interface BuiltWorkRoute {
   readonly route: readonly GridCell[];
   readonly segmentTick: number;
-  readonly connectorStartIndexInRoute: number;
+  readonly travelTicks: number;
 }
+
+const DEFAULT_FALLBACK_MAP: SampleMap = createSampleMap();
 
 /**
  * Authored villager group with pairwise non-overlapping walkable loops around
- * the central clearing and authored connectors to both well work cells.
+ * the central clearing. Work, return, and job-switch routes are found dynamically.
  */
 export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
   {
@@ -418,45 +493,6 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
       { col: 4, row: 7 },
       { col: 4, row: 6 },
     ],
-    wellWorkConnectors: [
-      [
-        { col: 5, row: 7 },
-        { col: 6, row: 7 },
-      ],
-      [
-        { col: 5, row: 5 },
-        { col: 6, row: 5 },
-        { col: 7, row: 5 },
-        { col: 7, row: 6 },
-      ],
-    ],
-    stoneWorkConnector: [
-      { col: 5, row: 5 },
-      { col: 6, row: 5 },
-      { col: 7, row: 5 },
-      { col: 7, row: 4 },
-      { col: 7, row: 3 },
-      { col: 8, row: 3 },
-      { col: 9, row: 3 },
-      { col: 10, row: 3 },
-      { col: 11, row: 3 },
-      { col: 12, row: 3 },
-      { col: 13, row: 3 },
-      { col: 14, row: 3 },
-      { col: 14, row: 2 },
-    ],
-    foodWorkConnector: [
-      { col: 5, row: 7 },
-      { col: 6, row: 7 },
-      { col: 7, row: 7 },
-      { col: 7, row: 8 },
-      { col: 7, row: 9 },
-      { col: 7, row: 10 },
-      { col: 7, row: 11 },
-      { col: 7, row: 12 },
-      { col: 7, row: 13 },
-      { col: 6, row: 13 },
-    ],
   },
   {
     id: 'villager-2',
@@ -470,40 +506,6 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
       { col: 8, row: 6 },
       { col: 8, row: 5 },
       { col: 9, row: 5 },
-    ],
-    wellWorkConnectors: [
-      [
-        { col: 8, row: 6 },
-        { col: 7, row: 6 },
-      ],
-      [
-        { col: 8, row: 7 },
-        { col: 7, row: 7 },
-        { col: 6, row: 7 },
-      ],
-    ],
-    stoneWorkConnector: [
-      { col: 8, row: 5 },
-      { col: 8, row: 4 },
-      { col: 8, row: 3 },
-      { col: 9, row: 3 },
-      { col: 10, row: 3 },
-      { col: 11, row: 3 },
-      { col: 12, row: 3 },
-      { col: 13, row: 3 },
-      { col: 14, row: 3 },
-      { col: 14, row: 2 },
-    ],
-    foodWorkConnector: [
-      { col: 8, row: 7 },
-      { col: 8, row: 8 },
-      { col: 8, row: 9 },
-      { col: 8, row: 10 },
-      { col: 8, row: 11 },
-      { col: 8, row: 12 },
-      { col: 8, row: 13 },
-      { col: 7, row: 13 },
-      { col: 6, row: 13 },
     ],
   },
   {
@@ -521,40 +523,6 @@ export const DEFAULT_VILLAGER_SPECS: readonly CreateVillageVillagerOptions[] = [
       { col: 9, row: 9 },
       { col: 9, row: 10 },
     ],
-    wellWorkConnectors: [
-      [
-        { col: 6, row: 8 },
-        { col: 6, row: 7 },
-      ],
-      [
-        { col: 7, row: 8 },
-        { col: 7, row: 7 },
-        { col: 7, row: 6 },
-      ],
-    ],
-    stoneWorkConnector: [
-      { col: 7, row: 8 },
-      { col: 7, row: 7 },
-      { col: 7, row: 6 },
-      { col: 7, row: 5 },
-      { col: 7, row: 4 },
-      { col: 7, row: 3 },
-      { col: 8, row: 3 },
-      { col: 9, row: 3 },
-      { col: 10, row: 3 },
-      { col: 11, row: 3 },
-      { col: 12, row: 3 },
-      { col: 13, row: 3 },
-      { col: 14, row: 3 },
-      { col: 14, row: 2 },
-    ],
-    foodWorkConnector: [
-      { col: 7, row: 10 },
-      { col: 7, row: 11 },
-      { col: 7, row: 12 },
-      { col: 7, row: 13 },
-      { col: 6, row: 13 },
-    ],
   },
 ];
 
@@ -569,102 +537,12 @@ function roundToCell(position: GridPoint): GridCell {
   };
 }
 
-function cellsEqual(a: GridCell, b: GridCell): boolean {
-  return a.col === b.col && a.row === b.row;
-}
-
 function cellKey(cell: GridCell): string {
   return `${cell.col},${cell.row}`;
 }
 
 function cloneCell(cell: GridCell): GridCell {
   return { col: cell.col, row: cell.row };
-}
-
-function sliceForward(
-  route: readonly GridCell[],
-  startIndex: number,
-  endIndex: number,
-): GridCell[] {
-  const result: GridCell[] = [];
-  const length = route.length;
-  let index = startIndex;
-  for (let step = 0; step < length; step += 1) {
-    result.push(cloneCell(route[index]));
-    if (index === endIndex) break;
-    index = (index + 1) % length;
-  }
-  return result;
-}
-
-function sliceBackward(
-  route: readonly GridCell[],
-  startIndex: number,
-  endIndex: number,
-): GridCell[] {
-  const result: GridCell[] = [];
-  const length = route.length;
-  let index = startIndex;
-  for (let step = 0; step < length; step += 1) {
-    result.push(cloneCell(route[index]));
-    if (index === endIndex) break;
-    index = (index - 1 + length) % length;
-  }
-  return result;
-}
-
-function buildShortestLoopSlice(
-  villager: VillagerState,
-  targetRouteIndex: number,
-): { readonly route: readonly GridCell[]; readonly segmentTick: number } {
-  const loop = villager.route;
-  const length = loop.length;
-  const currentIndex = villager.routeIndex;
-  const segmentTick = villager.segmentTick;
-  const ticksPerCell = villager.ticksPerCell;
-
-  if (segmentTick === 0) {
-    if (currentIndex === targetRouteIndex) {
-      return {
-        route: [cloneCell(loop[targetRouteIndex])],
-        segmentTick: 0,
-      };
-    }
-    const forwardSteps = (targetRouteIndex - currentIndex + length) % length;
-    const backwardSteps = (currentIndex - targetRouteIndex + length) % length;
-    return {
-      route:
-        forwardSteps <= backwardSteps
-          ? sliceForward(loop, currentIndex, targetRouteIndex)
-          : sliceBackward(loop, currentIndex, targetRouteIndex),
-      segmentTick: 0,
-    };
-  }
-
-  const nextIndex = (currentIndex + 1) % length;
-  const forwardStepsFromNext = (targetRouteIndex - nextIndex + length) % length;
-  const backwardStepsFromCurrent = (currentIndex - targetRouteIndex + length) % length;
-
-  const forwardTicks = ticksPerCell - segmentTick + forwardStepsFromNext * ticksPerCell;
-  const backwardTicks = segmentTick + backwardStepsFromCurrent * ticksPerCell;
-
-  if (forwardTicks <= backwardTicks) {
-    return {
-      route: [
-        cloneCell(loop[currentIndex]),
-        ...sliceForward(loop, nextIndex, targetRouteIndex),
-      ],
-      segmentTick,
-    };
-  }
-
-  return {
-    route: [
-      cloneCell(loop[nextIndex]),
-      ...sliceBackward(loop, currentIndex, targetRouteIndex),
-    ],
-    segmentTick: ticksPerCell - segmentTick,
-  };
 }
 
 /** Finds the well prop on the map matching the given identifier and `kind === 'well'`. */
@@ -798,29 +676,93 @@ function resolveEffectiveFoodPlotMap(
   return withGrowingPlotAt(map, state.foodPlotCell, state.foodPlotPropId);
 }
 
-/** Returns the growing-plot work cell if valid and unoccupied, or an empty array while occupied. */
+/** Lists all usable food fields: the original growing plot followed by completed extra Growing Fields. */
+export function getAllFoodFields(state: VillageSimulationState): FoodFieldDescriptor[] {
+  const fields: FoodFieldDescriptor[] = [
+    {
+      id: state.foodPlotPropId,
+      label: 'Growing Plot',
+      plotCell: cloneCell(state.foodPlotCell),
+      workCell: cloneCell(state.foodWorkCell),
+    },
+  ];
+  let extraIndex = 1;
+  for (const building of state.buildingPlacement.placedBuildings) {
+    if (building.kind === GROWING_FIELD_KIND && building.status === 'completed') {
+      extraIndex += 1;
+      fields.push({
+        id: building.id,
+        label: `Growing Field #${extraIndex}`,
+        plotCell: { col: building.footprint.col, row: building.footprint.row },
+        workCell: cloneCell(building.workCell),
+      });
+    }
+  }
+  return fields;
+}
+
+/** Returns true when at least one player-built Rain Cistern is completed. */
+export function hasCompletedRainCistern(
+  placedBuildings: readonly PlacedBuilding[],
+): boolean {
+  return placedBuildings.some(
+    (building) =>
+      building.kind === RAIN_CISTERN_KIND && building.status === 'completed',
+  );
+}
+
+/** Returns the dawn water bonus produced by completed Rain Cisterns (6 or 0). */
+export function getRainCisternDawnWater(state: VillageSimulationState): number {
+  return hasCompletedRainCistern(state.buildingPlacement.placedBuildings)
+    ? RAIN_CISTERN_DAWN_WATER
+    : 0;
+}
+
+/** Finds the field ID currently occupied by an active farmer, if any. */
+export function getOccupiedFoodFieldIds(state: VillageSimulationState): Set<string> {
+  const occupied = new Set<string>();
+  for (const entry of state.villagers) {
+    if (entry.activeTask?.kind === 'tend-plot') {
+      occupied.add(entry.activeTask.targetPropId);
+    }
+  }
+  return occupied;
+}
+
+/** Returns all completed food fields that currently have no farmer assigned. */
+export function getAvailableFoodFields(
+  map: SampleMap,
+  state: VillageSimulationState,
+): FoodFieldDescriptor[] {
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const occupiedIds = getOccupiedFoodFieldIds(state);
+  return getAllFoodFields(state).filter((field) => {
+    if (occupiedIds.has(field.id)) return false;
+    if (field.id === state.foodPlotPropId) {
+      if (!findFoodPlotProp(map, state.foodPlotPropId)) {
+        return false;
+      }
+      return (
+        isFoodPlotAdjacentWorkCell(effectiveMap, field.plotCell, field.workCell) &&
+        getPlacedBuildingAtCell(
+          state.buildingPlacement.placedBuildings,
+          field.workCell,
+        ) === null
+      );
+    }
+    return isFoodPlotAdjacentWorkCell(effectiveMap, field.plotCell, field.workCell);
+  });
+}
+
+/** Returns all unoccupied growing-plot work cells across the original plot and completed extra fields. */
 export function getAvailableFoodWorkCells(
   map: SampleMap,
   state: VillageSimulationState,
 ): GridCell[] {
-  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
-  if (!isFoodPlotAdjacentWorkCell(effectiveMap, state.foodPlotCell, state.foodWorkCell)) {
-    return [];
-  }
-  if (
-    getPlacedBuildingAtCell(
-      state.buildingPlacement.placedBuildings,
-      state.foodWorkCell,
-    ) !== null
-  ) {
-    return [];
-  }
-  return getOccupiedFoodWorkCells(state).length === 0
-    ? [cloneCell(state.foodWorkCell)]
-    : [];
+  return getAvailableFoodFields(map, state).map((field) => cloneCell(field.workCell));
 }
 
-/** Returns true when the single growing-plot work position is valid and unoccupied. */
+/** Returns true when at least one growing-plot work position is valid and unoccupied. */
 export function isFoodWorkCellAvailable(
   map: SampleMap,
   state: VillageSimulationState,
@@ -1001,124 +943,15 @@ export function createVillageSimulation(
       claimedIdleCells.set(key, trimmedId);
     }
 
-    const connectors: WellWorkConnector[] = [];
-    const seenConnectorTargets = new Set<string>();
-    for (const rawPath of spec.wellWorkConnectors) {
-      const validation = validateWalkablePath(map, rawPath);
-      if (!validation.valid) {
-        throw new Error(
-          `Invalid well connector for villager "${trimmedId}": ${validation.issue.message}`,
-        );
-      }
-
-      const startCell = rawPath[0];
-      const endCell = rawPath[rawPath.length - 1];
-      const routeIndex = villager.route.findIndex((cell) => cellsEqual(cell, startCell));
-      if (routeIndex < 0) {
-        throw new Error(
-          `Well connector start (${startCell.col}, ${startCell.row}) must lie on villager "${trimmedId}"'s route.`,
-        );
-      }
-
-      const targetKey = cellKey(endCell);
-      if (!workCellKeys.has(targetKey)) {
-        throw new Error(
-          `Well connector target (${endCell.col}, ${endCell.row}) for villager "${trimmedId}" is not in wellWorkCells.`,
-        );
-      }
-      if (seenConnectorTargets.has(targetKey)) {
-        throw new Error(
-          `Duplicate well connector target (${endCell.col}, ${endCell.row}) for villager "${trimmedId}".`,
-        );
-      }
-      seenConnectorTargets.add(targetKey);
-
-      connectors.push({
-        workCell: cloneCell(endCell),
-        path: rawPath.map(cloneCell),
-        routeIndex,
-      });
-    }
-
-    if (connectors.length < 1) {
-      throw new Error(`Villager "${trimmedId}" must define at least one well connector.`);
-    }
-
-    let stoneWorkConnector: WorkConnector | null = null;
-    if (spec.stoneWorkConnector !== undefined) {
-      const rawStonePath = spec.stoneWorkConnector;
-      const stoneValidation = validateWalkablePath(map, rawStonePath);
-      if (!stoneValidation.valid) {
-        throw new Error(
-          `Invalid stone connector for villager "${trimmedId}": ${stoneValidation.issue.message}`,
-        );
-      }
-
-      const startCell = rawStonePath[0];
-      const endCell = rawStonePath[rawStonePath.length - 1];
-      const routeIndex = villager.route.findIndex((cell) => cellsEqual(cell, startCell));
-      if (routeIndex < 0) {
-        throw new Error(
-          `Stone connector start (${startCell.col}, ${startCell.row}) must lie on villager "${trimmedId}"'s route.`,
-        );
-      }
-
-      if (!cellsEqual(endCell, stoneWorkCell)) {
-        throw new Error(
-          `Stone connector target (${endCell.col}, ${endCell.row}) for villager "${trimmedId}" must equal stoneWorkCell (${stoneWorkCell.col}, ${stoneWorkCell.row}).`,
-        );
-      }
-
-      stoneWorkConnector = {
-        workCell: cloneCell(endCell),
-        path: rawStonePath.map(cloneCell),
-        routeIndex,
-      };
-    }
-
-    let foodWorkConnector: WorkConnector | null = null;
-    if (spec.foodWorkConnector !== undefined) {
-      const rawFoodPath = spec.foodWorkConnector;
-      const foodValidation = validateWalkablePath(map, rawFoodPath);
-      if (!foodValidation.valid) {
-        throw new Error(
-          `Invalid growing-plot connector for villager "${trimmedId}": ${foodValidation.issue.message}`,
-        );
-      }
-
-      const startCell = rawFoodPath[0];
-      const endCell = rawFoodPath[rawFoodPath.length - 1];
-      const routeIndex = villager.route.findIndex((cell) => cellsEqual(cell, startCell));
-      if (routeIndex < 0) {
-        throw new Error(
-          `Growing-plot connector start (${startCell.col}, ${startCell.row}) must lie on villager "${trimmedId}"'s route.`,
-        );
-      }
-
-      if (!cellsEqual(endCell, foodWorkCell)) {
-        throw new Error(
-          `Growing-plot connector target (${endCell.col}, ${endCell.row}) for villager "${trimmedId}" must equal foodWorkCell (${foodWorkCell.col}, ${foodWorkCell.row}).`,
-        );
-      }
-
-      foodWorkConnector = {
-        workCell: cloneCell(endCell),
-        path: rawFoodPath.map(cloneCell),
-        routeIndex,
-      };
-    }
-
     villagers.push({
       id: trimmedId,
       label: spec.label,
       villager,
+      homeCell: null,
       activity: 'walking-route',
       workSubTick: 0,
       activeTask: null,
       returnState: null,
-      wellWorkConnectors: connectors,
-      stoneWorkConnector,
-      foodWorkConnector,
     });
   }
 
@@ -1145,9 +978,12 @@ export function createVillageSimulation(
     constructionWorkTicksRequired,
     dayCycle,
     buildingPlacement: createInitialBuildingPlacementState(),
+    fieldStates: {},
+    arrivedFamilies: [],
     firstChapter: createInitialFirstChapterState({
       mode: options.initialChapterMode,
     }),
+    secondChapter: createInitialSecondChapterState(),
   };
 }
 
@@ -1155,12 +991,20 @@ function withSyncedFirstChapter(
   state: VillageSimulationState,
 ): VillageSimulationState {
   const syncedChapter = syncFirstChapterState(state);
-  if (syncedChapter === state.firstChapter) {
-    return state;
+  const intermediate: VillageSimulationState =
+    syncedChapter === state.firstChapter
+      ? state
+      : {
+          ...state,
+          firstChapter: syncedChapter,
+        };
+  const syncedSecond = syncSecondChapterState(intermediate);
+  if (syncedSecond === intermediate.secondChapter) {
+    return intermediate;
   }
   return {
-    ...state,
-    firstChapter: syncedChapter,
+    ...intermediate,
+    secondChapter: syncedSecond,
   };
 }
 
@@ -1218,6 +1062,40 @@ export function resumeFirstChapter(
   });
 }
 
+/** Skips an active second chapter ("A growing village") without affecting progress. */
+export function skipSecondChapter(
+  state: VillageSimulationState,
+): VillageSimulationState {
+  if (state.secondChapter.mode !== 'active') {
+    return state;
+  }
+  return {
+    ...state,
+    secondChapter: {
+      ...state.secondChapter,
+      mode: 'skipped',
+      completedOnDay: null,
+    },
+  };
+}
+
+/** Resumes a skipped second chapter, completing immediately if all 3 goals are already met. */
+export function resumeSecondChapter(
+  state: VillageSimulationState,
+): VillageSimulationState {
+  if (state.secondChapter.mode !== 'skipped') {
+    return state;
+  }
+  return withSyncedFirstChapter({
+    ...state,
+    secondChapter: {
+      ...state.secondChapter,
+      mode: 'active',
+      completedOnDay: null,
+    },
+  });
+}
+
 /** Looks up a placed building or unfinished construction site by id. */
 export function getConstructionSiteById(
   state: VillageSimulationState,
@@ -1262,13 +1140,340 @@ export function getConstructionProgress(building: PlacedBuilding): number {
   return Math.min(1, building.workTicksCompleted / building.workTicksRequired);
 }
 
-/** Atomically validates a 2×2 site + 3 stone cost, deducts stone, and places an unfinished site. */
+/** Collects all home spots currently assigned to arriving family villagers. */
+export function getAllHomeCells(state: VillageSimulationState): GridCell[] {
+  const cells: GridCell[] = [];
+  for (const entry of state.villagers) {
+    if (entry.homeCell !== null) {
+      cells.push(cloneCell(entry.homeCell));
+    }
+  }
+  return cells;
+}
+
+/** Returns the completed Highland Houses that do not yet have a family, oldest completed first. */
+export function getWaitingFamilyHouses(state: VillageSimulationState): PlacedBuilding[] {
+  const housesWithFamily = new Set(state.arrivedFamilies.map((item) => item.houseId));
+  return state.buildingPlacement.placedBuildings
+    .filter(
+      (building) =>
+        building.kind === 'placeholder-structure' &&
+        building.status === 'completed' &&
+        !housesWithFamily.has(building.id),
+    )
+    .sort((a, b) => {
+      const seqA = a.completedSequence ?? Number.MAX_SAFE_INTEGER;
+      const seqB = b.completedSequence ?? Number.MAX_SAFE_INTEGER;
+      if (seqA !== seqB) return seqA - seqB;
+      return a.id.localeCompare(b.id);
+    });
+}
+
+/** Returns the number of player-built Highland Houses (under construction or completed). */
+export function getPlayerBuiltHouseCount(state: VillageSimulationState): number {
+  return state.buildingPlacement.placedBuildings.filter(
+    (building) => building.kind === 'placeholder-structure',
+  ).length;
+}
+
+/**
+ * Picks `count` deterministic, distinct, reachable home cells for a family moving
+ * into `houseFootprint`. Prefers free cells cardinally adjacent to the house; if
+ * fewer adjacent cells are free (e.g. a shut-in house from an older save), falls
+ * back to the nearest distinct reachable free cells on the map.
+ */
+export function resolveFamilyHomeCells(
+  map: SampleMap,
+  state: VillageSimulationState,
+  houseFootprint: {
+    readonly col: number;
+    readonly row: number;
+    readonly cols: number;
+    readonly rows: number;
+  },
+  count = FAMILY_SIZE,
+): GridCell[] {
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const blockedKeys = getPlacedFootprintCellKeys(
+    state.buildingPlacement.placedBuildings.map((item) => item.footprint),
+  );
+  const reachableKeys = collectReachableFromFootpath(effectiveMap, {
+    blockedCellKeys: blockedKeys,
+  });
+
+  const reservedKeys = new Set<string>(blockedKeys);
+  reservedKeys.add(cellKey(state.wellCell));
+  for (const c of state.wellWorkCells) reservedKeys.add(cellKey(c));
+  reservedKeys.add(cellKey(state.stoneWorkCell));
+  reservedKeys.add(cellKey(state.foodWorkCell));
+  for (const b of state.buildingPlacement.placedBuildings) {
+    if (b.status === 'under-construction' || b.kind === GROWING_FIELD_KIND) {
+      reservedKeys.add(cellKey(b.workCell));
+    }
+  }
+  for (const entry of state.villagers) {
+    if (entry.homeCell !== null) {
+      reservedKeys.add(cellKey(entry.homeCell));
+    } else {
+      for (const c of entry.villager.route) {
+        reservedKeys.add(cellKey(c));
+      }
+    }
+  }
+
+  const chosen: GridCell[] = [];
+  const chosenKeys = new Set<string>();
+  const tryAdd = (cell: GridCell, allowReserved: boolean): boolean => {
+    if (chosen.length >= count) return true;
+    const key = cellKey(cell);
+    if (chosenKeys.has(key)) return false;
+    if (!isWalkableGridCell(effectiveMap, cell, blockedKeys)) return false;
+    if (!reachableKeys.has(key)) return false;
+    if (!allowReserved && reservedKeys.has(key)) return false;
+    chosen.push(cloneCell(cell));
+    chosenKeys.add(key);
+    return true;
+  };
+
+  // 1. Prefer free, reachable cells directly adjacent to the house footprint (south, east, west, north)
+  const adjacentCandidates: GridCell[] = [];
+  const { col, row, cols, rows } = houseFootprint;
+  for (let dc = 0; dc < cols; dc += 1) {
+    adjacentCandidates.push({ col: col + dc, row: row + rows });
+  }
+  for (let dr = 0; dr < rows; dr += 1) {
+    adjacentCandidates.push({ col: col + cols, row: row + dr });
+  }
+  for (let dr = 0; dr < rows; dr += 1) {
+    adjacentCandidates.push({ col: col - 1, row: row + dr });
+  }
+  for (let dc = 0; dc < cols; dc += 1) {
+    adjacentCandidates.push({ col: col + dc, row: row - 1 });
+  }
+  for (const candidate of adjacentCandidates) {
+    tryAdd(candidate, false);
+  }
+
+  // 2. Fall back to nearest distinct reachable free cells by Manhattan distance to house center
+  if (chosen.length < count) {
+    const centerCol = col + (cols - 1) / 2;
+    const centerRow = row + (rows - 1) / 2;
+    const fallbackCandidates: Array<{
+      readonly cell: GridCell;
+      readonly dist: number;
+    }> = [];
+    for (const mapCell of effectiveMap.cells) {
+      const key = cellKey(mapCell);
+      if (!reachableKeys.has(key) || reservedKeys.has(key) || chosenKeys.has(key)) {
+        continue;
+      }
+      const dist =
+        Math.abs(mapCell.col - centerCol) + Math.abs(mapCell.row - centerRow);
+      fallbackCandidates.push({ cell: { col: mapCell.col, row: mapCell.row }, dist });
+    }
+    fallbackCandidates.sort((a, b) => {
+      if (a.dist !== b.dist) return a.dist - b.dist;
+      if (a.cell.row !== b.cell.row) return a.cell.row - b.cell.row;
+      return a.cell.col - b.cell.col;
+    });
+    for (const item of fallbackCandidates) {
+      tryAdd(item.cell, false);
+      if (chosen.length >= count) break;
+    }
+  }
+
+  // 3. Final resort (extremely crowded map): allow any distinct reachable cell
+  if (chosen.length < count) {
+    const centerCol = col + (cols - 1) / 2;
+    const centerRow = row + (rows - 1) / 2;
+    const lastResort: Array<{ readonly cell: GridCell; readonly dist: number }> = [];
+    for (const mapCell of effectiveMap.cells) {
+      const key = cellKey(mapCell);
+      if (!reachableKeys.has(key) || chosenKeys.has(key)) continue;
+      const dist =
+        Math.abs(mapCell.col - centerCol) + Math.abs(mapCell.row - centerRow);
+      lastResort.push({ cell: { col: mapCell.col, row: mapCell.row }, dist });
+    }
+    lastResort.sort((a, b) => {
+      if (a.dist !== b.dist) return a.dist - b.dist;
+      if (a.cell.row !== b.cell.row) return a.cell.row - b.cell.row;
+      return a.cell.col - b.cell.col;
+    });
+    for (const item of lastResort) {
+      tryAdd(item.cell, true);
+      if (chosen.length >= count) break;
+    }
+  }
+
+  // 4. Absolute safety fallback if fewer than `count` reachable cells exist in total
+  while (chosen.length < count) {
+    chosen.push(cloneCell(chosen[0] ?? state.wellWorkCells[0] ?? { col: 7, row: 7 }));
+  }
+
+  return chosen;
+}
+
+/**
+ * Formats the plain-language status for the next waiting family and what stock
+ * is still needed before dawn to welcome them.
+ */
+export function deriveFamilyArrivalStatus(
+  state: VillageSimulationState,
+  cisternDawnWater = getRainCisternDawnWater(state),
+): FamilyArrivalStatus {
+  const arrivedFamilyCount = state.arrivedFamilies.length;
+  const completedPlayerHouseCount = state.buildingPlacement.placedBuildings.filter(
+    (b) => b.kind === 'placeholder-structure' && b.status === 'completed',
+  ).length;
+  const noMoreFamiliesWaiting =
+    getPlayerBuiltHouseCount(state) >= MAX_ARRIVING_FAMILIES ||
+    arrivedFamilyCount >= MAX_ARRIVING_FAMILIES;
+  const waitingHouses = getWaitingFamilyHouses(state);
+  const waitingHouse =
+    arrivedFamilyCount < MAX_ARRIVING_FAMILIES ? (waitingHouses[0] ?? null) : null;
+
+  const currentCount = state.villagers.length;
+  const nextVillagerCount = Math.min(MAX_VILLAGERS, currentCount + FAMILY_SIZE);
+  const dailyFoodNeed = getDailyFoodRequirement(
+    currentCount,
+    state.dayCycle.foodPerVillagerPerDay,
+  );
+  const dailyWaterNeed = getDailyWaterRequirement(
+    currentCount,
+    state.dayCycle.waterPerVillagerPerDay,
+  );
+  const goalsReadyForFamilies = isFullUpkeepActiveNow(
+    state.firstChapter,
+    state.dayCycle.day,
+  );
+
+  if (arrivedFamilyCount >= MAX_ARRIVING_FAMILIES) {
+    return {
+      arrivedFamilyCount,
+      maxFamilies: MAX_ARRIVING_FAMILIES,
+      completedPlayerHouseCount,
+      noMoreFamiliesWaiting: true,
+      waitingHouseId: null,
+      waitingHouseCount: 0,
+      nextVillagerCount: currentCount,
+      foodTargetForNextFamily: 0,
+      waterTargetForNextFamily: 0,
+      missingFood: 0,
+      missingWater: 0,
+      goalsReadyForFamilies,
+      statusMessage: 'All 3 families have moved in. Your village is at 9 villagers.',
+    };
+  }
+
+  if (!waitingHouse) {
+    return {
+      arrivedFamilyCount,
+      maxFamilies: MAX_ARRIVING_FAMILIES,
+      completedPlayerHouseCount,
+      noMoreFamiliesWaiting,
+      waitingHouseId: null,
+      waitingHouseCount: 0,
+      nextVillagerCount,
+      foodTargetForNextFamily: 0,
+      waterTargetForNextFamily: 0,
+      missingFood: 0,
+      missingWater: 0,
+      goalsReadyForFamilies,
+      statusMessage: null,
+    };
+  }
+
+  const foodTargetForNextFamily = dailyFoodNeed + nextVillagerCount;
+  // Cistern adds water only after current villagers drink, so before dawn we must
+  // always hold at least dailyWaterNeed.
+  const waterTargetForNextFamily = Math.max(
+    dailyWaterNeed,
+    dailyWaterNeed + nextVillagerCount - cisternDawnWater,
+  );
+
+  if (!goalsReadyForFamilies) {
+    return {
+      arrivedFamilyCount,
+      maxFamilies: MAX_ARRIVING_FAMILIES,
+      completedPlayerHouseCount,
+      noMoreFamiliesWaiting,
+      waitingHouseId: waitingHouse.id,
+      waitingHouseCount: waitingHouses.length,
+      nextVillagerCount,
+      foodTargetForNextFamily,
+      waterTargetForNextFamily,
+      missingFood: Math.max(0, foodTargetForNextFamily - state.resources.food),
+      missingWater: Math.max(0, waterTargetForNextFamily - state.resources.water),
+      goalsReadyForFamilies,
+      statusMessage:
+        'A family is ready to move in after you finish goals 1 to 6 and reach the next dawn.',
+    };
+  }
+
+  const missingFood = Math.max(0, foodTargetForNextFamily - state.resources.food);
+  const missingWater = Math.max(0, waterTargetForNextFamily - state.resources.water);
+
+  let statusMessage: string;
+  if (missingFood === 0 && missingWater === 0) {
+    statusMessage = `A family is ready to move in at the next dawn (brings the village to ${nextVillagerCount}).`;
+  } else if (missingFood > 0 && missingWater > 0) {
+    statusMessage = `A family is ready to move in. Store ${missingFood} more food and ${missingWater} more water.`;
+  } else if (missingFood > 0) {
+    statusMessage = `A family is ready to move in. Store ${missingFood} more food.`;
+  } else {
+    statusMessage = `A family is ready to move in. Store ${missingWater} more water.`;
+  }
+
+  return {
+    arrivedFamilyCount,
+    maxFamilies: MAX_ARRIVING_FAMILIES,
+    completedPlayerHouseCount,
+    noMoreFamiliesWaiting,
+    waitingHouseId: waitingHouse.id,
+    waitingHouseCount: waitingHouses.length,
+    nextVillagerCount,
+    foodTargetForNextFamily,
+    waterTargetForNextFamily,
+    missingFood,
+    missingWater,
+    goalsReadyForFamilies,
+    statusMessage,
+  };
+}
+
+/** Creates a placement validation context that includes all dynamic villager home cells and extra fields. */
+export function buildPlacementValidationContext(
+  state: VillageSimulationState,
+) {
+  const extraFieldWorkCells: GridCell[] = [];
+  const extraFieldFootprints = [];
+  for (const b of state.buildingPlacement.placedBuildings) {
+    if (b.kind === GROWING_FIELD_KIND && b.status === 'completed') {
+      extraFieldWorkCells.push(cloneCell(b.workCell));
+      extraFieldFootprints.push(b.footprint);
+    }
+  }
+  return {
+    ...state,
+    homeCells: getAllHomeCells(state),
+    extraFieldWorkCells,
+    extraFieldFootprints,
+  };
+}
+
+/** Atomically validates a site + stone cost for `kind`, deducts stone, and places an unfinished site. */
 export function placeVillageBuildingAt(
   map: SampleMap,
   state: VillageSimulationState,
   origin: GridCell,
+  kind: BuildingKind = 'placeholder-structure',
 ): VillagePlacementResult {
-  const result = placeBuildingAt(map, state, origin);
+  const result = placeBuildingAt(
+    map,
+    buildPlacementValidationContext(state),
+    origin,
+    kind,
+  );
   if (!result.ok) {
     return {
       ok: false,
@@ -1279,28 +1484,33 @@ export function placeVillageBuildingAt(
     };
   }
 
+  const nextStateBase: VillageSimulationState = {
+    ...state,
+    resources: {
+      ...state.resources,
+      stone: state.resources.stone - result.stoneDeducted,
+    },
+    buildingPlacement: result.placementState,
+  };
+
   return {
     ok: true,
-    state: withSyncedFirstChapter({
-      ...state,
-      resources: {
-        ...state.resources,
-        stone: state.resources.stone - result.stoneDeducted,
-      },
-      buildingPlacement: result.placementState,
-    }),
+    state: withSyncedFirstChapter(rerouteVillagersAroundPlacedBuildings(map, nextStateBase)),
     building: result.building,
     evaluation: result.evaluation,
     message: result.message,
   };
 }
 
-/** Atomically confirms the active placement candidate + 3 stone cost, leaving state unchanged on failure. */
+/** Atomically confirms the active placement candidate + building stone cost, leaving state unchanged on failure. */
 export function confirmVillageBuildingPlacement(
   map: SampleMap,
   state: VillageSimulationState,
 ): VillagePlacementResult {
-  const result = confirmCandidatePlacement(map, state);
+  const result = confirmCandidatePlacement(
+    map,
+    buildPlacementValidationContext(state),
+  );
   if (!result.ok) {
     return {
       ok: false,
@@ -1311,30 +1521,95 @@ export function confirmVillageBuildingPlacement(
     };
   }
 
+  const nextStateBase: VillageSimulationState = {
+    ...state,
+    resources: {
+      ...state.resources,
+      stone: state.resources.stone - result.stoneDeducted,
+    },
+    buildingPlacement: result.placementState,
+  };
+
   return {
     ok: true,
-    state: withSyncedFirstChapter({
-      ...state,
-      resources: {
-        ...state.resources,
-        stone: state.resources.stone - result.stoneDeducted,
-      },
-      buildingPlacement: result.placementState,
-    }),
+    state: withSyncedFirstChapter(rerouteVillagersAroundPlacedBuildings(map, nextStateBase)),
     building: result.building,
     evaluation: result.evaluation,
     message: result.message,
   };
 }
 
+type VillagerMotionAnchor =
+  | { readonly kind: 'cell'; readonly cell: GridCell }
+  | {
+      readonly kind: 'segment';
+      readonly from: GridCell;
+      readonly to: GridCell;
+      readonly segmentTick: number;
+    };
+
+function isTaskAtWorkSpot(task: VillagerTask): boolean {
+  if (task.kind === 'tend-plot') {
+    return task.phase === 'tending' || task.phase === 'waiting-for-water';
+  }
+  if (task.kind === 'construct-building') {
+    return task.phase === 'constructing';
+  }
+  return task.phase === 'gathering';
+}
+
+function getVillagerMotionAnchor(entry: VillageVillagerState): VillagerMotionAnchor {
+  if (entry.activeTask !== null) {
+    const task = entry.activeTask;
+    if (isTaskAtWorkSpot(task)) {
+      return { kind: 'cell', cell: cloneCell(task.workCell) };
+    }
+    if (task.segmentTick === 0) {
+      return { kind: 'cell', cell: cloneCell(task.route[task.routeIndex]) };
+    }
+    return {
+      kind: 'segment',
+      from: cloneCell(task.route[task.routeIndex]),
+      to: cloneCell(task.route[task.routeIndex + 1]),
+      segmentTick: task.segmentTick,
+    };
+  }
+
+  if (entry.returnState !== null) {
+    const ret = entry.returnState;
+    if (ret.segmentTick === 0) {
+      return { kind: 'cell', cell: cloneCell(ret.route[ret.routeIndex]) };
+    }
+    return {
+      kind: 'segment',
+      from: cloneCell(ret.route[ret.routeIndex]),
+      to: cloneCell(ret.route[ret.routeIndex + 1]),
+      segmentTick: ret.segmentTick,
+    };
+  }
+
+  const loop = entry.villager.route;
+  const idx = entry.villager.routeIndex;
+  if (entry.villager.segmentTick === 0) {
+    return { kind: 'cell', cell: cloneCell(loop[idx]) };
+  }
+  return {
+    kind: 'segment',
+    from: cloneCell(loop[idx]),
+    to: cloneCell(loop[(idx + 1) % loop.length]),
+    segmentTick: entry.villager.segmentTick,
+  };
+}
+
 /**
- * Builds a validated, walkable open route from a villager's current idle or return
- * position along authored loop/connector segments to a specific work cell.
+ * Builds the shortest deterministic walkable route from a villager's exact
+ * current cell or in-progress grid segment to `targetCell`, avoiding placed
+ * structures with zero position jump.
  */
-export function buildValidatedRouteToWorkCell(
+export function buildShortestRouteToWorkCell(
   map: SampleMap,
   entry: VillageVillagerState,
-  connector: WorkConnector,
+  targetCell: GridCell,
   placedFootprints: readonly {
     readonly col: number;
     readonly row: number;
@@ -1342,236 +1617,114 @@ export function buildValidatedRouteToWorkCell(
     readonly rows: number;
   }[] = [],
 ): BuiltWorkRoute | null {
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+  const anchor = getVillagerMotionAnchor(entry);
+  const ticksPerCell = entry.villager.ticksPerCell;
+
+  if (anchor.kind === 'cell') {
+    const route = findShortestWalkableRoute(map, anchor.cell, targetCell, {
+      blockedCellKeys: blockedKeys,
+    });
+    if (!route) {
+      return null;
+    }
+    const validation = validateWalkablePathWithoutBuildings(map, placedFootprints, route);
+    if (!validation.valid) {
+      return null;
+    }
+    return {
+      route,
+      segmentTick: 0,
+      travelTicks: (route.length - 1) * ticksPerCell,
+    };
+  }
+
   if (
-    connector.routeIndex < 0 ||
-    connector.routeIndex >= entry.villager.route.length ||
-    connector.path.length < 1
+    blockedKeys.has(cellKey(anchor.from)) ||
+    blockedKeys.has(cellKey(anchor.to))
   ) {
     return null;
   }
 
-  let candidateRoute: GridCell[];
-  let initialSegmentTick: number;
-  let connectorStartIndexInRoute: number;
+  const forwardTail = findShortestWalkableRoute(map, anchor.to, targetCell, {
+    blockedCellKeys: blockedKeys,
+  });
+  const backwardTail = findShortestWalkableRoute(map, anchor.from, targetCell, {
+    blockedCellKeys: blockedKeys,
+  });
 
-  if (entry.returnState !== null) {
-    const returnState = entry.returnState;
-    if (
-      cellsEqual(connector.workCell, returnState.fromWorkCell) &&
-      cellsEqual(returnState.route[0], returnState.fromWorkCell)
-    ) {
-      if (returnState.segmentTick === 0) {
-        const backwardSlice = returnState.route
-          .slice(0, returnState.routeIndex + 1)
-          .reverse()
-          .map(cloneCell);
-        candidateRoute = backwardSlice;
-        initialSegmentTick = 0;
-      } else {
-        const nextIndex = returnState.routeIndex + 1;
-        const backwardSlice = [
-          cloneCell(returnState.route[nextIndex]),
-          ...returnState.route
-            .slice(0, returnState.routeIndex + 1)
-            .reverse()
-            .map(cloneCell),
-        ];
-        candidateRoute = backwardSlice;
-        initialSegmentTick = entry.villager.ticksPerCell - returnState.segmentTick;
-      }
-      connectorStartIndexInRoute = 0;
-    } else {
-      const remainingReturn = returnState.route
-        .slice(returnState.routeIndex)
-        .map(cloneCell);
-      const virtualOnLoop: VillagerState = {
-        ...entry.villager,
-        routeIndex: returnState.resumeRouteIndex,
-        segmentTick: 0,
+  let best: BuiltWorkRoute | null = null;
+
+  if (forwardTail) {
+    const forwardRoute = [cloneCell(anchor.from), ...forwardTail];
+    const valid = validateWalkablePathWithoutBuildings(
+      map,
+      placedFootprints,
+      forwardRoute,
+    ).valid;
+    if (valid) {
+      best = {
+        route: forwardRoute,
+        segmentTick: anchor.segmentTick,
+        travelTicks:
+          ticksPerCell - anchor.segmentTick + (forwardTail.length - 1) * ticksPerCell,
       };
-      const loopSlice = buildShortestLoopSlice(virtualOnLoop, connector.routeIndex);
-      const connectorTail = connector.path.slice(1).map(cloneCell);
-      candidateRoute = [
-        ...remainingReturn,
-        ...loopSlice.route.slice(1),
-        ...connectorTail,
-      ];
-      initialSegmentTick = returnState.segmentTick;
-      connectorStartIndexInRoute =
-        remainingReturn.length - 1 + loopSlice.route.length - 1;
     }
-  } else {
-    const loopSlice = buildShortestLoopSlice(entry.villager, connector.routeIndex);
-    const connectorTail = connector.path.slice(1).map(cloneCell);
-    candidateRoute = [...loopSlice.route, ...connectorTail];
-    initialSegmentTick = loopSlice.segmentTick;
-    connectorStartIndexInRoute = loopSlice.route.length - 1;
   }
 
-  const validation = validateWalkablePathWithoutBuildings(
-    map,
-    placedFootprints,
-    candidateRoute,
-  );
-  if (!validation.valid) {
-    return null;
+  if (backwardTail) {
+    const backwardRoute = [cloneCell(anchor.to), ...backwardTail];
+    const valid = validateWalkablePathWithoutBuildings(
+      map,
+      placedFootprints,
+      backwardRoute,
+    ).valid;
+    if (valid) {
+      const backwardTicks =
+        anchor.segmentTick + (backwardTail.length - 1) * ticksPerCell;
+      if (!best || backwardTicks < best.travelTicks) {
+        best = {
+          route: backwardRoute,
+          segmentTick: ticksPerCell - anchor.segmentTick,
+          travelTicks: backwardTicks,
+        };
+      }
+    }
   }
 
-  return {
-    route: candidateRoute,
-    segmentTick: initialSegmentTick,
-    connectorStartIndexInRoute,
-  };
+  return best;
 }
 
-function buildVirtualEntryForStoppedTask(
+function buildReturnEntryFromCurrentMotion(
+  effectiveMap: SampleMap,
+  placedFootprints: readonly {
+    readonly col: number;
+    readonly row: number;
+    readonly cols: number;
+    readonly rows: number;
+  }[],
   entry: VillageVillagerState,
-): VillageVillagerState {
-  const task = entry.activeTask;
-  if (!task) {
-    return entry;
-  }
+  fromWorkCell: GridCell,
+  taskKind: ReturnRouteState['taskKind'],
+): VillageVillagerState | null {
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+  const anchor = getVillagerMotionAnchor(entry);
+  const ticksPerCell = entry.villager.ticksPerCell;
 
-  if (task.kind === 'construct-building') {
-    if (task.phase === 'constructing') {
-      return transitionTaskToReturn(entry, task, entry.villager.tickCount);
-    }
-
-    if (task.routeIndex < task.connectorStartIndexInRoute) {
-      const forwardSlice = task.route
-        .slice(task.routeIndex, task.connectorStartIndexInRoute + 1)
-        .map(cloneCell);
-      return {
-        ...entry,
-        activity: 'returning-to-route',
-        workSubTick: 0,
-        activeTask: null,
-        returnState: {
-          route: forwardSlice,
-          routeIndex: 0,
-          segmentTick: task.segmentTick,
-          resumeRouteIndex: task.resumeRouteIndex,
-          fromWorkCell: cloneCell(task.workCell),
-          taskKind: 'construct-building',
-        },
-        villager: {
-          ...entry.villager,
-          facing:
-            forwardSlice.length >= 2
-              ? getCardinalDirectionBetween(forwardSlice[0], forwardSlice[1])
-              : entry.villager.facing,
-        },
-      };
-    }
-
-    const stepsToWork = task.route.length - 1 - task.routeIndex;
-    if (task.segmentTick === 0) {
-      const returnSlice = task.returnRoute.slice(stepsToWork).map(cloneCell);
-      if (returnSlice.length <= 1) {
-        return resumeIdleRouteEntry(
-          entry,
-          task.resumeRouteIndex,
-          entry.villager.tickCount,
-        );
-      }
-      return {
-        ...entry,
-        activity: 'returning-to-route',
-        workSubTick: 0,
-        activeTask: null,
-        returnState: {
-          route: returnSlice,
-          routeIndex: 0,
-          segmentTick: 0,
-          resumeRouteIndex: task.resumeRouteIndex,
-          fromWorkCell: cloneCell(task.workCell),
-          taskKind: 'construct-building',
-        },
-        villager: {
-          ...entry.villager,
-          position: cloneCell(returnSlice[0]),
-          currentCell: cloneCell(returnSlice[0]),
-          facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
-        },
-      };
-    }
-
-    const returnSlice = task.returnRoute.slice(stepsToWork - 1).map(cloneCell);
-    const reversedSegmentTick = entry.villager.ticksPerCell - task.segmentTick;
-    const position = interpolateSegmentPosition(
-      returnSlice[0],
-      returnSlice[1],
-      reversedSegmentTick,
-      entry.villager.ticksPerCell,
+  if (anchor.kind === 'cell') {
+    const plan = findShortestReturnToLoop(
+      effectiveMap,
+      anchor.cell,
+      entry.villager.route,
+      { blockedCellKeys: blockedKeys },
     );
-    return {
-      ...entry,
-      activity: 'returning-to-route',
-      workSubTick: 0,
-      activeTask: null,
-      returnState: {
-        route: returnSlice,
-        routeIndex: 0,
-        segmentTick: reversedSegmentTick,
-        resumeRouteIndex: task.resumeRouteIndex,
-        fromWorkCell: cloneCell(task.workCell),
-        taskKind: 'construct-building',
-      },
-      villager: {
-        ...entry.villager,
-        position,
-        currentCell: roundToCell(position),
-        facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
-      },
-    };
-  }
-
-  const isWorking =
-    task.kind === 'tend-plot'
-      ? task.phase === 'tending' || task.phase === 'waiting-for-water'
-      : task.phase === 'gathering';
-
-  if (isWorking) {
-    return transitionTaskToReturn(entry, task, entry.villager.tickCount);
-  }
-
-  const stepsToWork = task.route.length - 1 - task.routeIndex;
-  const maxConnectorSteps = task.returnRoute.length - 1;
-
-  if (stepsToWork > maxConnectorSteps) {
-    const connectorStart = task.route.length - task.returnRoute.length;
-    const forwardSlice = task.route
-      .slice(task.routeIndex, connectorStart + 1)
-      .map(cloneCell);
-    return {
-      ...entry,
-      activity: 'returning-to-route',
-      workSubTick: 0,
-      activeTask: null,
-      returnState: {
-        route: forwardSlice,
-        routeIndex: 0,
-        segmentTick: task.segmentTick,
-        resumeRouteIndex: task.resumeRouteIndex,
-        fromWorkCell: cloneCell(task.workCell),
-        taskKind: task.kind,
-      },
-      villager: {
-        ...entry.villager,
-        facing:
-          forwardSlice.length >= 2
-            ? getCardinalDirectionBetween(forwardSlice[0], forwardSlice[1])
-            : entry.villager.facing,
-      },
-    };
-  }
-
-  if (task.segmentTick === 0) {
-    const returnSlice = task.returnRoute.slice(stepsToWork).map(cloneCell);
-    if (returnSlice.length <= 1) {
+    if (!plan) {
+      return null;
+    }
+    if (plan.route.length <= 1) {
       return resumeIdleRouteEntry(
         entry,
-        task.resumeRouteIndex,
+        plan.resumeRouteIndex,
         entry.villager.tickCount,
       );
     }
@@ -1581,29 +1734,88 @@ function buildVirtualEntryForStoppedTask(
       workSubTick: 0,
       activeTask: null,
       returnState: {
-        route: returnSlice,
+        route: plan.route,
         routeIndex: 0,
         segmentTick: 0,
-        resumeRouteIndex: task.resumeRouteIndex,
-        fromWorkCell: cloneCell(task.workCell),
-        taskKind: task.kind,
+        resumeRouteIndex: plan.resumeRouteIndex,
+        fromWorkCell: cloneCell(fromWorkCell),
+        taskKind,
       },
       villager: {
         ...entry.villager,
-        position: cloneCell(returnSlice[0]),
-        currentCell: cloneCell(returnSlice[0]),
-        facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
+        position: cloneCell(plan.route[0]),
+        currentCell: cloneCell(plan.route[0]),
+        facing: getCardinalDirectionBetween(plan.route[0], plan.route[1]),
       },
     };
   }
 
-  const returnSlice = task.returnRoute.slice(stepsToWork - 1).map(cloneCell);
-  const reversedSegmentTick = entry.villager.ticksPerCell - task.segmentTick;
+  const forwardPlan = findShortestReturnToLoop(
+    effectiveMap,
+    anchor.to,
+    entry.villager.route,
+    { blockedCellKeys: blockedKeys },
+  );
+  const backwardPlan = findShortestReturnToLoop(
+    effectiveMap,
+    anchor.from,
+    entry.villager.route,
+    { blockedCellKeys: blockedKeys },
+  );
+
+  let chosenRoute: GridCell[] | null = null;
+  let chosenSegTick = 0;
+  let chosenResumeIndex = 0;
+  let bestTicks = Infinity;
+
+  if (forwardPlan) {
+    const candidateRoute = [cloneCell(anchor.from), ...forwardPlan.route];
+    if (
+      validateWalkablePathWithoutBuildings(
+        effectiveMap,
+        placedFootprints,
+        candidateRoute,
+      ).valid
+    ) {
+      const ticks =
+        ticksPerCell -
+        anchor.segmentTick +
+        (forwardPlan.route.length - 1) * ticksPerCell;
+      chosenRoute = candidateRoute;
+      chosenSegTick = anchor.segmentTick;
+      chosenResumeIndex = forwardPlan.resumeRouteIndex;
+      bestTicks = ticks;
+    }
+  }
+
+  if (backwardPlan) {
+    const candidateRoute = [cloneCell(anchor.to), ...backwardPlan.route];
+    if (
+      validateWalkablePathWithoutBuildings(
+        effectiveMap,
+        placedFootprints,
+        candidateRoute,
+      ).valid
+    ) {
+      const ticks =
+        anchor.segmentTick + (backwardPlan.route.length - 1) * ticksPerCell;
+      if (ticks < bestTicks) {
+        chosenRoute = candidateRoute;
+        chosenSegTick = ticksPerCell - anchor.segmentTick;
+        chosenResumeIndex = backwardPlan.resumeRouteIndex;
+      }
+    }
+  }
+
+  if (!chosenRoute) {
+    return null;
+  }
+
   const position = interpolateSegmentPosition(
-    returnSlice[0],
-    returnSlice[1],
-    reversedSegmentTick,
-    entry.villager.ticksPerCell,
+    chosenRoute[0],
+    chosenRoute[1],
+    chosenSegTick,
+    ticksPerCell,
   );
   return {
     ...entry,
@@ -1611,20 +1823,280 @@ function buildVirtualEntryForStoppedTask(
     workSubTick: 0,
     activeTask: null,
     returnState: {
-      route: returnSlice,
+      route: chosenRoute,
       routeIndex: 0,
-      segmentTick: reversedSegmentTick,
-      resumeRouteIndex: task.resumeRouteIndex,
-      fromWorkCell: cloneCell(task.workCell),
-      taskKind: task.kind,
+      segmentTick: chosenSegTick,
+      resumeRouteIndex: chosenResumeIndex,
+      fromWorkCell: cloneCell(fromWorkCell),
+      taskKind,
     },
     villager: {
       ...entry.villager,
       position,
       currentCell: roundToCell(position),
-      facing: getCardinalDirectionBetween(returnSlice[0], returnSlice[1]),
+      facing: getCardinalDirectionBetween(chosenRoute[0], chosenRoute[1]),
     },
   };
+}
+
+function rerouteVillagersAroundPlacedBuildings(
+  map: SampleMap,
+  state: VillageSimulationState,
+): VillageSimulationState {
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const placedFootprints = state.buildingPlacement.placedBuildings.map(
+    (building) => building.footprint,
+  );
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+  if (blockedKeys.size === 0) {
+    return state;
+  }
+
+  const pathHitsBlocked = (path: readonly GridCell[]): boolean =>
+    path.some((cell) => blockedKeys.has(cellKey(cell)));
+
+  let anyChanged = false;
+  const nextVillagers = state.villagers.map((entry) => {
+    if (entry.activeTask !== null) {
+      const task = entry.activeTask;
+      const routeDirty = pathHitsBlocked(task.route);
+      const returnDirty = pathHitsBlocked(task.returnRoute);
+      if (!routeDirty && !returnDirty) {
+        return entry;
+      }
+
+      let nextReturnRoute = task.returnRoute;
+      let nextResumeRouteIndex = task.resumeRouteIndex;
+      if (returnDirty) {
+        const returnPlan = findShortestReturnToLoop(
+          effectiveMap,
+          task.workCell,
+          entry.villager.route,
+          { blockedCellKeys: blockedKeys },
+        );
+        if (returnPlan) {
+          nextReturnRoute = returnPlan.route;
+          nextResumeRouteIndex = returnPlan.resumeRouteIndex;
+        }
+      }
+
+      if (!routeDirty) {
+        anyChanged = true;
+        return {
+          ...entry,
+          activeTask: {
+            ...task,
+            returnRoute: nextReturnRoute,
+            resumeRouteIndex: nextResumeRouteIndex,
+          },
+        };
+      }
+
+      if (isTaskAtWorkSpot(task)) {
+        anyChanged = true;
+        const singleCellRoute = [cloneCell(task.workCell)];
+        const nextTask: VillagerTask =
+          task.kind === 'construct-building'
+            ? {
+                ...task,
+                route: singleCellRoute,
+                routeIndex: 0,
+                segmentTick: 0,
+                connectorStartIndexInRoute: 0,
+                returnRoute: nextReturnRoute,
+                resumeRouteIndex: nextResumeRouteIndex,
+              }
+            : {
+                ...task,
+                route: singleCellRoute,
+                routeIndex: 0,
+                segmentTick: 0,
+                returnRoute: nextReturnRoute,
+                resumeRouteIndex: nextResumeRouteIndex,
+              };
+        return {
+          ...entry,
+          activeTask: nextTask,
+        };
+      }
+
+      const remainingSlice = task.route.slice(task.routeIndex);
+      if (!pathHitsBlocked(remainingSlice)) {
+        anyChanged = true;
+        const trimmedRoute = remainingSlice.map(cloneCell);
+        const nextTask: VillagerTask =
+          task.kind === 'construct-building'
+            ? {
+                ...task,
+                route: trimmedRoute,
+                routeIndex: 0,
+                connectorStartIndexInRoute: 0,
+                returnRoute: nextReturnRoute,
+                resumeRouteIndex: nextResumeRouteIndex,
+              }
+            : {
+                ...task,
+                route: trimmedRoute,
+                routeIndex: 0,
+                returnRoute: nextReturnRoute,
+                resumeRouteIndex: nextResumeRouteIndex,
+              };
+        return {
+          ...entry,
+          activeTask: nextTask,
+        };
+      }
+
+      const rerouted = buildShortestRouteToWorkCell(
+        effectiveMap,
+        entry,
+        task.workCell,
+        placedFootprints,
+      );
+      if (!rerouted) {
+        return entry;
+      }
+
+      anyChanged = true;
+      const from = rerouted.route[0];
+      const to = rerouted.route[1] ?? rerouted.route[0];
+      const position =
+        rerouted.route.length >= 2
+          ? interpolateSegmentPosition(
+              from,
+              to,
+              rerouted.segmentTick,
+              entry.villager.ticksPerCell,
+            )
+          : cloneCell(from);
+      const facing =
+        rerouted.route.length >= 2
+          ? getCardinalDirectionBetween(from, to)
+          : getCardinalDirectionBetween(task.workCell, task.targetCell);
+
+      const nextTask: VillagerTask =
+        task.kind === 'construct-building'
+          ? {
+              ...task,
+              route: rerouted.route,
+              routeIndex: 0,
+              segmentTick: rerouted.segmentTick,
+              connectorStartIndexInRoute: 0,
+              returnRoute: nextReturnRoute,
+              resumeRouteIndex: nextResumeRouteIndex,
+            }
+          : {
+              ...task,
+              route: rerouted.route,
+              routeIndex: 0,
+              segmentTick: rerouted.segmentTick,
+              returnRoute: nextReturnRoute,
+              resumeRouteIndex: nextResumeRouteIndex,
+            };
+
+      return {
+        ...entry,
+        villager: {
+          ...entry.villager,
+          position,
+          currentCell: roundToCell(position),
+          facing,
+        },
+        activeTask: nextTask,
+      };
+    }
+
+    if (entry.returnState !== null) {
+      const ret = entry.returnState;
+      if (!pathHitsBlocked(ret.route)) {
+        return entry;
+      }
+
+      const remainingSlice = ret.route.slice(ret.routeIndex);
+      if (!pathHitsBlocked(remainingSlice)) {
+        anyChanged = true;
+        return {
+          ...entry,
+          returnState: {
+            ...ret,
+            route: remainingSlice.map(cloneCell),
+            routeIndex: 0,
+          },
+        };
+      }
+
+      const reroutedReturn = buildReturnEntryFromCurrentMotion(
+        effectiveMap,
+        placedFootprints,
+        entry,
+        ret.fromWorkCell,
+        ret.taskKind,
+      );
+      if (!reroutedReturn) {
+        return entry;
+      }
+      anyChanged = true;
+      return reroutedReturn;
+    }
+
+    return entry;
+  });
+
+  if (!anyChanged) {
+    return state;
+  }
+
+  return {
+    ...state,
+    villagers: nextVillagers,
+  };
+}
+
+function setFieldWorkState(
+  fieldStates: Readonly<Record<string, FieldWorkState>>,
+  fieldId: string,
+  next: FieldWorkState | null,
+): Readonly<Record<string, FieldWorkState>> {
+  if (next === null || (!next.watered && next.workTicksElapsed === 0)) {
+    if (!(fieldId in fieldStates)) {
+      return fieldStates;
+    }
+    const copy: Record<string, FieldWorkState> = { ...fieldStates };
+    delete copy[fieldId];
+    return copy;
+  }
+  const existing = fieldStates[fieldId];
+  if (
+    existing &&
+    existing.watered === next.watered &&
+    existing.workTicksElapsed === next.workTicksElapsed
+  ) {
+    return fieldStates;
+  }
+  return {
+    ...fieldStates,
+    [fieldId]: {
+      watered: next.watered,
+      workTicksElapsed: next.workTicksElapsed,
+    },
+  };
+}
+
+function captureFieldStateIfLeaving(
+  entry: VillageVillagerState,
+  fieldStates: Readonly<Record<string, FieldWorkState>>,
+): Readonly<Record<string, FieldWorkState>> {
+  const task = entry.activeTask;
+  if (!task || task.kind !== 'tend-plot') {
+    return fieldStates;
+  }
+  if (task.phase === 'tending') {
+    return setFieldWorkState(fieldStates, task.targetPropId, {
+      watered: true,
+      workTicksElapsed: task.workTicksElapsed,
+    });
+  }
+  return fieldStates;
 }
 
 /** Assigns a repeating "gather water" task to the selected villager at an available well spot. */
@@ -1652,9 +2124,6 @@ export function assignGatherWaterTask(
       message: `${entry.label} is already gathering water.`,
     };
   }
-
-  const effectiveEntry =
-    entry.activeTask !== null ? buildVirtualEntryForStoppedTask(entry) : entry;
 
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const wellProp = findWellProp(effectiveMap, state.wellPropId);
@@ -1700,46 +2169,46 @@ export function assignGatherWaterTask(
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
     (building) => building.footprint,
   );
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
 
   interface CandidateAssignment {
-    readonly connector: WellWorkConnector;
+    readonly workCell: GridCell;
     readonly built: BuiltWorkRoute;
     readonly returnRoute: readonly GridCell[];
-    readonly travelTicks: number;
+    readonly resumeRouteIndex: number;
   }
 
   let bestCandidate: CandidateAssignment | null = null;
   for (const workCell of availableWorkCells) {
-    const connector = effectiveEntry.wellWorkConnectors.find((item) =>
-      cellsEqual(item.workCell, workCell),
-    );
-    if (!connector) continue;
-
-    const built = buildValidatedRouteToWorkCell(
+    const built = buildShortestRouteToWorkCell(
       effectiveMap,
-      effectiveEntry,
-      connector,
+      entry,
+      workCell,
       placedFootprints,
     );
     if (!built) continue;
 
-    const returnRoute = [...connector.path].reverse().map(cloneCell);
+    const returnPlan = findShortestReturnToLoop(
+      effectiveMap,
+      workCell,
+      entry.villager.route,
+      { blockedCellKeys: blockedKeys },
+    );
+    if (!returnPlan) continue;
+
     const returnValidation = validateWalkablePathWithoutBuildings(
       effectiveMap,
       placedFootprints,
-      returnRoute,
+      returnPlan.route,
     );
     if (!returnValidation.valid) continue;
 
-    const travelTicks =
-      (built.route.length - 1) * effectiveEntry.villager.ticksPerCell -
-      built.segmentTick;
-    if (!bestCandidate || travelTicks < bestCandidate.travelTicks) {
+    if (!bestCandidate || built.travelTicks < bestCandidate.built.travelTicks) {
       bestCandidate = {
-        connector,
+        workCell,
         built,
-        returnRoute,
-        travelTicks,
+        returnRoute: returnPlan.route,
+        resumeRouteIndex: returnPlan.resumeRouteIndex,
       };
     }
   }
@@ -1753,25 +2222,28 @@ export function assignGatherWaterTask(
     };
   }
 
-  const { connector, built, returnRoute } = bestCandidate;
-  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
+  const { workCell, built, returnRoute, resumeRouteIndex } = bestCandidate;
+  const updatedEntry = buildAssignedTaskEntry(entry, {
     kind: 'gather-water',
     targetPropId: state.wellPropId,
     targetCell: wellCell,
-    connector,
+    workCell,
     built,
     returnRoute,
+    resumeRouteIndex,
     workTicksRequired: state.workTicksRequired,
   });
 
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
   );
+  const nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
 
   return {
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       villagers: nextVillagers,
     }),
   };
@@ -1784,21 +2256,23 @@ function buildAssignedTaskEntry(
         readonly kind: 'gather-water' | 'gather-stone' | 'tend-plot';
         readonly targetPropId: string;
         readonly targetCell: GridCell;
-        readonly connector: WorkConnector;
+        readonly workCell: GridCell;
         readonly built: BuiltWorkRoute;
         readonly returnRoute: readonly GridCell[];
+        readonly resumeRouteIndex: number;
         readonly workTicksRequired: number;
       }
     | {
         readonly kind: 'construct-building';
         readonly buildingId: string;
         readonly targetCell: GridCell;
-        readonly connector: WorkConnector;
+        readonly workCell: GridCell;
         readonly built: BuiltWorkRoute;
         readonly returnRoute: readonly GridCell[];
+        readonly resumeRouteIndex: number;
       },
 ): VillageVillagerState {
-  const workCell = cloneCell(options.connector.workCell);
+  const workCell = cloneCell(options.workCell);
   const targetCell = cloneCell(options.targetCell);
 
   const movingActivity: VillagerActivity =
@@ -1833,7 +2307,7 @@ function buildAssignedTaskEntry(
         workTicksElapsed: 0,
         workTicksRequired: options.workTicksRequired,
         returnRoute: options.returnRoute,
-        resumeRouteIndex: options.connector.routeIndex,
+        resumeRouteIndex: options.resumeRouteIndex,
       };
     }
     if (options.kind === 'tend-plot') {
@@ -1849,7 +2323,7 @@ function buildAssignedTaskEntry(
         workTicksElapsed: 0,
         workTicksRequired: options.workTicksRequired,
         returnRoute: options.returnRoute,
-        resumeRouteIndex: options.connector.routeIndex,
+        resumeRouteIndex: options.resumeRouteIndex,
       };
     }
     if (options.kind === 'construct-building') {
@@ -1861,10 +2335,10 @@ function buildAssignedTaskEntry(
         route: options.built.route,
         routeIndex: 0,
         segmentTick,
-        connectorStartIndexInRoute: options.built.connectorStartIndexInRoute,
+        connectorStartIndexInRoute: 0,
         phase: atWorkSpot ? 'constructing' : 'moving-to-site',
         returnRoute: options.returnRoute,
-        resumeRouteIndex: options.connector.routeIndex,
+        resumeRouteIndex: options.resumeRouteIndex,
       };
     }
     return {
@@ -1879,7 +2353,7 @@ function buildAssignedTaskEntry(
       workTicksElapsed: 0,
       workTicksRequired: options.workTicksRequired,
       returnRoute: options.returnRoute,
-      resumeRouteIndex: options.connector.routeIndex,
+      resumeRouteIndex: options.resumeRouteIndex,
     };
   };
 
@@ -1949,9 +2423,6 @@ export function assignGatherStoneTask(
     };
   }
 
-  const effectiveEntry =
-    entry.activeTask !== null ? buildVirtualEntryForStoppedTask(entry) : entry;
-
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const stoneProp = findStoneProp(effectiveMap, state.stonePropId);
   if (!stoneProp) {
@@ -1987,32 +2458,30 @@ export function assignGatherStoneTask(
     };
   }
 
-  const connector = effectiveEntry.stoneWorkConnector;
-  if (!connector || !cellsEqual(connector.workCell, state.stoneWorkCell)) {
-    return {
-      ok: false,
-      state,
-      reason: 'invalid-work-route',
-      message: `No validated walkable route reaches the limestone boulder work position for ${entry.label}.`,
-    };
-  }
-
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
     (building) => building.footprint,
   );
-  const built = buildValidatedRouteToWorkCell(
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+  const built = buildShortestRouteToWorkCell(
     effectiveMap,
-    effectiveEntry,
-    connector,
+    entry,
+    state.stoneWorkCell,
     placedFootprints,
   );
-  const returnRoute = [...connector.path].reverse().map(cloneCell);
-  const returnValidation = validateWalkablePathWithoutBuildings(
+  const returnPlan = findShortestReturnToLoop(
     effectiveMap,
-    placedFootprints,
-    returnRoute,
+    state.stoneWorkCell,
+    entry.villager.route,
+    { blockedCellKeys: blockedKeys },
   );
-  if (!built || !returnValidation.valid) {
+  const returnValidation = returnPlan
+    ? validateWalkablePathWithoutBuildings(
+        effectiveMap,
+        placedFootprints,
+        returnPlan.route,
+      )
+    : { valid: false as const };
+  if (!built || !returnPlan || !returnValidation.valid) {
     return {
       ok: false,
       state,
@@ -2021,34 +2490,38 @@ export function assignGatherStoneTask(
     };
   }
 
-  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
+  const updatedEntry = buildAssignedTaskEntry(entry, {
     kind: 'gather-stone',
     targetPropId: state.stonePropId,
     targetCell: stoneCell,
-    connector,
+    workCell: state.stoneWorkCell,
     built,
-    returnRoute,
+    returnRoute: returnPlan.route,
+    resumeRouteIndex: returnPlan.resumeRouteIndex,
     workTicksRequired: state.stoneWorkTicksRequired,
   });
 
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
   );
+  const nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
 
   return {
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       villagers: nextVillagers,
     }),
   };
 }
 
-/** Assigns a repeatable "tend growing plot" task to the selected villager at the single plot work spot. */
+/** Assigns a repeatable "tend growing plot" task to the selected villager at `preferredFieldId` or the nearest reachable free field. */
 export function assignTendPlotTask(
   map: SampleMap,
   state: VillageSimulationState,
   villagerId: string,
+  preferredFieldId?: string,
 ): AssignTaskResult {
   const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
   if (villagerIndex < 0) {
@@ -2061,21 +2534,26 @@ export function assignTendPlotTask(
   }
 
   const entry = state.villagers[villagerIndex];
-  if (entry.activeTask?.kind === 'tend-plot') {
+  if (
+    entry.activeTask?.kind === 'tend-plot' &&
+    (preferredFieldId === undefined ||
+      entry.activeTask.targetPropId === preferredFieldId)
+  ) {
     return {
       ok: false,
       state,
       reason: 'task-already-active',
-      message: `${entry.label} is already tending the growing plot.`,
+      message: `${entry.label} is already tending this growing field.`,
     };
   }
 
-  const effectiveEntry =
-    entry.activeTask !== null ? buildVirtualEntryForStoppedTask(entry) : entry;
-
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
-  const foodPlotProp = findFoodPlotProp(effectiveMap, state.foodPlotPropId);
-  if (!foodPlotProp) {
+  const allFields = getAllFoodFields(state).filter(
+    (field) =>
+      field.id !== state.foodPlotPropId ||
+      findFoodPlotProp(map, state.foodPlotPropId) !== null,
+  );
+  if (allFields.length === 0) {
     return {
       ok: false,
       state,
@@ -2084,76 +2562,134 @@ export function assignTendPlotTask(
     };
   }
 
-  const foodPlotCell: GridCell = {
-    col: foodPlotProp.footprint.col,
-    row: foodPlotProp.footprint.row,
-  };
+  const occupiedIds = getOccupiedFoodFieldIds(state);
+  let candidateFields: FoodFieldDescriptor[];
 
-  if (
-    !isFoodPlotAdjacentWorkCell(effectiveMap, foodPlotCell, state.foodWorkCell) ||
-    getPlacedBuildingAtCell(
-      state.buildingPlacement.placedBuildings,
-      state.foodWorkCell,
-    ) !== null
-  ) {
-    return {
-      ok: false,
-      state,
-      reason: 'invalid-work-cell',
-      message: 'No valid walkable work position is adjacent to the growing plot.',
-    };
-  }
-
-  if (getOccupiedFoodWorkCells(state).length > 0) {
-    return {
-      ok: false,
-      state,
-      reason: 'no-available-work-cell',
-      message: 'The growing-plot work position is currently occupied.',
-    };
-  }
-
-  const connector = effectiveEntry.foodWorkConnector;
-  if (!connector || !cellsEqual(connector.workCell, state.foodWorkCell)) {
-    return {
-      ok: false,
-      state,
-      reason: 'invalid-work-route',
-      message: `No validated walkable route reaches the growing-plot work position for ${entry.label}.`,
-    };
+  if (preferredFieldId !== undefined) {
+    const chosen = allFields.find((field) => field.id === preferredFieldId);
+    if (!chosen) {
+      return {
+        ok: false,
+        state,
+        reason: 'food-plot-not-found',
+        message: 'Selected growing field is not finished or could not be found.',
+      };
+    }
+    if (occupiedIds.has(chosen.id)) {
+      return {
+        ok: false,
+        state,
+        reason: 'no-available-work-cell',
+        message: `${chosen.label} is already taken.`,
+      };
+    }
+    if (
+      !isFoodPlotAdjacentWorkCell(effectiveMap, chosen.plotCell, chosen.workCell) ||
+      (chosen.id === state.foodPlotPropId &&
+        getPlacedBuildingAtCell(
+          state.buildingPlacement.placedBuildings,
+          chosen.workCell,
+        ) !== null)
+    ) {
+      return {
+        ok: false,
+        state,
+        reason: 'invalid-work-cell',
+        message: `No valid walkable work position is adjacent to ${chosen.label}.`,
+      };
+    }
+    candidateFields = [chosen];
+  } else {
+    const unoccupiedFields = allFields.filter((field) => !occupiedIds.has(field.id));
+    if (unoccupiedFields.length === 0) {
+      return {
+        ok: false,
+        state,
+        reason: 'no-available-work-cell',
+        message:
+          allFields.length > 1
+            ? 'Every growing field is already taken.'
+            : 'The growing-plot work position is currently occupied.',
+      };
+    }
+    const freeFields = getAvailableFoodFields(map, state).filter((field) =>
+      unoccupiedFields.some((item) => item.id === field.id),
+    );
+    if (freeFields.length === 0) {
+      return {
+        ok: false,
+        state,
+        reason: 'invalid-work-cell',
+        message: 'No valid walkable work position is adjacent to the growing plot.',
+      };
+    }
+    candidateFields = freeFields;
   }
 
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
     (building) => building.footprint,
   );
-  const built = buildValidatedRouteToWorkCell(
-    effectiveMap,
-    effectiveEntry,
-    connector,
-    placedFootprints,
-  );
-  const returnRoute = [...connector.path].reverse().map(cloneCell);
-  const returnValidation = validateWalkablePathWithoutBuildings(
-    effectiveMap,
-    placedFootprints,
-    returnRoute,
-  );
-  if (!built || !returnValidation.valid) {
+  const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
+
+  let best: {
+    readonly field: FoodFieldDescriptor;
+    readonly built: BuiltWorkRoute;
+    readonly returnRoute: readonly GridCell[];
+    readonly resumeRouteIndex: number;
+  } | null = null;
+
+  for (const field of candidateFields) {
+    const built = buildShortestRouteToWorkCell(
+      effectiveMap,
+      entry,
+      field.workCell,
+      placedFootprints,
+    );
+    if (!built) continue;
+    const returnPlan = findShortestReturnToLoop(
+      effectiveMap,
+      field.workCell,
+      entry.villager.route,
+      { blockedCellKeys: blockedKeys },
+    );
+    if (!returnPlan) continue;
+    const returnValidation = validateWalkablePathWithoutBuildings(
+      effectiveMap,
+      placedFootprints,
+      returnPlan.route,
+    );
+    if (!returnValidation.valid) continue;
+
+    if (!best || built.travelTicks < best.built.travelTicks) {
+      best = {
+        field,
+        built,
+        returnRoute: returnPlan.route,
+        resumeRouteIndex: returnPlan.resumeRouteIndex,
+      };
+    }
+  }
+
+  if (!best) {
     return {
       ok: false,
       state,
       reason: 'invalid-work-route',
-      message: `No validated walkable route reaches the growing-plot work position for ${entry.label}.`,
+      message: `No validated walkable route reaches an open growing field for ${entry.label}.`,
     };
   }
 
-  const updatedEntryBase = buildAssignedTaskEntry(effectiveEntry, {
+  let nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
+  const savedFieldState = nextFieldStates[best.field.id];
+
+  const updatedEntryBase = buildAssignedTaskEntry(entry, {
     kind: 'tend-plot',
-    targetPropId: state.foodPlotPropId,
-    targetCell: foodPlotCell,
-    connector,
-    built,
-    returnRoute,
+    targetPropId: best.field.id,
+    targetCell: best.field.plotCell,
+    workCell: best.field.workCell,
+    built: best.built,
+    returnRoute: best.returnRoute,
+    resumeRouteIndex: best.resumeRouteIndex,
     workTicksRequired: state.foodWorkTicksRequired,
   });
 
@@ -2163,8 +2699,23 @@ export function assignTendPlotTask(
     updatedEntryBase.activeTask?.kind === 'tend-plot' &&
     updatedEntryBase.activeTask.phase === 'tending'
   ) {
-    if (nextWater >= FOOD_ROUND_WATER_COST) {
+    if (savedFieldState?.watered) {
+      updatedEntry = {
+        ...updatedEntryBase,
+        activity: 'tending-plot',
+        workSubTick: 0,
+        activeTask: {
+          ...updatedEntryBase.activeTask,
+          phase: 'tending',
+          workTicksElapsed: savedFieldState.workTicksElapsed,
+        },
+      };
+    } else if (nextWater >= FOOD_ROUND_WATER_COST) {
       nextWater -= FOOD_ROUND_WATER_COST;
+      nextFieldStates = setFieldWorkState(nextFieldStates, best.field.id, {
+        watered: true,
+        workTicksElapsed: 0,
+      });
     } else {
       updatedEntry = {
         ...updatedEntryBase,
@@ -2187,6 +2738,7 @@ export function assignTendPlotTask(
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       resources:
         nextWater === state.resources.water
           ? state.resources
@@ -2196,10 +2748,34 @@ export function assignTendPlotTask(
   };
 }
 
+function stopEntryWithRouteFinder(
+  map: SampleMap,
+  state: VillageSimulationState,
+  entry: VillageVillagerState,
+): VillageVillagerState {
+  const task = entry.activeTask!;
+  const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
+  const placedFootprints = state.buildingPlacement.placedBuildings.map(
+    (building) => building.footprint,
+  );
+  const dynamicReturn = buildReturnEntryFromCurrentMotion(
+    effectiveMap,
+    placedFootprints,
+    entry,
+    task.workCell,
+    task.kind,
+  );
+  if (dynamicReturn) {
+    return dynamicReturn;
+  }
+  return transitionTaskToReturn(entry, task, entry.villager.tickCount);
+}
+
 /** Stops any active villager job and returns the villager cleanly to their idle route. */
 export function stopVillagerTask(
   state: VillageSimulationState,
   villagerId: string,
+  map: SampleMap = DEFAULT_FALLBACK_MAP,
 ): AssignTaskResult {
   const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
   if (villagerIndex < 0) {
@@ -2221,15 +2797,17 @@ export function stopVillagerTask(
     };
   }
 
-  const updatedEntry = buildVirtualEntryForStoppedTask(entry);
+  const updatedEntry = stopEntryWithRouteFinder(map, state, entry);
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
   );
+  const nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
 
   return {
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       villagers: nextVillagers,
     }),
   };
@@ -2239,6 +2817,7 @@ export function stopVillagerTask(
 export function stopTendPlotTask(
   state: VillageSimulationState,
   villagerId: string,
+  map: SampleMap = DEFAULT_FALLBACK_MAP,
 ): AssignTaskResult {
   const villagerIndex = state.villagers.findIndex((entry) => entry.id === villagerId);
   if (villagerIndex < 0) {
@@ -2260,21 +2839,23 @@ export function stopTendPlotTask(
     };
   }
 
-  const updatedEntry = buildVirtualEntryForStoppedTask(entry);
+  const updatedEntry = stopEntryWithRouteFinder(map, state, entry);
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
   );
+  const nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
 
   return {
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       villagers: nextVillagers,
     }),
   };
 }
 
-/** Assigns one villager to travel to and construct an unfinished 2×2 building site. */
+/** Assigns one villager to travel to and construct an unfinished building site. */
 export function assignConstructBuildingTask(
   map: SampleMap,
   state: VillageSimulationState,
@@ -2321,7 +2902,7 @@ export function assignConstructBuildingTask(
         state,
         reason: 'no-construction-site',
         message:
-          'No unfinished construction sites need a builder. Place a 2×2 site first.',
+          'No unfinished construction sites need a builder. Place a building site first.',
       };
     }
 
@@ -2373,21 +2954,31 @@ export function assignConstructBuildingTask(
     };
   }
 
-  const effectiveEntry =
-    entry.activeTask !== null ? buildVirtualEntryForStoppedTask(entry) : entry;
-
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const placedFootprints = state.buildingPlacement.placedBuildings.map(
     (building) => building.footprint,
   );
   const blockedKeys = getPlacedFootprintCellKeys(placedFootprints);
-  const connector = buildVillagerConnectorToWorkCell(
+  const built = buildShortestRouteToWorkCell(
     effectiveMap,
-    blockedKeys,
-    effectiveEntry,
+    entry,
     targetSite.workCell,
+    placedFootprints,
   );
-  if (!connector) {
+  const returnPlan = findShortestReturnToLoop(
+    effectiveMap,
+    targetSite.workCell,
+    entry.villager.route,
+    { blockedCellKeys: blockedKeys },
+  );
+  const returnValidation = returnPlan
+    ? validateWalkablePathWithoutBuildings(
+        effectiveMap,
+        placedFootprints,
+        returnPlan.route,
+      )
+    : { valid: false as const };
+  if (!built || !returnPlan || !returnValidation.valid) {
     return {
       ok: false,
       state,
@@ -2396,44 +2987,26 @@ export function assignConstructBuildingTask(
     };
   }
 
-  const built = buildValidatedRouteToWorkCell(
-    effectiveMap,
-    effectiveEntry,
-    connector,
-    placedFootprints,
-  );
-  const returnRoute = [...connector.path].reverse().map(cloneCell);
-  const returnValidation = validateWalkablePathWithoutBuildings(
-    effectiveMap,
-    placedFootprints,
-    returnRoute,
-  );
-  if (!built || !returnValidation.valid) {
-    return {
-      ok: false,
-      state,
-      reason: 'invalid-work-route',
-      message: `No validated walkable route reaches the construction site at Col ${targetSite.footprint.col}, Row ${targetSite.footprint.row} for ${entry.label}.`,
-    };
-  }
-
-  const updatedEntry = buildAssignedTaskEntry(effectiveEntry, {
+  const updatedEntry = buildAssignedTaskEntry(entry, {
     kind: 'construct-building',
     buildingId: targetSite.id,
     targetCell: targetSite.workTargetCell,
-    connector,
+    workCell: targetSite.workCell,
     built,
-    returnRoute,
+    returnRoute: returnPlan.route,
+    resumeRouteIndex: returnPlan.resumeRouteIndex,
   });
 
   const nextVillagers = state.villagers.map((item, idx) =>
     idx === villagerIndex ? updatedEntry : item,
   );
+  const nextFieldStates = captureFieldStateIfLeaving(entry, state.fieldStates);
 
   return {
     ok: true,
     state: withSyncedFirstChapter({
       ...state,
+      fieldStates: nextFieldStates,
       villagers: nextVillagers,
     }),
   };
@@ -2496,12 +3069,13 @@ function resumeIdleRouteEntry(
   tickCount: number,
 ): VillageVillagerState {
   const resumeCell = entry.villager.route[resumeRouteIndex];
-  const nextRouteCell =
-    entry.villager.route[(resumeRouteIndex + 1) % entry.villager.route.length];
-  const resumeFacing: CardinalDirection = getCardinalDirectionBetween(
-    resumeCell,
-    nextRouteCell,
-  );
+  const resumeFacing: CardinalDirection =
+    entry.villager.route.length === 1
+      ? entry.villager.facing
+      : getCardinalDirectionBetween(
+          resumeCell,
+          entry.villager.route[(resumeRouteIndex + 1) % entry.villager.route.length],
+        );
 
   return {
     ...entry,
@@ -2560,11 +3134,13 @@ function advanceVillagerEntryTick(
   buildingsById: ReadonlyMap<string, PlacedBuilding>,
   isTired: boolean,
   foodWorkTicksRequired: number,
+  fieldStates: Readonly<Record<string, FieldWorkState>>,
 ): {
   readonly entry: VillageVillagerState;
   readonly completedWater: number;
   readonly completedStone: number;
   readonly completedFood: number;
+  readonly completedFieldId?: string | null;
   readonly constructionWorkBuildingId: string | null;
 } {
   const task = entry.activeTask;
@@ -2763,14 +3339,27 @@ function advanceVillagerEntryTick(
         const workCell = cloneCell(task.workCell);
         const facingTarget = getCardinalDirectionBetween(workCell, task.targetCell);
         const nextTask: VillagerTask = isFood
-          ? {
-              ...task,
-              routeIndex: task.route.length - 1,
-              segmentTick: 0,
-              phase: 'waiting-for-water',
-              workTicksElapsed: 0,
-              workTicksRequired: foodWorkTicksRequired,
-            }
+          ? (() => {
+              const saved = fieldStates[task.targetPropId];
+              if (saved?.watered) {
+                return {
+                  ...task,
+                  routeIndex: task.route.length - 1,
+                  segmentTick: 0,
+                  phase: 'tending' as const,
+                  workTicksElapsed: saved.workTicksElapsed,
+                  workTicksRequired: foodWorkTicksRequired,
+                };
+              }
+              return {
+                ...task,
+                routeIndex: task.route.length - 1,
+                segmentTick: 0,
+                phase: 'waiting-for-water' as const,
+                workTicksElapsed: 0,
+                workTicksRequired: foodWorkTicksRequired,
+              };
+            })()
           : {
               ...task,
               routeIndex: task.route.length - 1,
@@ -2779,14 +3368,22 @@ function advanceVillagerEntryTick(
               workTicksElapsed: 0,
             };
 
+        const arrivedActivity: VillagerActivity =
+          nextTask.kind === 'tend-plot'
+            ? nextTask.phase === 'tending'
+              ? 'tending-plot'
+              : 'waiting-for-water'
+            : workingActivity;
+
         return {
           completedWater: 0,
           completedStone: 0,
           completedFood: 0,
+          completedFieldId: null,
           constructionWorkBuildingId: null,
           entry: {
             ...entry,
-            activity: isFood ? 'waiting-for-water' : workingActivity,
+            activity: arrivedActivity,
             workSubTick: 0,
             villager: {
               ...entry.villager,
@@ -2866,6 +3463,7 @@ function advanceVillagerEntryTick(
           completedWater: 0,
           completedStone: 0,
           completedFood: 1,
+          completedFieldId: task.targetPropId,
           constructionWorkBuildingId: null,
           entry: {
             ...entry,
@@ -3018,6 +3616,7 @@ function advanceVillagerEntryTick(
  */
 export function advanceVillageTick(
   state: VillageSimulationState,
+  map: SampleMap = DEFAULT_FALLBACK_MAP,
 ): VillageSimulationState {
   const buildingsById = new Map(
     state.buildingPlacement.placedBuildings.map((building) => [building.id, building]),
@@ -3026,6 +3625,7 @@ export function advanceVillageTick(
   let completedWaterThisTick = 0;
   let completedStoneThisTick = 0;
   let completedFoodThisTick = 0;
+  let nextFieldStates = state.fieldStates;
   const workTicksByBuildingId = new Map<string, number>();
   let nextVillagers: VillageVillagerState[] = [];
 
@@ -3035,10 +3635,26 @@ export function advanceVillageTick(
       buildingsById,
       state.dayCycle.isTired,
       state.foodWorkTicksRequired,
+      nextFieldStates,
     );
     completedWaterThisTick += stepped.completedWater;
     completedStoneThisTick += stepped.completedStone;
     completedFoodThisTick += stepped.completedFood;
+    if (stepped.completedFieldId) {
+      nextFieldStates = setFieldWorkState(nextFieldStates, stepped.completedFieldId, null);
+    } else if (
+      stepped.entry.activeTask?.kind === 'tend-plot' &&
+      stepped.entry.activeTask.phase === 'tending'
+    ) {
+      nextFieldStates = setFieldWorkState(
+        nextFieldStates,
+        stepped.entry.activeTask.targetPropId,
+        {
+          watered: true,
+          workTicksElapsed: stepped.entry.activeTask.workTicksElapsed,
+        },
+      );
+    }
     if (stepped.constructionWorkBuildingId !== null) {
       workTicksByBuildingId.set(
         stepped.constructionWorkBuildingId,
@@ -3049,6 +3665,7 @@ export function advanceVillageTick(
   }
 
   let completedBuildingsThisTick = 0;
+  let nextCompletedSequence = state.buildingPlacement.nextCompletedSequence;
   const nextPlacedBuildings =
     workTicksByBuildingId.size === 0
       ? state.buildingPlacement.placedBuildings
@@ -3063,10 +3680,13 @@ export function advanceVillageTick(
           );
           if (nextTicks >= building.workTicksRequired) {
             completedBuildingsThisTick += 1;
+            const assignedSeq = nextCompletedSequence;
+            nextCompletedSequence += 1;
             return {
               ...building,
               status: 'completed' as const,
               workTicksCompleted: building.workTicksRequired,
+              completedSequence: assignedSeq,
             };
           }
           return {
@@ -3086,6 +3706,7 @@ export function advanceVillageTick(
       : {
           ...state.buildingPlacement,
           placedBuildings: nextPlacedBuildings,
+          nextCompletedSequence,
         };
 
   const preDawnState: VillageSimulationState = {
@@ -3104,7 +3725,7 @@ export function advanceVillageTick(
   };
   const preDawnChapter = syncFirstChapterState(preDawnState);
 
-  // 2. Settle dawn if the day changed
+  // 2. Settle dawn if the day changed: eat/drink -> cistern adds water -> family arrival
   const fullUpkeepActiveForDawn = isFullUpkeepActiveForDawn(
     preDawnChapter,
     state.dayCycle.day + 1,
@@ -3119,14 +3740,123 @@ export function advanceVillageTick(
 
   let remainingWater = dayStep.remainingWater;
   const remainingFood = dayStep.remainingFood;
+  let nextDayCycle = dayStep.dayCycle;
+  let nextArrivedFamilies = state.arrivedFamilies;
 
-  if (!dayStep.dayCycle.isTired) {
+  if (
+    dayStep.crossedDayBoundary &&
+    nextDayCycle.lastUpkeep !== null &&
+    hasCompletedRainCistern(nextPlacedBuildings)
+  ) {
+    remainingWater += RAIN_CISTERN_DAWN_WATER;
+    nextDayCycle = {
+      ...nextDayCycle,
+      lastUpkeep: {
+        ...nextDayCycle.lastUpkeep,
+        cisternWaterAdded: RAIN_CISTERN_DAWN_WATER,
+        remainingWater,
+      },
+    };
+  }
+
+  if (
+    dayStep.crossedDayBoundary &&
+    fullUpkeepActiveForDawn &&
+    nextDayCycle.lastUpkeep !== null &&
+    nextDayCycle.lastUpkeep.shortage === 0 &&
+    nextDayCycle.lastUpkeep.waterShortage === 0 &&
+    nextArrivedFamilies.length < MAX_ARRIVING_FAMILIES &&
+    nextVillagers.length + FAMILY_SIZE <= MAX_VILLAGERS
+  ) {
+    const waitingHouses = getWaitingFamilyHouses({
+      ...preDawnState,
+      arrivedFamilies: nextArrivedFamilies,
+    });
+    const nextHouse = waitingHouses[0] ?? null;
+    const newPopulation = nextVillagers.length + FAMILY_SIZE;
+    if (
+      nextHouse !== null &&
+      remainingFood >= newPopulation &&
+      remainingWater >= newPopulation
+    ) {
+      const effectiveMap = resolveEffectiveFoodPlotMap(map, preDawnState);
+      const homeCells = resolveFamilyHomeCells(
+        effectiveMap,
+        {
+          ...preDawnState,
+          villagers: nextVillagers,
+          arrivedFamilies: nextArrivedFamilies,
+        },
+        nextHouse.footprint,
+        FAMILY_SIZE,
+      );
+      const firstIndex = nextVillagers.length + 1;
+      const secondIndex = nextVillagers.length + 2;
+      const id1 = `villager-${firstIndex}`;
+      const id2 = `villager-${secondIndex}`;
+      const ticksPerCell =
+        nextVillagers[0]?.villager.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
+
+      const newcomer1: VillageVillagerState = {
+        id: id1,
+        label: `Villager ${firstIndex}`,
+        homeCell: cloneCell(homeCells[0]),
+        villager: createVillagerState(effectiveMap, {
+          id: id1,
+          route: [homeCells[0]],
+          ticksPerCell,
+          allowStationary: true,
+          initialFacing: 'south',
+        }),
+        activity: 'walking-route',
+        workSubTick: 0,
+        activeTask: null,
+        returnState: null,
+      };
+      const newcomer2: VillageVillagerState = {
+        id: id2,
+        label: `Villager ${secondIndex}`,
+        homeCell: cloneCell(homeCells[1]),
+        villager: createVillagerState(effectiveMap, {
+          id: id2,
+          route: [homeCells[1]],
+          ticksPerCell,
+          allowStationary: true,
+          initialFacing: 'east',
+        }),
+        activity: 'walking-route',
+        workSubTick: 0,
+        activeTask: null,
+        returnState: null,
+      };
+
+      nextVillagers = [...nextVillagers, newcomer1, newcomer2];
+      nextArrivedFamilies = [
+        ...nextArrivedFamilies,
+        {
+          houseId: nextHouse.id,
+          villagerIds: [id1, id2],
+          arrivedOnDay: nextDayCycle.day,
+        },
+      ];
+      nextDayCycle = {
+        ...nextDayCycle,
+        lastUpkeep: {
+          ...nextDayCycle.lastUpkeep,
+          arrivedFamilyHouseId: nextHouse.id,
+          arrivedVillagerIds: [id1, id2],
+        },
+      };
+    }
+  }
+
+  if (!nextDayCycle.isTired) {
     nextVillagers = nextVillagers.map((entry) =>
       entry.workSubTick === 0 ? entry : { ...entry, workSubTick: 0 },
     );
   }
 
-  // 3. Let any waiting plot take water and start growing automatically
+  // 3. Let any waiting plot take water and start growing automatically (independently per field)
   if (remainingWater >= FOOD_ROUND_WATER_COST) {
     let anyStarted = false;
     const startedVillagers = nextVillagers.map((entry) => {
@@ -3137,6 +3867,14 @@ export function advanceVillageTick(
       ) {
         remainingWater -= FOOD_ROUND_WATER_COST;
         anyStarted = true;
+        nextFieldStates = setFieldWorkState(
+          nextFieldStates,
+          entry.activeTask.targetPropId,
+          {
+            watered: true,
+            workTicksElapsed: 0,
+          },
+        );
         return {
           ...entry,
           activity: 'tending-plot' as const,
@@ -3171,7 +3909,9 @@ export function advanceVillageTick(
           food: remainingFood,
         }
       : state.resources,
-    dayCycle: dayStep.dayCycle,
+    dayCycle: nextDayCycle,
+    fieldStates: nextFieldStates,
+    arrivedFamilies: nextArrivedFamilies,
     firstChapter: preDawnChapter,
   });
 }
@@ -3180,6 +3920,7 @@ export function advanceVillageTick(
 export function advanceVillageTicks(
   state: VillageSimulationState,
   ticks: number,
+  map: SampleMap = DEFAULT_FALLBACK_MAP,
 ): VillageSimulationState {
   if (!Number.isInteger(ticks) || ticks < 0) {
     throw new Error(`Expected a non-negative integer tick count, got ${ticks}.`);
@@ -3187,7 +3928,7 @@ export function advanceVillageTicks(
 
   let next = state;
   for (let i = 0; i < ticks; i += 1) {
-    next = advanceVillageTick(next);
+    next = advanceVillageTick(next, map);
   }
   return next;
 }
@@ -3202,6 +3943,7 @@ export function advanceVillageSimulationElapsed(
   state: VillageSimulationState,
   tickMs = SIMULATION_TICK_MS,
   maxDeltaMs = MAX_FRAME_DELTA_MS,
+  map: SampleMap = DEFAULT_FALLBACK_MAP,
 ): VillageElapsedStep {
   if (!Number.isFinite(tickMs) || tickMs <= 0) {
     throw new Error(`tickMs must be a positive finite number, got ${tickMs}.`);
@@ -3213,7 +3955,7 @@ export function advanceVillageSimulationElapsed(
   let ticksAdvanced = 0;
 
   while (remainingMs >= tickMs) {
-    nextState = advanceVillageTick(nextState);
+    nextState = advanceVillageTick(nextState, map);
     remainingMs -= tickMs;
     ticksAdvanced += 1;
   }

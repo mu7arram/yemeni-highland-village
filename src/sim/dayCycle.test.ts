@@ -114,6 +114,7 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
     expect(sim.dayCycle.isTired).toBe(false);
     expect(sim.dayCycle.lastUpkeep).toEqual({
       day: 2,
+      villagersFed: 3,
       required: 3,
       consumed: 3,
       shortage: 0,
@@ -121,7 +122,10 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
       waterRequired: 0,
       waterConsumed: 0,
       waterShortage: 0,
+      cisternWaterAdded: 0,
       remainingWater: 2,
+      arrivedFamilyHouseId: null,
+      arrivedVillagerIds: [],
     });
 
     const subTick = advanceVillageSimulationElapsed(0, SIMULATION_TICK_MS / 2, sim);
@@ -158,6 +162,7 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
     expect(foodShort.remainingWater).toBe(2);
     expect(foodShort.dayCycle.lastUpkeep).toEqual({
       day: 2,
+      villagersFed: 3,
       required: 3,
       consumed: 1,
       shortage: 2,
@@ -165,7 +170,10 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
       waterRequired: 3,
       waterConsumed: 3,
       waterShortage: 0,
+      cisternWaterAdded: 0,
       remainingWater: 2,
+      arrivedFamilyHouseId: null,
+      arrivedVillagerIds: [],
     });
 
     // Short water only
@@ -181,6 +189,7 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
     expect(waterShort.remainingWater).toBe(0);
     expect(waterShort.dayCycle.lastUpkeep).toEqual({
       day: 2,
+      villagersFed: 3,
       required: 3,
       consumed: 3,
       shortage: 0,
@@ -188,7 +197,10 @@ describe('deterministic day cycle and daily food/water upkeep simulation', () =>
       waterRequired: 3,
       waterConsumed: 2,
       waterShortage: 1,
+      cisternWaterAdded: 0,
       remainingWater: 0,
+      arrivedFamilyHouseId: null,
+      arrivedVillagerIds: [],
     });
 
     // Short both -> tired

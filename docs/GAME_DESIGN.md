@@ -10,7 +10,7 @@ Create a cozy isometric village-building and management game inspired by researc
 - Camera: 2D isometric.
 - Art: soft illustrated / hand-painted / storybook-inspired, not pixel art.
 - First release target: browser, single-player, local-first.
-- A playable first-village loop is implemented (repeating water, stone, and food jobs where crops consume water, `2×2` house construction, daily food and water upkeep with tiredness on shortage, a guided 7-goal `First village chapter`, versioned local IndexedDB saves, and synthesized Web Audio sound). Planned features beyond the current implementation must not be described as implemented.
+- A playable growing-village loop is implemented (shared deterministic shortest-path route finding, `3` to `9` villagers via house-driven family arrivals, repeating water/stone/independent multi-field food jobs, `Highland House`, `Growing Field`, and `Rain Cistern` construction, daily food and water upkeep with tiredness on shortage, guided `First village chapter` (goals `1`–`7`) followed by `A growing village` (3 goals), versioned local IndexedDB saves v7 migrating v1–v6, and synthesized Web Audio sound). Planned features beyond the current implementation must not be described as implemented.
 
 ## Intended player experience
 

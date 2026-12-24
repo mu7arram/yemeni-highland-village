@@ -15,18 +15,20 @@ import {
   type SampleMap,
 } from '../world/sampleMap';
 import {
+  BUILDING_SPECS,
+  GROWING_FIELD_KIND,
   PLACEHOLDER_BUILDING_KIND,
-  PLACEHOLDER_BUILDING_SPEC,
-  PLACEHOLDER_FOOTPRINT_SIZE,
+  RAIN_CISTERN_KIND,
   createInitialBuildingPlacementState,
   getVillagerReservedCellKeys,
+  type BuildingKind,
   type PlacedBuilding,
 } from './buildingPlacement';
 import {
-  buildVillagerConnectorToWorkCell,
   validateWalkablePathWithoutBuildings,
   type BuildingConstructionStatus,
 } from './construction';
+import { findShortestWalkableRoute } from './pathfinding';
 import {
   getCardinalDirectionBetween,
   interpolateSegmentPosition,
@@ -34,18 +36,24 @@ import {
 import {
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_WORK_CELL,
+  FAMILY_SIZE,
   FOOD_PLOT_MIGRATION_CANDIDATES,
+  MAX_ARRIVING_FAMILIES,
+  MAX_VILLAGERS,
   MIN_TICKS_PER_DAY,
   areAllFirstChapterStepsCompleted,
   areFirstChapterPrerequisitesCompleted,
   createVillageSimulation,
   deriveMigratedFirstChapterState,
+  deriveMigratedSecondChapterState,
   findFoodPlotProp,
   getDailyFoodRequirement,
   getDailyWaterRequirement,
   getDayPhaseForTick,
   hasObservedVillagerInteraction,
   isFoodPlotAdjacentWorkCell,
+  type ArrivedFamilyRecord,
+  type FieldWorkState,
   type ConstructBuildingTask,
   type CreateVillageSimulationOptions,
   type DailyFoodUpkeepReport,
@@ -53,6 +61,8 @@ import {
   type DayPhase,
   type FirstChapterMode,
   type FirstChapterState,
+  type SecondChapterMode,
+  type SecondChapterState,
   type FoodPlotPlacementCandidate,
   type GatherStoneTask,
   type GatherWaterTask,
@@ -64,14 +74,13 @@ import {
   type VillageVillagerState,
   type VillagerActivity,
   type VillagerTask,
-  type WorkConnector,
 } from './waterGathering';
 
-export const VILLAGE_SAVE_SCHEMA_VERSION = 6 as const;
+export const VILLAGE_SAVE_SCHEMA_VERSION = 7 as const;
 
 export const VILLAGE_SAVE_MAP_ID = 'sample-highland-village-16x16' as const;
 
-export interface SavedPlacedBuilding {
+export interface SavedPlacedBuildingV6 {
   readonly id: string;
   readonly kind: typeof PLACEHOLDER_BUILDING_KIND;
   readonly footprint: Footprint;
@@ -81,6 +90,19 @@ export interface SavedPlacedBuilding {
   readonly workTargetCell: GridCell;
   readonly workTicksCompleted: number;
   readonly workTicksRequired: number;
+}
+
+export interface SavedPlacedBuilding {
+  readonly id: string;
+  readonly kind: BuildingKind;
+  readonly footprint: Footprint;
+  readonly status: BuildingConstructionStatus;
+  readonly stoneCost: number;
+  readonly workCell: GridCell;
+  readonly workTargetCell: GridCell;
+  readonly workTicksCompleted: number;
+  readonly workTicksRequired: number;
+  readonly completedSequence: number | null;
 }
 
 export interface SavedGatherWaterTask {
@@ -196,11 +218,23 @@ export interface SavedVillagerStateV5 {
   readonly returnState: SavedReturnRouteState | null;
 }
 
+export interface SavedVillagerStateV6 {
+  readonly id: string;
+  readonly routeIndex: number;
+  readonly segmentTick: number;
+  readonly tickCount: number;
+  readonly activity: VillagerActivity;
+  readonly workSubTick: 0 | 1;
+  readonly activeTask: SavedVillagerTask | null;
+  readonly returnState: SavedReturnRouteState | null;
+}
+
 export interface SavedVillagerState {
   readonly id: string;
   readonly routeIndex: number;
   readonly segmentTick: number;
   readonly tickCount: number;
+  readonly homeCell: GridCell | null;
   readonly activity: VillagerActivity;
   readonly workSubTick: 0 | 1;
   readonly activeTask: SavedVillagerTask | null;
@@ -237,7 +271,7 @@ export interface SavedDailyFoodUpkeepReportV5 {
   readonly remainingFood: number;
 }
 
-export interface SavedDailyFoodUpkeepReport {
+export interface SavedDailyFoodUpkeepReportV6 {
   readonly day: number;
   readonly required: number;
   readonly consumed: number;
@@ -247,6 +281,30 @@ export interface SavedDailyFoodUpkeepReport {
   readonly waterConsumed: number;
   readonly waterShortage: number;
   readonly remainingWater: number;
+}
+
+export interface SavedDailyFoodUpkeepReport {
+  readonly day: number;
+  readonly villagersFed: number;
+  readonly required: number;
+  readonly consumed: number;
+  readonly shortage: number;
+  readonly remainingFood: number;
+  readonly waterRequired: number;
+  readonly waterConsumed: number;
+  readonly waterShortage: number;
+  readonly cisternWaterAdded: number;
+  readonly remainingWater: number;
+  readonly arrivedFamilyHouseId: string | null;
+  readonly arrivedVillagerIds: readonly string[];
+}
+
+export interface SavedDayCycleStateV6 {
+  readonly day: number;
+  readonly tickInDay: number;
+  readonly ticksPerDay: number;
+  readonly isTired: boolean;
+  readonly lastUpkeep: SavedDailyFoodUpkeepReportV6 | null;
 }
 
 export interface SavedDayCycleStateV5 {
@@ -347,7 +405,7 @@ export interface VillageSaveV5 {
 }
 
 export interface VillageSaveV6 {
-  readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
+  readonly schemaVersion: 6;
   readonly savedAt: string;
   readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
   readonly mapSize: MapSize;
@@ -358,13 +416,47 @@ export interface VillageSaveV6 {
   readonly completedBuildings: number;
   readonly nextBuildingNumber: number;
   readonly foodPlot?: SavedFoodPlotPlacement;
+  readonly dayCycle: SavedDayCycleStateV6;
+  readonly firstChapter: SavedFirstChapterState;
+  readonly placedBuildings: readonly SavedPlacedBuildingV6[];
+  readonly villagers: readonly SavedVillagerStateV6[];
+}
+
+export interface SavedArrivedFamily {
+  readonly houseId: string;
+  readonly villagerIds: readonly [string, string];
+  readonly arrivedOnDay: number;
+}
+
+export interface SavedSecondChapterState {
+  readonly mode: SecondChapterMode;
+  readonly completedOnDay: number | null;
+  readonly sustainedNineAtDawn: boolean;
+}
+
+export interface VillageSaveV7 {
+  readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
+  readonly savedAt: string;
+  readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
+  readonly mapSize: MapSize;
+  readonly resources: VillageResources;
+  readonly completedWaterTasks: number;
+  readonly completedStoneTasks: number;
+  readonly completedFoodTasks: number;
+  readonly completedBuildings: number;
+  readonly nextBuildingNumber: number;
+  readonly nextCompletedSequence: number;
+  readonly foodPlot?: SavedFoodPlotPlacement;
   readonly dayCycle: SavedDayCycleState;
   readonly firstChapter: SavedFirstChapterState;
+  readonly secondChapter?: SavedSecondChapterState;
+  readonly fieldStates: Readonly<Record<string, FieldWorkState>>;
+  readonly arrivedFamilies: readonly SavedArrivedFamily[];
   readonly placedBuildings: readonly SavedPlacedBuilding[];
   readonly villagers: readonly SavedVillagerState[];
 }
 
-export type VillageSave = VillageSaveV6;
+export type VillageSave = VillageSaveV7;
 
 export interface VillageSaveSummary {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
@@ -372,6 +464,7 @@ export interface VillageSaveSummary {
   readonly water: number;
   readonly stone: number;
   readonly food: number;
+  readonly villagerCount: number;
   readonly day: number;
   readonly dayPhase: DayPhase;
   readonly isTired: boolean;
@@ -396,9 +489,9 @@ export type SaveValidationIssueCode =
 export type VillageSaveParseResult =
   | {
       readonly ok: true;
-      readonly save: VillageSaveV6;
+      readonly save: VillageSaveV7;
       readonly state: VillageSimulationState;
-      readonly migratedFromVersion: 1 | 2 | 3 | 4 | 5 | null;
+      readonly migratedFromVersion: 1 | 2 | 3 | 4 | 5 | 6 | null;
     }
   | {
       readonly ok: false;
@@ -588,7 +681,7 @@ export function serializeVillageSimulation(
   map: SampleMap,
   state: VillageSimulationState,
   savedAt = new Date().toISOString(),
-): VillageSaveV6 {
+): VillageSaveV7 {
   const defaultPlotProp = findFoodPlotProp(map, state.foodPlotPropId);
   const defaultPlotCell = defaultPlotProp
     ? { col: defaultPlotProp.footprint.col, row: defaultPlotProp.footprint.row }
@@ -615,6 +708,7 @@ export function serializeVillageSimulation(
     completedFoodTasks: state.completedFoodTasks,
     completedBuildings: state.completedBuildings,
     nextBuildingNumber: state.buildingPlacement.nextBuildingNumber,
+    nextCompletedSequence: state.buildingPlacement.nextCompletedSequence,
     ...(isDefaultFoodPlot
       ? {}
       : {
@@ -629,7 +723,10 @@ export function serializeVillageSimulation(
       ticksPerDay: state.dayCycle.ticksPerDay,
       isTired: state.dayCycle.isTired,
       lastUpkeep: state.dayCycle.lastUpkeep
-        ? { ...state.dayCycle.lastUpkeep }
+        ? {
+            ...state.dayCycle.lastUpkeep,
+            arrivedVillagerIds: [...state.dayCycle.lastUpkeep.arrivedVillagerIds],
+          }
         : null,
     },
     firstChapter: {
@@ -638,6 +735,22 @@ export function serializeVillageSimulation(
       completedOnDay: state.firstChapter.completedOnDay,
       prerequisitesMetOnDay: state.firstChapter.prerequisitesMetOnDay,
     },
+    secondChapter: {
+      mode: state.secondChapter.mode,
+      completedOnDay: state.secondChapter.completedOnDay,
+      sustainedNineAtDawn: state.secondChapter.sustainedNineAtDawn,
+    },
+    arrivedFamilies: state.arrivedFamilies.map((item) => ({
+      houseId: item.houseId,
+      villagerIds: [item.villagerIds[0], item.villagerIds[1]],
+      arrivedOnDay: item.arrivedOnDay,
+    })),
+    fieldStates: Object.fromEntries(
+      Object.entries(state.fieldStates).map(([k, v]) => [
+        k,
+        { watered: v.watered, workTicksElapsed: v.workTicksElapsed },
+      ]),
+    ),
     placedBuildings: state.buildingPlacement.placedBuildings.map((building) => ({
       id: building.id,
       kind: building.kind,
@@ -653,12 +766,14 @@ export function serializeVillageSimulation(
       workTargetCell: cloneCell(building.workTargetCell),
       workTicksCompleted: building.workTicksCompleted,
       workTicksRequired: building.workTicksRequired,
+      completedSequence: building.completedSequence,
     })),
     villagers: state.villagers.map((entry) => ({
       id: entry.id,
       routeIndex: entry.villager.routeIndex,
       segmentTick: entry.villager.segmentTick,
       tickCount: entry.villager.tickCount,
+      homeCell: entry.homeCell ? cloneCell(entry.homeCell) : null,
       activity: entry.activity,
       workSubTick: entry.workSubTick,
       activeTask: entry.activeTask ? cloneTask(entry.activeTask) : null,
@@ -668,7 +783,7 @@ export function serializeVillageSimulation(
 }
 
 /** Summarizes a validated save record for UI availability and confirmation displays. */
-export function summarizeVillageSave(save: VillageSaveV6): VillageSaveSummary {
+export function summarizeVillageSave(save: VillageSaveV7): VillageSaveSummary {
   let unfinishedSiteCount = 0;
   let completedBuildingCount = 0;
 
@@ -686,6 +801,7 @@ export function summarizeVillageSave(save: VillageSaveV6): VillageSaveSummary {
     water: save.resources.water,
     stone: save.resources.stone,
     food: save.resources.food,
+    villagerCount: save.villagers.length,
     day: save.dayCycle.day,
     dayPhase: getDayPhaseForTick(save.dayCycle.tickInDay, save.dayCycle.ticksPerDay),
     isTired: save.dayCycle.isTired,
@@ -717,6 +833,7 @@ export function validateAndHydrateVillageSave(
     raw.schemaVersion !== 3 &&
     raw.schemaVersion !== 4 &&
     raw.schemaVersion !== 5 &&
+    raw.schemaVersion !== 6 &&
     raw.schemaVersion !== VILLAGE_SAVE_SCHEMA_VERSION
   ) {
     const versionDetail =
@@ -728,7 +845,7 @@ export function validateAndHydrateVillageSave(
       `Saved village data uses an unsupported save format${versionDetail}. Your current session was left unchanged.`,
     );
   }
-  const sourceVersion: 1 | 2 | 3 | 4 | 5 | 6 = raw.schemaVersion;
+  const sourceVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 = raw.schemaVersion;
 
   if (raw.mapId !== VILLAGE_SAVE_MAP_ID || !isPlainObject(raw.mapSize)) {
     return fail(
@@ -830,6 +947,77 @@ export function validateAndHydrateVillageSave(
 
   const baseline = createVillageSimulation(map, options);
 
+  // Parse arrived families early (v7 only) so day-cycle & villager count checks know expected population.
+  const arrivedFamilies: ArrivedFamilyRecord[] = [];
+  if (sourceVersion < 7) {
+    if (raw.arrivedFamilies !== undefined) {
+      return fail(
+        'invalid-villagers',
+        `Saved arrivedFamilies is invalid for save version ${sourceVersion}. Your current session was left unchanged.`,
+      );
+    }
+  } else {
+    if (!Array.isArray(raw.arrivedFamilies)) {
+      return fail(
+        'invalid-villagers',
+        'Saved family arrival records are malformed. Your current session was left unchanged.',
+      );
+    }
+    if (raw.arrivedFamilies.length > MAX_ARRIVING_FAMILIES) {
+      return fail(
+        'invalid-villagers',
+        'Saved data contains more arrived families than allowed. Your current session was left unchanged.',
+      );
+    }
+    const seenHouseIds = new Set<string>();
+    const seenMemberIds = new Set<string>();
+    for (const rawFam of raw.arrivedFamilies) {
+      if (
+        !isPlainObject(rawFam) ||
+        typeof rawFam.houseId !== 'string' ||
+        rawFam.houseId.trim().length === 0 ||
+        !Array.isArray(rawFam.villagerIds) ||
+        rawFam.villagerIds.length !== FAMILY_SIZE ||
+        typeof rawFam.villagerIds[0] !== 'string' ||
+        typeof rawFam.villagerIds[1] !== 'string' ||
+        !isPositiveInt(rawFam.arrivedOnDay)
+      ) {
+        return fail(
+          'invalid-villagers',
+          'Saved family arrival entry is malformed. Your current session was left unchanged.',
+        );
+      }
+      const [id1, id2] = rawFam.villagerIds;
+      if (
+        seenHouseIds.has(rawFam.houseId) ||
+        id1 === id2 ||
+        seenMemberIds.has(id1) ||
+        seenMemberIds.has(id2)
+      ) {
+        return fail(
+          'inconsistent-state',
+          'Saved family arrival records contain duplicate houses or villagers. Your current session was left unchanged.',
+        );
+      }
+      seenHouseIds.add(rawFam.houseId);
+      seenMemberIds.add(id1);
+      seenMemberIds.add(id2);
+      arrivedFamilies.push({
+        houseId: rawFam.houseId,
+        villagerIds: [id1, id2],
+        arrivedOnDay: normalizeZero(rawFam.arrivedOnDay),
+      });
+    }
+  }
+  const expectedVillagerCount =
+    baseline.villagers.length + arrivedFamilies.length * FAMILY_SIZE;
+  if (expectedVillagerCount > MAX_VILLAGERS) {
+    return fail(
+      'inconsistent-state',
+      'Saved village population exceeds maximum allowed villagers. Your current session was left unchanged.',
+    );
+  }
+
   let hydratedDayCycle: DayCycleState = baseline.dayCycle;
   if (sourceVersion < 3) {
     if (raw.dayCycle !== undefined) {
@@ -903,8 +1091,22 @@ export function validateAndHydrateVillageSave(
         );
       }
       const lu = rawDayCycle.lastUpkeep;
+      let villagersFed = baseline.villagers.length;
+      if (sourceVersion >= 7) {
+        if (
+          !isPositiveInt(lu.villagersFed) ||
+          lu.villagersFed < baseline.villagers.length ||
+          lu.villagersFed > expectedVillagerCount
+        ) {
+          return fail(
+            'invalid-day-cycle',
+            'Saved daily upkeep villager count is invalid. Your current session was left unchanged.',
+          );
+        }
+        villagersFed = normalizeZero(lu.villagersFed);
+      }
       const expectedDailyRequired = getDailyFoodRequirement(
-        baseline.villagers.length,
+        villagersFed,
         baseline.dayCycle.foodPerVillagerPerDay,
       );
       if (
@@ -930,7 +1132,10 @@ export function validateAndHydrateVillageSave(
       let waterRequired = 0;
       let waterConsumed = 0;
       let waterShortage = 0;
+      let cisternWaterAdded = 0;
       let remainingWater = resources.water;
+      let arrivedFamilyHouseId: string | null = null;
+      let arrivedVillagerIds: string[] = [];
 
       if (sourceVersion < 6) {
         if (
@@ -946,9 +1151,51 @@ export function validateAndHydrateVillageSave(
         }
       } else {
         const expectedDailyWaterRequired = getDailyWaterRequirement(
-          baseline.villagers.length,
+          villagersFed,
           baseline.dayCycle.waterPerVillagerPerDay,
         );
+        if (sourceVersion >= 7) {
+          if (!isNonNegativeInt(lu.cisternWaterAdded)) {
+            return fail(
+              'invalid-day-cycle',
+              'Saved cistern water amount is invalid. Your current session was left unchanged.',
+            );
+          }
+          cisternWaterAdded = normalizeZero(lu.cisternWaterAdded);
+          if (
+            lu.arrivedFamilyHouseId !== null &&
+            typeof lu.arrivedFamilyHouseId !== 'string'
+          ) {
+            return fail(
+              'invalid-day-cycle',
+              'Saved arriving family house id is invalid. Your current session was left unchanged.',
+            );
+          }
+          if (!Array.isArray(lu.arrivedVillagerIds)) {
+            return fail(
+              'invalid-day-cycle',
+              'Saved arriving family villagers list is invalid. Your current session was left unchanged.',
+            );
+          }
+          arrivedFamilyHouseId = lu.arrivedFamilyHouseId;
+          arrivedVillagerIds = lu.arrivedVillagerIds.filter(
+            (id): id is string => typeof id === 'string',
+          );
+          if (arrivedVillagerIds.length !== lu.arrivedVillagerIds.length) {
+            return fail(
+              'invalid-day-cycle',
+              'Saved arriving family villagers list contains invalid ids. Your current session was left unchanged.',
+            );
+          }
+          if (
+            (arrivedFamilyHouseId === null) !== (arrivedVillagerIds.length === 0)
+          ) {
+            return fail(
+              'invalid-day-cycle',
+              'Saved arriving family report fields are inconsistent. Your current session was left unchanged.',
+            );
+          }
+        }
         if (
           !isNonNegativeInt(lu.waterRequired) ||
           !isNonNegativeInt(lu.waterConsumed) ||
@@ -957,7 +1204,7 @@ export function validateAndHydrateVillageSave(
           (lu.waterRequired !== 0 && lu.waterRequired !== expectedDailyWaterRequired) ||
           lu.waterConsumed > lu.waterRequired ||
           lu.waterConsumed + lu.waterShortage !== lu.waterRequired ||
-          (lu.waterShortage > 0 && lu.remainingWater !== 0)
+          (lu.waterShortage > 0 && lu.remainingWater !== cisternWaterAdded)
         ) {
           return fail(
             'invalid-day-cycle',
@@ -981,6 +1228,7 @@ export function validateAndHydrateVillageSave(
 
       lastUpkeep = {
         day: normalizeZero(lu.day),
+        villagersFed,
         required: normalizeZero(lu.required),
         consumed: normalizeZero(lu.consumed),
         shortage: normalizeZero(lu.shortage),
@@ -988,7 +1236,10 @@ export function validateAndHydrateVillageSave(
         waterRequired,
         waterConsumed,
         waterShortage,
+        cisternWaterAdded,
         remainingWater,
+        arrivedFamilyHouseId,
+        arrivedVillagerIds,
       };
     }
 
@@ -1013,16 +1264,7 @@ export function validateAndHydrateVillageSave(
     }
   }
   const baselineReservedKeys = getVillagerReservedCellKeys(baseline.villagers);
-  const v1ReservedKeys = getVillagerReservedCellKeys(
-    baseline.villagers.map((entry) => ({
-      villager: entry.villager,
-      wellWorkConnectors: entry.wellWorkConnectors,
-      stoneWorkConnector: entry.stoneWorkConnector,
-      foodWorkConnector: null,
-      activeTask: null,
-      returnState: null,
-    })),
-  );
+  const v1ReservedKeys = getVillagerReservedCellKeys(baseline.villagers);
 
   const isValidPlotCellOnBaseMap = (plotCell: GridCell): boolean => {
     if (!isInBounds(plotCell, v1BaseMap.size)) {
@@ -1061,64 +1303,26 @@ export function validateAndHydrateVillageSave(
     );
   };
 
-  const resolveFoodConnectorsForTarget = (
+  const isFoodWorkCellReachableByAllVillagers = (
     effectiveMap: SampleMap,
     placedFootprints: readonly Footprint[],
     blockedBuildingKeys: ReadonlySet<string>,
-    plotCell: GridCell,
     workCell: GridCell,
-  ): ReadonlyMap<string, WorkConnector> | null => {
-    const resolved = new Map<string, WorkConnector>();
-    const isDefaultTarget =
-      cellsEqual(plotCell, baseline.foodPlotCell) &&
-      cellsEqual(workCell, baseline.foodWorkCell);
-
-    if (isDefaultTarget) {
-      for (const baselineEntry of baseline.villagers) {
-        if (!baselineEntry.foodWorkConnector) {
-          return null;
-        }
-        if (
-          !cellsEqual(baselineEntry.foodWorkConnector.workCell, workCell) ||
-          !validateWalkablePathWithoutBuildings(
-            effectiveMap,
-            placedFootprints,
-            baselineEntry.foodWorkConnector.path,
-          ).valid
-        ) {
-          return null;
-        }
-        resolved.set(baselineEntry.id, baselineEntry.foodWorkConnector);
-      }
-      return resolved;
-    }
-
+  ): boolean => {
     for (const baselineEntry of baseline.villagers) {
-      const connector = buildVillagerConnectorToWorkCell(
-        effectiveMap,
-        blockedBuildingKeys,
-        {
-          villager: baselineEntry.villager,
-          wellWorkConnectors: baselineEntry.wellWorkConnectors,
-          stoneWorkConnector: baselineEntry.stoneWorkConnector,
-          foodWorkConnector: null,
-        },
-        workCell,
-      );
+      const startCell = baselineEntry.villager.route[0];
+      const route = findShortestWalkableRoute(effectiveMap, startCell, workCell, {
+        blockedCellKeys: blockedBuildingKeys,
+      });
       if (
-        !connector ||
-        !validateWalkablePathWithoutBuildings(
-          effectiveMap,
-          placedFootprints,
-          connector.path,
-        ).valid
+        !route ||
+        !validateWalkablePathWithoutBuildings(effectiveMap, placedFootprints, route)
+          .valid
       ) {
-        return null;
+        return false;
       }
-      resolved.set(baselineEntry.id, connector);
     }
-
-    return resolved;
+    return true;
   };
 
   let explicitFoodPlotCell: GridCell | null = null;
@@ -1221,9 +1425,9 @@ export function validateAndHydrateVillageSave(
     }
     seenBuildingIds.add(id);
 
-    const idMatch = /^placeholder-building-(\d+)$/.exec(id);
+    const idMatch = /^(placeholder-building|growing-field|rain-cistern)-(\d+)$/.exec(id);
     if (idMatch) {
-      const parsedNumber = Number(idMatch[1]);
+      const parsedNumber = Number(idMatch[2]);
       if (parsedNumber >= nextBuildingNumber) {
         return fail(
           'inconsistent-state',
@@ -1232,12 +1436,19 @@ export function validateAndHydrateVillageSave(
       }
     }
 
-    if (rawBuilding.kind !== PLACEHOLDER_BUILDING_KIND) {
+    const allowedKind =
+      rawBuilding.kind === PLACEHOLDER_BUILDING_KIND ||
+      (sourceVersion >= 7 &&
+        (rawBuilding.kind === GROWING_FIELD_KIND ||
+          rawBuilding.kind === RAIN_CISTERN_KIND));
+    if (!allowedKind) {
       return fail(
         'invalid-buildings',
         'Saved building kind is unsupported. Your current session was left unchanged.',
       );
     }
+    const kind = rawBuilding.kind as BuildingKind;
+    const spec = BUILDING_SPECS[kind];
 
     if (!isPlainObject(rawBuilding.footprint)) {
       return fail(
@@ -1249,8 +1460,8 @@ export function validateAndHydrateVillageSave(
     const fpOrigin = parseGridCell(rawBuilding.footprint);
     if (
       !fpOrigin ||
-      rawBuilding.footprint.cols !== PLACEHOLDER_FOOTPRINT_SIZE.cols ||
-      rawBuilding.footprint.rows !== PLACEHOLDER_FOOTPRINT_SIZE.rows
+      rawBuilding.footprint.cols !== spec.footprintSize.cols ||
+      rawBuilding.footprint.rows !== spec.footprintSize.rows
     ) {
       return fail(
         'invalid-buildings',
@@ -1261,8 +1472,8 @@ export function validateAndHydrateVillageSave(
     const footprint: Footprint = {
       col: fpOrigin.col,
       row: fpOrigin.row,
-      cols: PLACEHOLDER_FOOTPRINT_SIZE.cols,
-      rows: PLACEHOLDER_FOOTPRINT_SIZE.rows,
+      cols: spec.footprintSize.cols,
+      rows: spec.footprintSize.rows,
     };
 
     for (const cell of getFootprintCells(footprint)) {
@@ -1369,25 +1580,51 @@ export function validateAndHydrateVillageSave(
       );
     }
 
+    let completedSequence: number | null = null;
+    if (sourceVersion >= 7) {
+      if (rawBuilding.completedSequence !== null) {
+        if (!isPositiveInt(rawBuilding.completedSequence)) {
+          return fail(
+            'invalid-buildings',
+            'Saved building completion sequence is invalid. Your current session was left unchanged.',
+          );
+        }
+        completedSequence = normalizeZero(rawBuilding.completedSequence);
+      }
+      if (status === 'completed' && completedSequence === null) {
+        return fail(
+          'inconsistent-state',
+          'Completed saved building is missing its completion sequence. Your current session was left unchanged.',
+        );
+      }
+      if (status === 'under-construction' && completedSequence !== null) {
+        return fail(
+          'inconsistent-state',
+          'Unfinished saved building cannot have a completion sequence. Your current session was left unchanged.',
+        );
+      }
+    }
+
     placedBuildings.push({
       id,
-      kind: PLACEHOLDER_BUILDING_KIND,
-      label: PLACEHOLDER_BUILDING_SPEC.label,
+      kind,
+      label: spec.label,
       footprint,
       anchor: getFootprintAnchor(footprint),
       blocksMovement: true,
-      visualHeight: PLACEHOLDER_BUILDING_SPEC.visualHeight,
+      visualHeight: spec.visualHeight,
       status,
       stoneCost,
       workCell,
       workTargetCell,
       workTicksCompleted,
       workTicksRequired,
+      completedSequence,
     });
 
     savedPlacedBuildings.push({
       id,
-      kind: PLACEHOLDER_BUILDING_KIND,
+      kind,
       footprint: { ...footprint },
       status,
       stoneCost,
@@ -1395,6 +1632,7 @@ export function validateAndHydrateVillageSave(
       workTargetCell: cloneCell(workTargetCell),
       workTicksCompleted,
       workTicksRequired,
+      completedSequence,
     });
   }
 
@@ -1442,6 +1680,17 @@ export function validateAndHydrateVillageSave(
   }
 
   const baselineById = new Map(baseline.villagers.map((entry) => [entry.id, entry]));
+  const expectedNewcomerIds = new Set<string>();
+  for (const fam of arrivedFamilies) {
+    if (!seenBuildingIds.has(fam.houseId)) {
+      return fail(
+        'inconsistent-state',
+        `Saved family references missing house "${fam.houseId}". Your current session was left unchanged.`,
+      );
+    }
+    expectedNewcomerIds.add(fam.villagerIds[0]);
+    expectedNewcomerIds.add(fam.villagerIds[1]);
+  }
   const savedVillagersById = new Map<string, Record<string, unknown>>();
 
   for (const rawVillager of raw.villagers) {
@@ -1451,7 +1700,7 @@ export function validateAndHydrateVillageSave(
         'Saved villager record is malformed. Your current session was left unchanged.',
       );
     }
-    if (!baselineById.has(rawVillager.id)) {
+    if (!baselineById.has(rawVillager.id) && !expectedNewcomerIds.has(rawVillager.id)) {
       return fail(
         'invalid-villagers',
         `Saved data references unknown villager "${rawVillager.id}". Your current session was left unchanged.`,
@@ -1466,11 +1715,92 @@ export function validateAndHydrateVillageSave(
     savedVillagersById.set(rawVillager.id, rawVillager);
   }
 
-  if (savedVillagersById.size !== baseline.villagers.length) {
+  if (savedVillagersById.size !== expectedVillagerCount) {
     return fail(
       'invalid-villagers',
       'Saved data does not include all village residents. Your current session was left unchanged.',
     );
+  }
+
+  const orderedVillagerEntries: Array<{
+    readonly baselineEntry: VillageVillagerState;
+    readonly homeCell: GridCell | null;
+  }> = baseline.villagers.map((entry) => ({
+    baselineEntry: entry,
+    homeCell: null,
+  }));
+
+  if (sourceVersion >= 7) {
+    const defaultTicksPerCell = baseline.villagers[0]?.villager.ticksPerCell ?? 35;
+    for (const fam of arrivedFamilies) {
+      const memberList = fam.villagerIds;
+      for (let memberIdx = 0; memberIdx < memberList.length; memberIdx += 1) {
+        const memberId = memberList[memberIdx];
+        const rawMember = savedVillagersById.get(memberId);
+        if (!rawMember) {
+          return fail(
+            'invalid-villagers',
+            `Saved data is missing villager "${memberId}". Your current session was left unchanged.`,
+          );
+        }
+        const homeCell = parseGridCell(rawMember.homeCell);
+        if (
+          !homeCell ||
+          !isInBounds(homeCell, validationMap.size) ||
+          !getCellAt(validationMap, homeCell)?.walkable ||
+          occupiedBuildingCellKeys.has(cellKey(homeCell))
+        ) {
+          return fail(
+            'invalid-villagers',
+            `Saved home spot for "${memberId}" is invalid or blocked. Your current session was left unchanged.`,
+          );
+        }
+        const match = /^villager-(\d+)$/.exec(memberId);
+        const memberLabel = match ? `Villager ${match[1]}` : memberId;
+        orderedVillagerEntries.push({
+          baselineEntry: {
+            id: memberId,
+            label: memberLabel,
+            homeCell,
+            activity: 'walking-route',
+            workSubTick: 0,
+            activeTask: null,
+            returnState: null,
+            villager: {
+              id: memberId,
+              route: [homeCell],
+              routeIndex: 0,
+              segmentTick: 0,
+              ticksPerCell: defaultTicksPerCell,
+              tickCount: 0,
+              position: cloneCell(homeCell),
+              currentCell: cloneCell(homeCell),
+              facing: memberIdx === 0 ? 'south' : 'east',
+            },
+          },
+          homeCell,
+        });
+      }
+    }
+  }
+
+  const foodFieldsById = new Map<
+    string,
+    { readonly id: string; readonly plotCell: GridCell; readonly workCell: GridCell }
+  >();
+  foodFieldsById.set(baseline.foodPlotPropId, {
+    id: baseline.foodPlotPropId,
+    plotCell: resolvedFoodPlotCell,
+    workCell: resolvedFoodWorkCell,
+  });
+  for (const building of placedBuildings) {
+    if (building.kind === GROWING_FIELD_KIND && building.status === 'completed') {
+      foodFieldsById.set(building.id, {
+        id: building.id,
+        plotCell: { col: building.footprint.col, row: building.footprint.row },
+        workCell: cloneCell(building.workCell),
+      });
+    }
   }
 
   const hydratedVillagers: VillageVillagerState[] = [];
@@ -1478,7 +1808,7 @@ export function validateAndHydrateVillageSave(
   const claimedWellWorkKeys = new Set<string>();
   const claimedBuilderSiteIds = new Set<string>();
   let stoneSpotClaimedByVillagerId: string | null = null;
-  let foodSpotClaimedByVillagerId: string | null = null;
+  const claimedFoodFieldIds = new Set<string>();
   const allowedActivities =
     sourceVersion === 1
       ? VALID_V1_ACTIVITIES
@@ -1486,7 +1816,7 @@ export function validateAndHydrateVillageSave(
         ? VALID_V5_ACTIVITIES
         : VALID_ACTIVITIES;
 
-  for (const baselineEntry of baseline.villagers) {
+  for (const { baselineEntry, homeCell } of orderedVillagerEntries) {
     const rawVillager = savedVillagersById.get(baselineEntry.id)!;
     const idleRoute = baselineEntry.villager.route;
     const ticksPerCell = baselineEntry.villager.ticksPerCell;
@@ -1558,10 +1888,16 @@ export function validateAndHydrateVillageSave(
       }
 
       const from = idleRoute[routeIndex];
-      const to = idleRoute[(routeIndex + 1) % idleRoute.length];
-      position = interpolateSegmentPosition(from, to, segmentTick, ticksPerCell);
-      currentCell = roundToCell(position);
-      facing = getCardinalDirectionBetween(from, to);
+      if (idleRoute.length === 1) {
+        position = cloneCell(from);
+        currentCell = cloneCell(from);
+        facing = baselineEntry.villager.facing;
+      } else {
+        const to = idleRoute[(routeIndex + 1) % idleRoute.length];
+        position = interpolateSegmentPosition(from, to, segmentTick, ticksPerCell);
+        currentCell = roundToCell(position);
+        facing = getCardinalDirectionBetween(from, to);
+      }
     } else if (activity === 'returning-to-route') {
       if (rawVillager.activeTask !== null || !isPlainObject(rawVillager.returnState)) {
         return fail(
@@ -1823,12 +2159,16 @@ export function validateAndHydrateVillageSave(
             : activity === 'waiting-for-water'
               ? 'waiting-for-water'
               : 'moving-to-plot';
+        const targetField =
+          typeof rawTask.targetPropId === 'string'
+            ? (foodFieldsById.get(rawTask.targetPropId) ?? null)
+            : null;
         if (
           rawTask.kind !== 'tend-plot' ||
           rawTask.phase !== expectedPhase ||
-          rawTask.targetPropId !== baseline.foodPlotPropId ||
-          !cellsEqual(targetCell, resolvedFoodPlotCell) ||
-          !cellsEqual(workCell, resolvedFoodWorkCell) ||
+          !targetField ||
+          !cellsEqual(targetCell, targetField.plotCell) ||
+          !cellsEqual(workCell, targetField.workCell) ||
           !isPositiveInt(rawTask.workTicksRequired) ||
           !isNonNegativeInt(rawTask.workTicksElapsed) ||
           rawTask.workTicksElapsed >= rawTask.workTicksRequired ||
@@ -1840,13 +2180,13 @@ export function validateAndHydrateVillageSave(
           );
         }
 
-        if (foodSpotClaimedByVillagerId !== null) {
+        if (claimedFoodFieldIds.has(targetField.id)) {
           return fail(
             'inconsistent-state',
-            'Saved data assigns multiple villagers to the single growing-plot work spot. Your current session was left unchanged.',
+            'Saved data assigns multiple villagers to the same growing-field work spot. Your current session was left unchanged.',
           );
         }
-        foodSpotClaimedByVillagerId = baselineEntry.id;
+        claimedFoodFieldIds.add(targetField.id);
 
         const atWorkSpot =
           expectedPhase === 'tending' || expectedPhase === 'waiting-for-water';
@@ -1872,7 +2212,7 @@ export function validateAndHydrateVillageSave(
 
         const tendTask: TendPlotTask = {
           kind: 'tend-plot',
-          targetPropId: baseline.foodPlotPropId,
+          targetPropId: targetField.id,
           targetCell,
           workCell,
           route: taskRoute,
@@ -1916,12 +2256,6 @@ export function validateAndHydrateVillageSave(
         const connectorStartIndexInRoute = normalizeZero(
           rawTask.connectorStartIndexInRoute,
         );
-        if (taskRoute.length - 1 - connectorStartIndexInRoute > returnRoute.length - 1) {
-          return fail(
-            'inconsistent-state',
-            `Saved construction route for ${baselineEntry.label} has an inconsistent connector index. Your current session was left unchanged.`,
-          );
-        }
 
         if (claimedBuilderSiteIds.has(site.id)) {
           return fail(
@@ -1970,6 +2304,7 @@ export function validateAndHydrateVillageSave(
 
     hydratedVillagers.push({
       ...baselineEntry,
+      homeCell,
       activity,
       workSubTick,
       activeTask: hydratedActiveTask,
@@ -1990,6 +2325,7 @@ export function validateAndHydrateVillageSave(
       routeIndex,
       segmentTick,
       tickCount,
+      homeCell: homeCell ? cloneCell(homeCell) : null,
       activity,
       workSubTick,
       activeTask: hydratedActiveTask ? cloneTask(hydratedActiveTask) : null,
@@ -1997,9 +2333,8 @@ export function validateAndHydrateVillageSave(
     });
   }
 
-  let resolvedFoodConnectors: ReadonlyMap<string, WorkConnector> | null = null;
-
   if (sourceVersion === 1) {
+    let foundMigratedPlot = false;
     const allBuildingWorkKeys = new Set<string>(
       placedBuildings.map((building) => cellKey(building.workCell)),
     );
@@ -2074,36 +2409,36 @@ export function validateAndHydrateVillageSave(
         continue;
       }
 
-      const connectors = resolveFoodConnectorsForTarget(
-        candidateMap,
-        placedFootprints,
-        occupiedBuildingCellKeys,
-        candidate.plotCell,
-        candidate.workCell,
-      );
-      if (connectors) {
+      if (
+        isFoodWorkCellReachableByAllVillagers(
+          candidateMap,
+          placedFootprints,
+          occupiedBuildingCellKeys,
+          candidate.workCell,
+        )
+      ) {
         resolvedFoodPlotCell = cloneCell(candidate.plotCell);
         resolvedFoodWorkCell = cloneCell(candidate.workCell);
-        resolvedFoodConnectors = connectors;
+        foundMigratedPlot = true;
         break;
       }
     }
 
-    if (!resolvedFoodConnectors) {
+    if (!foundMigratedPlot) {
       return fail(
         'inconsistent-state',
         'Could not find a reachable conflict-free growing-plot location for the saved village. Your current session was left unchanged.',
       );
     }
   } else {
-    resolvedFoodConnectors = resolveFoodConnectorsForTarget(
-      validationMap,
-      placedFootprints,
-      occupiedBuildingCellKeys,
-      resolvedFoodPlotCell,
-      resolvedFoodWorkCell,
-    );
-    if (!resolvedFoodConnectors) {
+    if (
+      !isFoodWorkCellReachableByAllVillagers(
+        validationMap,
+        placedFootprints,
+        occupiedBuildingCellKeys,
+        resolvedFoodWorkCell,
+      )
+    ) {
       return fail(
         'inconsistent-state',
         'Saved structures block all walkable routes to the growing-plot work position. Your current session was left unchanged.',
@@ -2111,16 +2446,86 @@ export function validateAndHydrateVillageSave(
     }
   }
 
-  const finalVillagers = hydratedVillagers.map((entry) => {
-    const resolvedConnector = resolvedFoodConnectors.get(entry.id) ?? null;
-    if (resolvedConnector === entry.foodWorkConnector) {
-      return entry;
+  const finalVillagers = hydratedVillagers;
+
+  let nextCompletedSequence = 1;
+  const placedBuildingsWithSeq = placedBuildings.map((b) => {
+    if (b.status !== 'completed') {
+      return b;
     }
-    return {
-      ...entry,
-      foodWorkConnector: resolvedConnector,
-    };
+    if (sourceVersion >= 7 && b.completedSequence !== null) {
+      if (b.completedSequence >= nextCompletedSequence) {
+        nextCompletedSequence = b.completedSequence + 1;
+      }
+      return b;
+    }
+    return { ...b, completedSequence: nextCompletedSequence++ };
   });
+  const savedPlacedBuildingsWithSeq = savedPlacedBuildings.map((b, i) => ({
+    ...b,
+    completedSequence: placedBuildingsWithSeq[i].completedSequence,
+  }));
+
+  if (sourceVersion >= 7) {
+    if (
+      !isPositiveInt(raw.nextCompletedSequence) ||
+      raw.nextCompletedSequence < nextCompletedSequence
+    ) {
+      return fail(
+        'inconsistent-state',
+        'Saved building completion sequence counter is invalid. Your current session was left unchanged.',
+      );
+    }
+    nextCompletedSequence = normalizeZero(raw.nextCompletedSequence);
+  }
+
+  const hydratedFieldStates: Record<string, FieldWorkState> = {};
+  if (sourceVersion < 7) {
+    if (raw.fieldStates !== undefined) {
+      return fail(
+        'inconsistent-state',
+        `Saved fieldStates is invalid for save version ${sourceVersion}. Your current session was left unchanged.`,
+      );
+    }
+    for (const entry of finalVillagers) {
+      if (
+        entry.activeTask?.kind === 'tend-plot' &&
+        entry.activeTask.phase === 'tending'
+      ) {
+        hydratedFieldStates[entry.activeTask.targetPropId] = {
+          watered: true,
+          workTicksElapsed: entry.activeTask.workTicksElapsed,
+        };
+      }
+    }
+  } else {
+    if (!isPlainObject(raw.fieldStates)) {
+      return fail(
+        'inconsistent-state',
+        'Saved growing-field states are malformed. Your current session was left unchanged.',
+      );
+    }
+    for (const [fieldId, rawFieldState] of Object.entries(raw.fieldStates)) {
+      if (
+        !foodFieldsById.has(fieldId) ||
+        !isPlainObject(rawFieldState) ||
+        typeof rawFieldState.watered !== 'boolean' ||
+        !isNonNegativeInt(rawFieldState.workTicksElapsed) ||
+        (!rawFieldState.watered && rawFieldState.workTicksElapsed !== 0)
+      ) {
+        return fail(
+          'inconsistent-state',
+          `Saved growing-field state for "${fieldId}" is invalid. Your current session was left unchanged.`,
+        );
+      }
+      if (rawFieldState.watered || rawFieldState.workTicksElapsed > 0) {
+        hydratedFieldStates[fieldId] = {
+          watered: rawFieldState.watered,
+          workTicksElapsed: normalizeZero(rawFieldState.workTicksElapsed),
+        };
+      }
+    }
+  }
 
   const stateBase = {
     ...baseline,
@@ -2135,9 +2540,12 @@ export function validateAndHydrateVillageSave(
     dayCycle: hydratedDayCycle,
     buildingPlacement: {
       ...createInitialBuildingPlacementState(),
-      placedBuildings,
+      placedBuildings: placedBuildingsWithSeq,
       nextBuildingNumber,
+      nextCompletedSequence,
     },
+    fieldStates: hydratedFieldStates,
+    arrivedFamilies,
   };
 
   let hydratedFirstChapter: FirstChapterState;
@@ -2318,16 +2726,74 @@ export function validateAndHydrateVillageSave(
     hydratedFirstChapter = candidateChapter;
   }
 
+  let hydratedSecondChapter: SecondChapterState;
+  if (sourceVersion < 7 || raw.secondChapter === undefined) {
+    if (sourceVersion < 7 && raw.secondChapter !== undefined) {
+      return fail(
+        'invalid-chapter',
+        `Saved second chapter progress is invalid for save version ${sourceVersion}. Your current session was left unchanged.`,
+      );
+    }
+    hydratedSecondChapter = deriveMigratedSecondChapterState({
+      ...stateBase,
+      firstChapter: hydratedFirstChapter,
+    });
+  } else {
+    if (!isPlainObject(raw.secondChapter)) {
+      return fail(
+        'invalid-chapter',
+        'Saved second chapter progress is malformed. Your current session was left unchanged.',
+      );
+    }
+    const rawSec = raw.secondChapter;
+    if (
+      rawSec.mode !== 'locked' &&
+      rawSec.mode !== 'active' &&
+      rawSec.mode !== 'skipped' &&
+      rawSec.mode !== 'completed'
+    ) {
+      return fail(
+        'invalid-chapter',
+        'Saved second chapter mode is invalid. Your current session was left unchanged.',
+      );
+    }
+    if (typeof rawSec.sustainedNineAtDawn !== 'boolean') {
+      return fail(
+        'invalid-chapter',
+        'Saved second chapter sustained-dawn flag is invalid. Your current session was left unchanged.',
+      );
+    }
+    if (
+      rawSec.mode === 'completed'
+        ? !isPositiveInt(rawSec.completedOnDay) || rawSec.completedOnDay > hydratedDayCycle.day
+        : rawSec.completedOnDay !== null
+    ) {
+      return fail(
+        'invalid-chapter',
+        'Saved second chapter completion day is invalid. Your current session was left unchanged.',
+      );
+    }
+    hydratedSecondChapter = {
+      mode: rawSec.mode,
+      completedOnDay:
+        typeof rawSec.completedOnDay === 'number'
+          ? normalizeZero(rawSec.completedOnDay)
+          : null,
+      sustainedNineAtDawn: rawSec.sustainedNineAtDawn,
+    };
+  }
+
   const state: VillageSimulationState = {
     ...stateBase,
     firstChapter: hydratedFirstChapter,
+    secondChapter: hydratedSecondChapter,
   };
 
   const isDefaultResolvedFoodPlot =
     cellsEqual(resolvedFoodPlotCell, baseline.foodPlotCell) &&
     cellsEqual(resolvedFoodWorkCell, baseline.foodWorkCell);
 
-  const canonicalSave: VillageSaveV6 = {
+  const canonicalSave: VillageSaveV7 = {
     schemaVersion: VILLAGE_SAVE_SCHEMA_VERSION,
     savedAt,
     mapId: VILLAGE_SAVE_MAP_ID,
@@ -2341,6 +2807,7 @@ export function validateAndHydrateVillageSave(
     completedFoodTasks,
     completedBuildings,
     nextBuildingNumber,
+    nextCompletedSequence,
     ...(isDefaultResolvedFoodPlot
       ? {}
       : {
@@ -2355,7 +2822,10 @@ export function validateAndHydrateVillageSave(
       ticksPerDay: hydratedDayCycle.ticksPerDay,
       isTired: hydratedDayCycle.isTired,
       lastUpkeep: hydratedDayCycle.lastUpkeep
-        ? { ...hydratedDayCycle.lastUpkeep }
+        ? {
+            ...hydratedDayCycle.lastUpkeep,
+            arrivedVillagerIds: [...hydratedDayCycle.lastUpkeep.arrivedVillagerIds],
+          }
         : null,
     },
     firstChapter: {
@@ -2364,7 +2834,23 @@ export function validateAndHydrateVillageSave(
       completedOnDay: hydratedFirstChapter.completedOnDay,
       prerequisitesMetOnDay: hydratedFirstChapter.prerequisitesMetOnDay,
     },
-    placedBuildings: savedPlacedBuildings,
+    secondChapter: {
+      mode: hydratedSecondChapter.mode,
+      completedOnDay: hydratedSecondChapter.completedOnDay,
+      sustainedNineAtDawn: hydratedSecondChapter.sustainedNineAtDawn,
+    },
+    arrivedFamilies: arrivedFamilies.map((item) => ({
+      houseId: item.houseId,
+      villagerIds: [item.villagerIds[0], item.villagerIds[1]],
+      arrivedOnDay: item.arrivedOnDay,
+    })),
+    fieldStates: Object.fromEntries(
+      Object.entries(hydratedFieldStates).map(([k, v]) => [
+        k,
+        { watered: v.watered, workTicksElapsed: v.workTicksElapsed },
+      ]),
+    ),
+    placedBuildings: savedPlacedBuildingsWithSeq,
     villagers: savedVillagers,
   };
 

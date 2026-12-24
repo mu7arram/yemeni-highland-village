@@ -7,10 +7,9 @@ import {
 import {
   CONSTRUCTION_STONE_COST,
   DEFAULT_CONSTRUCTION_TICKS,
-  buildVillagerConnectorToWorkCell,
-  getPlacedFootprintCellKeys,
   validateWalkablePathWithoutBuildings,
 } from './construction';
+import { findShortestWalkableRoute } from './pathfinding';
 import { evaluateBuildingPlacement } from './buildingPlacement';
 import {
   advanceVillageSimulationElapsed,
@@ -90,20 +89,19 @@ describe('villager-driven construction simulation', () => {
       expect(testPlaced.ok).toBe(true);
       if (!testPlaced.ok) continue;
 
-      const blockedKeys = getPlacedFootprintCellKeys([testPlaced.building.footprint]);
       for (const villager of testPlaced.state.villagers) {
-        const connector = buildVillagerConnectorToWorkCell(
+        const route = findShortestWalkableRoute(
           map,
-          blockedKeys,
-          villager,
+          villager.villager.currentCell,
           testPlaced.building.workCell,
+          { blockedFootprints: [testPlaced.building.footprint] },
         );
-        expect(connector).not.toBeNull();
+        expect(route).not.toBeNull();
         expect(
           validateWalkablePathWithoutBuildings(
             map,
             [testPlaced.building.footprint],
-            connector!.path,
+            route!,
           ),
         ).toEqual({ valid: true });
       }

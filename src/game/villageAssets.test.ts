@@ -42,7 +42,9 @@ describe('villageAssets catalog', () => {
     expect(getVillagerAssetKey('villager-1')).toBe('villager-1');
     expect(getVillagerAssetKey('villager-2')).toBe('villager-2');
     expect(getVillagerAssetKey('villager-3')).toBe('villager-3');
-    expect(getVillagerAssetKey('villager-99')).toBeNull();
+    expect(getVillagerAssetKey('villager-4')).toBe('villager-1');
+    expect(getVillagerAssetKey('villager-9')).toBe('villager-3');
+    expect(getVillagerAssetKey('not-a-villager')).toBeNull();
 
     expect(shouldFlipVillagerSprite('east')).toBe(false);
     expect(shouldFlipVillagerSprite('north')).toBe(false);
