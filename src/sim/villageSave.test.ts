@@ -2835,4 +2835,233 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       expect(validateAndHydrateVillageSave(map, bad.payload).ok, bad.label).toBe(false);
     }
   });
+
+  function buildRealNineVillagerSave() {
+    const map = createSampleMap();
+    const opts = {
+      ticksPerCell: 1,
+      workTicksRequired: 2,
+      stoneWorkTicksRequired: 2,
+      foodWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 2,
+      ticksPerDay: 200,
+    };
+    let sim = createVillageSimulation(map, {
+      ...opts,
+      initialStone: 20,
+      initialFood: 50,
+      initialWater: 50,
+    });
+    // Complete goals 1–6 (water, stone, food, build 3 Highland Houses)
+    sim = assignGatherWaterTask(map, sim, 'villager-1').state;
+    sim = assignGatherStoneTask(map, sim, 'villager-2').state;
+    sim = assignTendPlotTask(map, sim, 'villager-3').state;
+    sim = advanceVillageTicks(sim, 40, map);
+    sim = stopVillagerTask(sim, 'villager-1', map).state;
+    sim = stopVillagerTask(sim, 'villager-2', map).state;
+    sim = stopVillagerTask(sim, 'villager-3', map).state;
+
+    for (const origin of [
+      { col: 10, row: 8 },
+      { col: 1, row: 1 },
+      { col: 1, row: 8 },
+    ]) {
+      const placed = placeVillageBuildingAt(map, sim, origin);
+      expect(placed.ok, placed.ok ? '' : placed.message).toBe(true);
+      if (!placed.ok) throw new Error(placed.message);
+      sim = placed.state;
+      const latestId =
+        sim.buildingPlacement.placedBuildings[
+          sim.buildingPlacement.placedBuildings.length - 1
+        ].id;
+      const assigned = assignConstructBuildingTask(map, sim, 'villager-2', latestId);
+      expect(assigned.ok, assigned.ok ? '' : assigned.message).toBe(true);
+      if (!assigned.ok) throw new Error(assigned.message);
+      sim = assigned.state;
+      for (let i = 0; i < 60; i += 1) {
+        sim = advanceVillageTicks(sim, 1, map);
+        const site = sim.buildingPlacement.placedBuildings.find((b) => b.id === latestId);
+        if (site?.status === 'completed') break;
+      }
+    }
+
+    // Advance 3 dawns with plenty of food/water so all 3 families arrive on distinct days
+    for (let d = 0; d < 3; d += 1) {
+      sim = { ...sim, resources: { stone: 10, food: 50, water: 50 } };
+      sim = advanceVillageTicks(sim, opts.ticksPerDay, map);
+    }
+
+    expect(sim.villagers).toHaveLength(9);
+    expect(sim.arrivedFamilies).toHaveLength(3);
+    const save = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, sim, '2026-12-24T12:00:00.000Z')),
+    ) as ReturnType<typeof serializeVillageSimulation>;
+    return { map, opts, sim, save };
+  }
+
+  it('loads a real version 7 save with 9 villagers', () => {
+    const { map, opts, sim, save } = buildRealNineVillagerSave();
+    const loaded = validateAndHydrateVillageSave(map, save, opts);
+    expect(loaded.ok, loaded.ok ? '' : loaded.message).toBe(true);
+    if (!loaded.ok) return;
+    expect(loaded.migratedFromVersion).toBeNull();
+    expect(loaded.state.villagers).toHaveLength(9);
+    expect(loaded.state.arrivedFamilies).toEqual(sim.arrivedFamilies);
+    expect(loaded.state).toEqual(sim);
+  });
+
+  it('refuses a version 7 save when a family houseId is an unfinished site or non-house building', () => {
+    const { map, opts, save } = buildRealNineVillagerSave();
+
+    // Unfinished Highland House site
+    const unfinishedSitePayload = JSON.parse(JSON.stringify(save)) as typeof save;
+    const house1 = unfinishedSitePayload.placedBuildings.find(
+      (b) => b.id === unfinishedSitePayload.arrivedFamilies[0].houseId,
+    )!;
+    const unfinished = {
+      ...unfinishedSitePayload,
+      completedBuildings: unfinishedSitePayload.completedBuildings - 1,
+      placedBuildings: unfinishedSitePayload.placedBuildings.map((b) =>
+        b.id === house1.id
+          ? {
+              ...b,
+              status: 'under-construction' as const,
+              workTicksCompleted: 0,
+              completedSequence: null,
+            }
+          : b,
+      ),
+    };
+    const unfinishedRes = validateAndHydrateVillageSave(map, unfinished, opts);
+    expect(unfinishedRes.ok).toBe(false);
+    if (!unfinishedRes.ok) {
+      expect(unfinishedRes.message).toMatch(/completed Highland House/i);
+      expect(unfinishedRes.message).toMatch(/unchanged/i);
+    }
+
+    // Non-house building (completed Growing Field)
+    const fieldPayload = JSON.parse(JSON.stringify(save)) as typeof save;
+    const fieldBuilding = {
+      id: 'growing-field-4',
+      kind: 'growing-field' as const,
+      footprint: { col: 10, row: 13, cols: 1, rows: 1 },
+      status: 'completed' as const,
+      stoneCost: 2,
+      workCell: { col: 9, row: 13 },
+      workTargetCell: { col: 10, row: 13 },
+      workTicksCompleted: 100,
+      workTicksRequired: 100,
+      completedSequence: 4,
+    };
+    const withFieldAsHouse = {
+      ...fieldPayload,
+      completedBuildings: fieldPayload.completedBuildings + 1,
+      nextBuildingNumber: fieldPayload.nextBuildingNumber + 1,
+      nextCompletedSequence: fieldPayload.nextCompletedSequence + 1,
+      placedBuildings: [...fieldPayload.placedBuildings, fieldBuilding],
+      arrivedFamilies: fieldPayload.arrivedFamilies.map((f, idx) =>
+        idx === 0 ? { ...f, houseId: fieldBuilding.id } : f,
+      ),
+    };
+    const fieldRes = validateAndHydrateVillageSave(map, withFieldAsHouse, opts);
+    expect(fieldRes.ok).toBe(false);
+    if (!fieldRes.ok) {
+      expect(fieldRes.message).toMatch(/completed Highland House/i);
+      expect(fieldRes.message).toMatch(/unchanged/i);
+    }
+  });
+
+  it('refuses a version 7 save when families are out of order or use wrong villager ids', () => {
+    const { map, opts, save } = buildRealNineVillagerSave();
+
+    // Swap first two families' villager id pairs (out of arrival order)
+    const outOfOrder = JSON.parse(JSON.stringify(save)) as typeof save;
+    const f0Ids = outOfOrder.arrivedFamilies[0].villagerIds;
+    const f1Ids = outOfOrder.arrivedFamilies[1].villagerIds;
+    const swapped = {
+      ...outOfOrder,
+      arrivedFamilies: [
+        { ...outOfOrder.arrivedFamilies[0], villagerIds: f1Ids },
+        { ...outOfOrder.arrivedFamilies[1], villagerIds: f0Ids },
+        outOfOrder.arrivedFamilies[2],
+      ],
+    };
+    const swappedRes = validateAndHydrateVillageSave(map, swapped, opts);
+    expect(swappedRes.ok).toBe(false);
+    if (!swappedRes.ok) {
+      expect(swappedRes.message).toMatch(/villager-4.*villager-5/i);
+      expect(swappedRes.message).toMatch(/unchanged/i);
+    }
+
+    // Wrong villager id (villager-10 instead of villager-9)
+    const wrongId = JSON.parse(JSON.stringify(save)) as typeof save;
+    const renamed = {
+      ...wrongId,
+      arrivedFamilies: wrongId.arrivedFamilies.map((f, idx) =>
+        idx === 2 ? { ...f, villagerIds: ['villager-8', 'villager-10'] as [string, string] } : f,
+      ),
+      villagers: wrongId.villagers.map((v) =>
+        v.id === 'villager-9' ? { ...v, id: 'villager-10' } : v,
+      ),
+    };
+    const wrongIdRes = validateAndHydrateVillageSave(map, renamed, opts);
+    expect(wrongIdRes.ok).toBe(false);
+    if (!wrongIdRes.ok) {
+      expect(wrongIdRes.message).toMatch(/villager-8.*villager-9/i);
+      expect(wrongIdRes.message).toMatch(/unchanged/i);
+    }
+  });
+
+  it('refuses a version 7 save when arrivedOnDay is in the future or not strictly increasing', () => {
+    const { map, opts, save } = buildRealNineVillagerSave();
+
+    // Future arrival day (> current day)
+    const futureDay = JSON.parse(JSON.stringify(save)) as typeof save;
+    const withFuture = {
+      ...futureDay,
+      arrivedFamilies: futureDay.arrivedFamilies.map((f, idx) =>
+        idx === 2 ? { ...f, arrivedOnDay: futureDay.dayCycle.day + 1 } : f,
+      ),
+    };
+    const futureRes = validateAndHydrateVillageSave(map, withFuture, opts);
+    expect(futureRes.ok).toBe(false);
+    if (!futureRes.ok) {
+      expect(futureRes.message).toMatch(/cannot be later than current day/i);
+      expect(futureRes.message).toMatch(/unchanged/i);
+    }
+
+    // Same arrival day as previous family
+    const sameDay = JSON.parse(JSON.stringify(save)) as typeof save;
+    const withSameDay = {
+      ...sameDay,
+      arrivedFamilies: sameDay.arrivedFamilies.map((f, idx) =>
+        idx === 1 ? { ...f, arrivedOnDay: sameDay.arrivedFamilies[0].arrivedOnDay } : f,
+      ),
+    };
+    const sameDayRes = validateAndHydrateVillageSave(map, withSameDay, opts);
+    expect(sameDayRes.ok).toBe(false);
+    if (!sameDayRes.ok) {
+      expect(sameDayRes.message).toMatch(/later day than the previous family/i);
+      expect(sameDayRes.message).toMatch(/unchanged/i);
+    }
+  });
+
+  it('refuses a version 7 save when two new villagers share the same home cell', () => {
+    const { map, opts, save } = buildRealNineVillagerSave();
+    const sharedHome = JSON.parse(JSON.stringify(save)) as typeof save;
+    const v4 = sharedHome.villagers.find((v) => v.id === 'villager-4')!;
+    const v4Home = v4.homeCell!;
+    const withSharedHome = {
+      ...sharedHome,
+      villagers: sharedHome.villagers.map((v) =>
+        v.id === 'villager-5' ? { ...v, homeCell: { ...v4Home } } : v,
+      ),
+    };
+    const sharedRes = validateAndHydrateVillageSave(map, withSharedHome, opts);
+    expect(sharedRes.ok).toBe(false);
+    if (!sharedRes.ok) {
+      expect(sharedRes.message).toMatch(/already used by another new villager/i);
+      expect(sharedRes.message).toMatch(/unchanged/i);
+    }
+  });
 });

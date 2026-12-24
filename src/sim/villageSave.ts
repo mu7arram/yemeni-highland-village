@@ -971,7 +971,8 @@ export function validateAndHydrateVillageSave(
     }
     const seenHouseIds = new Set<string>();
     const seenMemberIds = new Set<string>();
-    for (const rawFam of raw.arrivedFamilies) {
+    for (let familyIndex = 0; familyIndex < raw.arrivedFamilies.length; familyIndex += 1) {
+      const rawFam = raw.arrivedFamilies[familyIndex];
       if (
         !isPlainObject(rawFam) ||
         typeof rawFam.houseId !== 'string' ||
@@ -988,6 +989,16 @@ export function validateAndHydrateVillageSave(
         );
       }
       const [id1, id2] = rawFam.villagerIds;
+      const firstExpectedNumber =
+        baseline.villagers.length + 1 + familyIndex * FAMILY_SIZE;
+      const expectedId1 = `villager-${firstExpectedNumber}`;
+      const expectedId2 = `villager-${firstExpectedNumber + 1}`;
+      if (id1 !== expectedId1 || id2 !== expectedId2) {
+        return fail(
+          'inconsistent-state',
+          `Saved family arrival #${familyIndex + 1} must use villager ids "${expectedId1}" and "${expectedId2}" in order. Your current session was left unchanged.`,
+        );
+      }
       if (
         seenHouseIds.has(rawFam.houseId) ||
         id1 === id2 ||
@@ -1253,6 +1264,25 @@ export function validateAndHydrateVillageSave(
       isTired,
       lastUpkeep,
     };
+  }
+
+  if (sourceVersion >= 7 && arrivedFamilies.length > 0) {
+    let previousArrivedOnDay: number | null = null;
+    for (const fam of arrivedFamilies) {
+      if (fam.arrivedOnDay > hydratedDayCycle.day) {
+        return fail(
+          'inconsistent-state',
+          `Saved family arrival day (${fam.arrivedOnDay}) cannot be later than current day (${hydratedDayCycle.day}). Your current session was left unchanged.`,
+        );
+      }
+      if (previousArrivedOnDay !== null && fam.arrivedOnDay <= previousArrivedOnDay) {
+        return fail(
+          'inconsistent-state',
+          'Saved families must each arrive on a later day than the previous family. Your current session was left unchanged.',
+        );
+      }
+      previousArrivedOnDay = fam.arrivedOnDay;
+    }
   }
   const v1BaseMap = withoutMapProp(map, baseline.foodPlotPropId);
   const wellWorkKeys = new Set(baseline.wellWorkCells.map(cellKey));
@@ -1680,12 +1710,20 @@ export function validateAndHydrateVillageSave(
   }
 
   const baselineById = new Map(baseline.villagers.map((entry) => [entry.id, entry]));
+  const placedBuildingsById = new Map(placedBuildings.map((b) => [b.id, b]));
   const expectedNewcomerIds = new Set<string>();
   for (const fam of arrivedFamilies) {
-    if (!seenBuildingIds.has(fam.houseId)) {
+    const house = placedBuildingsById.get(fam.houseId);
+    if (!house) {
       return fail(
         'inconsistent-state',
         `Saved family references missing house "${fam.houseId}". Your current session was left unchanged.`,
+      );
+    }
+    if (house.kind !== PLACEHOLDER_BUILDING_KIND || house.status !== 'completed') {
+      return fail(
+        'inconsistent-state',
+        `Saved family house "${fam.houseId}" must be a completed Highland House. Your current session was left unchanged.`,
       );
     }
     expectedNewcomerIds.add(fam.villagerIds[0]);
@@ -1732,6 +1770,7 @@ export function validateAndHydrateVillageSave(
 
   if (sourceVersion >= 7) {
     const defaultTicksPerCell = baseline.villagers[0]?.villager.ticksPerCell ?? 35;
+    const seenNewcomerHomeKeys = new Set<string>();
     for (const fam of arrivedFamilies) {
       const memberList = fam.villagerIds;
       for (let memberIdx = 0; memberIdx < memberList.length; memberIdx += 1) {
@@ -1755,6 +1794,14 @@ export function validateAndHydrateVillageSave(
             `Saved home spot for "${memberId}" is invalid or blocked. Your current session was left unchanged.`,
           );
         }
+        const homeKey = cellKey(homeCell);
+        if (seenNewcomerHomeKeys.has(homeKey)) {
+          return fail(
+            'inconsistent-state',
+            `Saved home spot for "${memberId}" is already used by another new villager. Your current session was left unchanged.`,
+          );
+        }
+        seenNewcomerHomeKeys.add(homeKey);
         const match = /^villager-(\d+)$/.exec(memberId);
         const memberLabel = match ? `Villager ${match[1]}` : memberId;
         orderedVillagerEntries.push({
