@@ -22,6 +22,18 @@ export const FIRST_CHAPTER_STEP_ORDER: readonly FirstChapterStepId[] = [
   'daily-food-cycle',
 ];
 
+export const FIRST_CHAPTER_PREREQUISITE_STEP_IDS: readonly Exclude<
+  FirstChapterStepId,
+  'daily-food-cycle'
+>[] = [
+  'select-villager',
+  'gather-water',
+  'gather-stone',
+  'harvest-food',
+  'place-building',
+  'complete-building',
+];
+
 export const FIRST_CHAPTER_WATER_TARGET = 1;
 export const FIRST_CHAPTER_STONE_TARGET = CONSTRUCTION_STONE_COST;
 export const FIRST_CHAPTER_FOOD_HARVEST_TARGET = 1;
@@ -32,6 +44,7 @@ export interface FirstChapterState {
   readonly mode: FirstChapterMode;
   readonly villagerSelected: boolean;
   readonly completedOnDay: number | null;
+  readonly prerequisitesMetOnDay: number | null;
 }
 
 export type FirstChapterStepStatus = 'completed' | 'active' | 'upcoming';
@@ -101,6 +114,7 @@ export function createInitialFirstChapterState(
     mode: options.mode ?? 'active',
     villagerSelected: options.villagerSelected ?? false,
     completedOnDay: null,
+    prerequisitesMetOnDay: null,
   };
 }
 
@@ -183,10 +197,22 @@ export function evaluateFirstChapterStepCompletion(
     FIRST_CHAPTER_COMPLETED_BUILDING_TARGET,
     source.completedBuildings,
   );
+  const prerequisitesMet =
+    villagerSelected &&
+    source.completedWaterTasks >= FIRST_CHAPTER_WATER_TARGET &&
+    effectiveStone >= FIRST_CHAPTER_STONE_TARGET &&
+    source.completedFoodTasks >= FIRST_CHAPTER_FOOD_HARVEST_TARGET &&
+    source.buildingPlacement.placedBuildings.length >=
+      FIRST_CHAPTER_PLACED_BUILDING_TARGET &&
+    source.completedBuildings >= FIRST_CHAPTER_COMPLETED_BUILDING_TARGET;
+  const prerequisitesMetOnDay = source.firstChapter.prerequisitesMetOnDay;
   const dailyFoodCycleMet =
+    prerequisitesMet &&
+    prerequisitesMetOnDay !== null &&
     source.dayCycle.day >= 2 &&
     source.dayCycle.lastUpkeep !== null &&
-    source.dayCycle.lastUpkeep.shortage === 0;
+    source.dayCycle.lastUpkeep.shortage === 0 &&
+    source.dayCycle.lastUpkeep.day > prerequisitesMetOnDay;
 
   return {
     'select-villager': {
@@ -228,6 +254,16 @@ export function evaluateFirstChapterStepCompletion(
       targetCount: 1,
     },
   };
+}
+
+/** Returns true when goals 1–6 (all prerequisites for goal 7) are satisfied. */
+export function areFirstChapterPrerequisitesCompleted(
+  source: FirstChapterEvaluationSource,
+): boolean {
+  const evaluation = evaluateFirstChapterStepCompletion(source);
+  return FIRST_CHAPTER_PREREQUISITE_STEP_IDS.every(
+    (stepId) => evaluation[stepId].completed,
+  );
 }
 
 /** Returns true when every step in the guided first chapter is satisfied. */
@@ -303,7 +339,7 @@ export function syncFirstChapterState(
   const villagerSelected =
     source.firstChapter.villagerSelected || hasObservedVillagerInteraction(source);
 
-  const updatedSource: FirstChapterEvaluationSource =
+  const selectionSource: FirstChapterEvaluationSource =
     villagerSelected === source.firstChapter.villagerSelected
       ? source
       : {
@@ -311,6 +347,26 @@ export function syncFirstChapterState(
           firstChapter: {
             ...source.firstChapter,
             villagerSelected,
+          },
+        };
+
+  const prerequisitesMetOnDay =
+    source.firstChapter.prerequisitesMetOnDay !== null
+      ? source.firstChapter.prerequisitesMetOnDay
+      : areFirstChapterPrerequisitesCompleted(selectionSource)
+        ? source.dayCycle.day
+        : null;
+
+  const updatedSource: FirstChapterEvaluationSource =
+    villagerSelected === source.firstChapter.villagerSelected &&
+    prerequisitesMetOnDay === source.firstChapter.prerequisitesMetOnDay
+      ? source
+      : {
+          ...source,
+          firstChapter: {
+            ...source.firstChapter,
+            villagerSelected,
+            prerequisitesMetOnDay,
           },
         };
 
@@ -322,14 +378,15 @@ export function syncFirstChapterState(
       mode: 'completed',
       villagerSelected: true,
       completedOnDay: source.dayCycle.day,
+      prerequisitesMetOnDay,
     };
   }
 
-  if (villagerSelected !== source.firstChapter.villagerSelected) {
-    return {
-      ...source.firstChapter,
-      villagerSelected,
-    };
+  if (
+    villagerSelected !== source.firstChapter.villagerSelected ||
+    prerequisitesMetOnDay !== source.firstChapter.prerequisitesMetOnDay
+  ) {
+    return updatedSource.firstChapter;
   }
 
   return source.firstChapter;
@@ -342,8 +399,38 @@ export function syncFirstChapterState(
 export function deriveMigratedFirstChapterState(
   source: Omit<FirstChapterEvaluationSource, 'firstChapter'>,
 ): FirstChapterState {
-  return syncFirstChapterState({
+  const baselineSource: FirstChapterEvaluationSource = {
     ...source,
     firstChapter: createInitialFirstChapterState(),
-  });
+  };
+  const prerequisitesMet = areFirstChapterPrerequisitesCompleted(baselineSource);
+  const legacyCleanUpkeep =
+    source.dayCycle.day >= 2 &&
+    source.dayCycle.lastUpkeep !== null &&
+    source.dayCycle.lastUpkeep.shortage === 0;
+
+  if (prerequisitesMet && legacyCleanUpkeep) {
+    return {
+      mode: 'completed',
+      villagerSelected: true,
+      completedOnDay: source.dayCycle.day,
+      prerequisitesMetOnDay: Math.max(1, source.dayCycle.day - 1),
+    };
+  }
+
+  if (prerequisitesMet) {
+    return {
+      mode: 'active',
+      villagerSelected: true,
+      completedOnDay: null,
+      prerequisitesMetOnDay: source.dayCycle.day,
+    };
+  }
+
+  return {
+    mode: 'active',
+    villagerSelected: hasObservedVillagerInteraction(baselineSource),
+    completedOnDay: null,
+    prerequisitesMetOnDay: null,
+  };
 }

@@ -37,6 +37,7 @@ import {
   FOOD_PLOT_MIGRATION_CANDIDATES,
   MIN_TICKS_PER_DAY,
   areAllFirstChapterStepsCompleted,
+  areFirstChapterPrerequisitesCompleted,
   createVillageSimulation,
   deriveMigratedFirstChapterState,
   findFoodPlotProp,
@@ -64,7 +65,7 @@ import {
   type WorkConnector,
 } from './waterGathering';
 
-export const VILLAGE_SAVE_SCHEMA_VERSION = 4 as const;
+export const VILLAGE_SAVE_SCHEMA_VERSION = 5 as const;
 
 export const VILLAGE_SAVE_MAP_ID = 'sample-highland-village-16x16' as const;
 
@@ -230,10 +231,17 @@ export interface SavedDayCycleState {
   readonly lastUpkeep: SavedDailyFoodUpkeepReport | null;
 }
 
+export interface SavedFirstChapterStateV4 {
+  readonly mode: FirstChapterMode;
+  readonly villagerSelected: boolean;
+  readonly completedOnDay: number | null;
+}
+
 export interface SavedFirstChapterState {
   readonly mode: FirstChapterMode;
   readonly villagerSelected: boolean;
   readonly completedOnDay: number | null;
+  readonly prerequisitesMetOnDay: number | null;
 }
 
 export interface VillageSaveV2 {
@@ -270,6 +278,24 @@ export interface VillageSaveV3 {
 }
 
 export interface VillageSaveV4 {
+  readonly schemaVersion: 4;
+  readonly savedAt: string;
+  readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
+  readonly mapSize: MapSize;
+  readonly resources: VillageResources;
+  readonly completedWaterTasks: number;
+  readonly completedStoneTasks: number;
+  readonly completedFoodTasks: number;
+  readonly completedBuildings: number;
+  readonly nextBuildingNumber: number;
+  readonly foodPlot?: SavedFoodPlotPlacement;
+  readonly dayCycle: SavedDayCycleState;
+  readonly firstChapter: SavedFirstChapterStateV4;
+  readonly placedBuildings: readonly SavedPlacedBuilding[];
+  readonly villagers: readonly SavedVillagerState[];
+}
+
+export interface VillageSaveV5 {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
   readonly savedAt: string;
   readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
@@ -287,7 +313,7 @@ export interface VillageSaveV4 {
   readonly villagers: readonly SavedVillagerState[];
 }
 
-export type VillageSave = VillageSaveV4;
+export type VillageSave = VillageSaveV5;
 
 export interface VillageSaveSummary {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
@@ -318,9 +344,9 @@ export type SaveValidationIssueCode =
 export type VillageSaveParseResult =
   | {
       readonly ok: true;
-      readonly save: VillageSaveV4;
+      readonly save: VillageSaveV5;
       readonly state: VillageSimulationState;
-      readonly migratedFromVersion: 1 | 2 | 3 | null;
+      readonly migratedFromVersion: 1 | 2 | 3 | 4 | null;
     }
   | {
       readonly ok: false;
@@ -505,7 +531,7 @@ export function serializeVillageSimulation(
   map: SampleMap,
   state: VillageSimulationState,
   savedAt = new Date().toISOString(),
-): VillageSaveV4 {
+): VillageSaveV5 {
   const defaultPlotProp = findFoodPlotProp(map, state.foodPlotPropId);
   const defaultPlotCell = defaultPlotProp
     ? { col: defaultPlotProp.footprint.col, row: defaultPlotProp.footprint.row }
@@ -552,6 +578,7 @@ export function serializeVillageSimulation(
       mode: state.firstChapter.mode,
       villagerSelected: state.firstChapter.villagerSelected,
       completedOnDay: state.firstChapter.completedOnDay,
+      prerequisitesMetOnDay: state.firstChapter.prerequisitesMetOnDay,
     },
     placedBuildings: state.buildingPlacement.placedBuildings.map((building) => ({
       id: building.id,
@@ -582,7 +609,7 @@ export function serializeVillageSimulation(
 }
 
 /** Summarizes a validated save record for UI availability and confirmation displays. */
-export function summarizeVillageSave(save: VillageSaveV4): VillageSaveSummary {
+export function summarizeVillageSave(save: VillageSaveV5): VillageSaveSummary {
   let unfinishedSiteCount = 0;
   let completedBuildingCount = 0;
 
@@ -609,7 +636,7 @@ export function summarizeVillageSave(save: VillageSaveV4): VillageSaveSummary {
 }
 
 /**
- * Validates an untrusted save payload against schema v4 (or migrates schema v1/v2/v3)
+ * Validates an untrusted save payload against schema v5 (or migrates schema v1–v4)
  * and map invariants before hydrating state.
  */
 export function validateAndHydrateVillageSave(
@@ -628,6 +655,7 @@ export function validateAndHydrateVillageSave(
     raw.schemaVersion !== 1 &&
     raw.schemaVersion !== 2 &&
     raw.schemaVersion !== 3 &&
+    raw.schemaVersion !== 4 &&
     raw.schemaVersion !== VILLAGE_SAVE_SCHEMA_VERSION
   ) {
     const versionDetail =
@@ -639,7 +667,7 @@ export function validateAndHydrateVillageSave(
       `Saved village data uses an unsupported save format${versionDetail}. Your current session was left unchanged.`,
     );
   }
-  const sourceVersion: 1 | 2 | 3 | 4 = raw.schemaVersion;
+  const sourceVersion: 1 | 2 | 3 | 4 | 5 = raw.schemaVersion;
 
   if (raw.mapId !== VILLAGE_SAVE_MAP_ID || !isPlainObject(raw.mapSize)) {
     return fail(
@@ -2055,10 +2083,77 @@ export function validateAndHydrateVillageSave(
       }
     }
 
+    const prerequisitesMet = areFirstChapterPrerequisitesCompleted({
+      ...stateBase,
+      firstChapter: {
+        mode,
+        villagerSelected,
+        completedOnDay,
+        prerequisitesMetOnDay: null,
+      },
+    });
+
+    let prerequisitesMetOnDay: number | null = null;
+    if (sourceVersion === 4) {
+      if (rawChapter.prerequisitesMetOnDay !== undefined) {
+        return fail(
+          'invalid-chapter',
+          'Saved village chapter prerequisite day is invalid for save version 4. Your current session was left unchanged.',
+        );
+      }
+      if (mode === 'completed' && completedOnDay !== null) {
+        prerequisitesMetOnDay = Math.max(1, completedOnDay - 1);
+      } else {
+        prerequisitesMetOnDay = prerequisitesMet ? hydratedDayCycle.day : null;
+      }
+    } else {
+      if (
+        rawChapter.prerequisitesMetOnDay !== null &&
+        !isPositiveInt(rawChapter.prerequisitesMetOnDay)
+      ) {
+        return fail(
+          'invalid-chapter',
+          'Saved village chapter prerequisite day is invalid. Your current session was left unchanged.',
+        );
+      }
+      if (rawChapter.prerequisitesMetOnDay !== null) {
+        const normalizedDay = normalizeZero(rawChapter.prerequisitesMetOnDay);
+        if (normalizedDay > hydratedDayCycle.day) {
+          return fail(
+            'invalid-chapter',
+            'Saved village chapter prerequisite day is invalid. Your current session was left unchanged.',
+          );
+        }
+        if (mode !== 'completed' && !prerequisitesMet) {
+          return fail(
+            'invalid-chapter',
+            'Saved village chapter prerequisite day conflicts with unfinished chapter goals. Your current session was left unchanged.',
+          );
+        }
+        if (
+          mode === 'completed' &&
+          completedOnDay !== null &&
+          normalizedDay >= completedOnDay
+        ) {
+          return fail(
+            'invalid-chapter',
+            'Saved village chapter prerequisite day must precede completion day. Your current session was left unchanged.',
+          );
+        }
+        prerequisitesMetOnDay = normalizedDay;
+      } else if (mode === 'completed' || prerequisitesMet) {
+        return fail(
+          'invalid-chapter',
+          'Saved village chapter is missing the day goals 1 to 6 were met. Your current session was left unchanged.',
+        );
+      }
+    }
+
     const candidateChapter: FirstChapterState = {
       mode,
       villagerSelected,
       completedOnDay,
+      prerequisitesMetOnDay,
     };
     const candidateState: VillageSimulationState = {
       ...stateBase,
@@ -2090,7 +2185,7 @@ export function validateAndHydrateVillageSave(
     cellsEqual(resolvedFoodPlotCell, baseline.foodPlotCell) &&
     cellsEqual(resolvedFoodWorkCell, baseline.foodWorkCell);
 
-  const canonicalSave: VillageSaveV4 = {
+  const canonicalSave: VillageSaveV5 = {
     schemaVersion: VILLAGE_SAVE_SCHEMA_VERSION,
     savedAt,
     mapId: VILLAGE_SAVE_MAP_ID,
@@ -2124,6 +2219,7 @@ export function validateAndHydrateVillageSave(
       mode: hydratedFirstChapter.mode,
       villagerSelected: hydratedFirstChapter.villagerSelected,
       completedOnDay: hydratedFirstChapter.completedOnDay,
+      prerequisitesMetOnDay: hydratedFirstChapter.prerequisitesMetOnDay,
     },
     placedBuildings: savedPlacedBuildings,
     villagers: savedVillagers,

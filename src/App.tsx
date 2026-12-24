@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createGame } from './game/createGame';
 import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBridge';
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
@@ -139,6 +139,7 @@ export default function App() {
   const sampleMap = useMemo(() => createSampleMap(), []);
   const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
+  const chapterBannerRef = useRef<HTMLElement>(null);
   const controllerRef = useRef<MapController | null>(null);
   const saveBusyRef = useRef(false);
   const chapterFailureSeqRef = useRef(0);
@@ -313,6 +314,22 @@ export default function App() {
     () => deriveFirstChapterUiState(snapshot, chapterFailure),
     [snapshot, chapterFailure],
   );
+
+  useLayoutEffect(() => {
+    controllerRef.current?.refreshBounds();
+  }, [chapterUi.mode, chapterUi.activeStep?.id, chapterUi.summaryText]);
+
+  useEffect(() => {
+    const banner = chapterBannerRef.current;
+    if (!banner || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      controllerRef.current?.refreshBounds();
+    });
+    observer.observe(banner);
+    return () => {
+      observer.disconnect();
+    };
+  }, []);
   const dayCycleUi = useMemo(() => deriveDayCycleUiState(snapshot), [snapshot]);
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
   const saveUi = useMemo(() => deriveSaveUiViewModel(saveUiState), [saveUiState]);
@@ -833,6 +850,71 @@ export default function App() {
             </div>
           </div>
 
+          <section
+            ref={chapterBannerRef}
+            className="chapter-banner"
+            aria-labelledby="chapter-banner-heading"
+          >
+            <div className="chapter-banner-header">
+              <div className="chapter-banner-identity">
+                <span
+                  className={
+                    chapterUi.headerBadgeTone === 'walkable'
+                      ? 'status-badge status-badge-walkable'
+                      : chapterUi.headerBadgeTone === 'warning'
+                        ? 'status-badge status-badge-warning'
+                        : chapterUi.headerBadgeTone === 'blocked'
+                          ? 'status-badge status-badge-blocked'
+                          : 'status-badge status-badge-inactive'
+                  }
+                >
+                  <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
+                  <span>{chapterUi.headerBadgeText}</span>
+                </span>
+                {chapterUi.mode === 'active' && chapterUi.activeStep ? (
+                  <>
+                    <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                      Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
+                    </h3>
+                    <span className="chapter-active-progress">
+                      {chapterUi.activeStep.progressLabel}
+                    </span>
+                  </>
+                ) : (
+                  <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                    First village chapter
+                  </h3>
+                )}
+              </div>
+
+              {chapterUi.mode === 'active' ? (
+                <button
+                  type="button"
+                  className="control-button"
+                  onClick={handleSkipFirstChapter}
+                >
+                  Skip guide
+                </button>
+              ) : chapterUi.mode === 'skipped' ? (
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  onClick={handleResumeFirstChapter}
+                >
+                  Resume guide
+                </button>
+              ) : null}
+            </div>
+
+            {chapterUi.mode === 'active' && chapterUi.activeStep ? (
+              <p className="chapter-instruction">
+                {chapterUi.activeStep.instruction}
+              </p>
+            ) : (
+              <p className="chapter-summary">{chapterUi.summaryText}</p>
+            )}
+          </section>
+
           <div className="game-frame">
             <div
               ref={gameContainer}
@@ -851,6 +933,23 @@ export default function App() {
                 event.currentTarget.focus({ preventScroll: true });
               }}
             />
+            {chapterUi.mode === 'active' &&
+            chapterUi.activeStep &&
+            chapterUi.calloutText &&
+            !previewError ? (
+              <p
+                className={
+                  chapterUi.calloutTone === 'failure'
+                    ? 'chapter-callout map-callout-overlay chapter-callout-failure'
+                    : chapterUi.calloutTone === 'blocked'
+                      ? 'chapter-callout map-callout-overlay chapter-callout-blocked'
+                      : 'chapter-callout map-callout-overlay chapter-callout-in-progress'
+                }
+              >
+                <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
+                <span>{chapterUi.calloutText}</span>
+              </p>
+            ) : null}
             {previewError ? (
               <p className="game-fallback" role="status">
                 {previewError}
@@ -883,24 +982,6 @@ export default function App() {
                     <span>{chapterUi.headerBadgeText}</span>
                   </span>
                 </div>
-
-                {chapterUi.mode === 'active' ? (
-                  <button
-                    type="button"
-                    className="control-button"
-                    onClick={handleSkipFirstChapter}
-                  >
-                    Skip guide
-                  </button>
-                ) : chapterUi.mode === 'skipped' ? (
-                  <button
-                    type="button"
-                    className="control-button control-button-primary"
-                    onClick={handleResumeFirstChapter}
-                  >
-                    Resume guide
-                  </button>
-                ) : null}
               </div>
 
               {chapterUi.mode === 'active' ? (
@@ -924,36 +1005,6 @@ export default function App() {
                       {chapterUi.completedCount} / {chapterUi.totalCount}
                     </span>
                   </div>
-
-                  {chapterUi.activeStep ? (
-                    <div className="chapter-active-goal">
-                      <div className="chapter-active-top">
-                        <strong className="chapter-active-title">
-                          Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
-                        </strong>
-                        <span className="chapter-active-progress">
-                          {chapterUi.activeStep.progressLabel}
-                        </span>
-                      </div>
-                      <p className="chapter-instruction">
-                        {chapterUi.activeStep.instruction}
-                      </p>
-                      {chapterUi.calloutText ? (
-                        <p
-                          className={
-                            chapterUi.calloutTone === 'failure'
-                              ? 'chapter-callout chapter-callout-failure'
-                              : chapterUi.calloutTone === 'blocked'
-                                ? 'chapter-callout chapter-callout-blocked'
-                                : 'chapter-callout chapter-callout-in-progress'
-                          }
-                        >
-                          <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
-                          <span>{chapterUi.calloutText}</span>
-                        </p>
-                      ) : null}
-                    </div>
-                  ) : null}
 
                   <ol className="chapter-steps" aria-label="Chapter objectives">
                     {chapterUi.steps.map((step) => (

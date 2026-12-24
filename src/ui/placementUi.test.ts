@@ -186,6 +186,7 @@ function createSceneController(
     confirmPlacement: () => scene.confirmPlacement(),
     skipFirstChapter: () => scene.skipFirstChapter(),
     resumeFirstChapter: () => scene.resumeFirstChapter(),
+    refreshBounds: () => {},
     exportSave: (savedAt) => scene.exportSave(savedAt),
     loadSave: (raw) => scene.loadSave(raw),
     destroy: () => {},

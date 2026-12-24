@@ -316,8 +316,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       { label: 'null root', payload: null, expectedCode: 'invalid-root' },
       { label: 'array root', payload: [], expectedCode: 'invalid-root' },
       {
-        label: 'unsupported version 5',
-        payload: { ...validSave, schemaVersion: 5 },
+        label: 'unsupported version 6',
+        payload: { ...validSave, schemaVersion: 6 },
         expectedCode: 'unsupported-version',
       },
       {
@@ -694,7 +694,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!migrated.ok) return;
 
     expect(migrated.migratedFromVersion).toBe(1);
-    expect(migrated.save.schemaVersion).toBe(4);
+    expect(migrated.save.schemaVersion).toBe(5);
     expect(migrated.state.firstChapter.mode).toBe('active');
     expect(migrated.state.firstChapter.villagerSelected).toBe(true);
     expect(migrated.state.resources).toEqual({
@@ -1431,7 +1431,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV2.ok).toBe(true);
     if (!migratedV2.ok) return;
     expect(migratedV2.migratedFromVersion).toBe(2);
-    expect(migratedV2.save.schemaVersion).toBe(4);
+    expect(migratedV2.save.schemaVersion).toBe(5);
     expect(migratedV2.state.resources).toEqual(v3Template.resources);
     expect(migratedV2.state.completedFoodTasks).toBe(v3Template.completedFoodTasks);
     expect(migratedV2.state.villagers).toEqual(state.villagers);
@@ -1666,6 +1666,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       mode: 'active',
       villagerSelected: true,
       completedOnDay: null,
+      prerequisitesMetOnDay: null,
     });
     expect(summarizeVillageSave(hydratedSelected.save).chapterMode).toBe('active');
 
@@ -1681,6 +1682,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       mode: 'skipped',
       villagerSelected: true,
       completedOnDay: null,
+      prerequisitesMetOnDay: null,
     });
     expect(summarizeVillageSave(hydratedSkipped.save).chapterMode).toBe('skipped');
 
@@ -1703,6 +1705,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       mode: 'completed',
       villagerSelected: true,
       completedOnDay: 2,
+      prerequisitesMetOnDay: 1,
     });
 
     // Advance into Day 3 with a food shortage in sandbox play
@@ -1714,10 +1717,10 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(sim.firstChapter.mode).toBe('completed');
     expect(sim.firstChapter.completedOnDay).toBe(2);
 
-    const completedV4 = serializeVillageSimulation(map, sim, '2026-12-15T01:00:00.000Z');
+    const completedV5 = serializeVillageSimulation(map, sim, '2026-12-15T01:00:00.000Z');
     const hydratedCompleted = validateAndHydrateVillageSave(
       map,
-      JSON.parse(JSON.stringify(completedV4)),
+      JSON.parse(JSON.stringify(completedV5)),
       options,
     );
     expect(hydratedCompleted.ok).toBe(true);
@@ -1725,25 +1728,106 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(hydratedCompleted.state).toEqual(sim);
     expect(summarizeVillageSave(hydratedCompleted.save).chapterMode).toBe('completed');
 
-    // 4. Schema v3 -> v4 migrations (mature completed village and in-progress village)
-    const legacyV3Completed: Record<string, unknown> = {
-      ...completedV4,
-      schemaVersion: 3,
-    };
-    delete legacyV3Completed.firstChapter;
-    const migratedV3Completed = validateAndHydrateVillageSave(
-      map,
-      legacyV3Completed,
-      options,
-    );
-    expect(migratedV3Completed.ok).toBe(true);
-    if (!migratedV3Completed.ok) return;
-    expect(migratedV3Completed.migratedFromVersion).toBe(3);
-    expect(migratedV3Completed.save.schemaVersion).toBe(4);
-    expect(migratedV3Completed.state.firstChapter).toEqual({
+    // 3b. Active save during goal 7 preserves prerequisitesMetOnDay across v5 round-trip
+    let goal7Sim = createVillageSimulation(map, { ...options, initialStone: 3, initialFood: 3 });
+    goal7Sim = advanceVillageTicks(goal7Sim, goal7Sim.dayCycle.ticksPerDay - goal7Sim.dayCycle.tickInDay);
+    goal7Sim = assignGatherWaterTask(map, goal7Sim, 'villager-1').state;
+    goal7Sim = placeVillageBuildingAt(map, goal7Sim, { col: 10, row: 8 }).state;
+    goal7Sim = assignConstructBuildingTask(map, goal7Sim, 'villager-2', 'placeholder-building-1').state;
+    goal7Sim = assignTendPlotTask(map, goal7Sim, 'villager-3').state;
+    for (let i = 0; i < 80 && (goal7Sim.completedWaterTasks < 1 || goal7Sim.completedFoodTasks < 1 || goal7Sim.completedBuildings < 1); i += 1) {
+      goal7Sim = advanceVillageTicks(goal7Sim, 1);
+    }
+    goal7Sim = stopTendPlotTask(goal7Sim, 'villager-3').state;
+    expect(goal7Sim.dayCycle.day).toBe(2);
+    expect(goal7Sim.firstChapter).toEqual({
       mode: 'active',
       villagerSelected: true,
       completedOnDay: null,
+      prerequisitesMetOnDay: 2,
+    });
+    const goal7V5 = serializeVillageSimulation(map, goal7Sim, '2026-12-24T01:00:00.000Z');
+    const hydratedGoal7 = validateAndHydrateVillageSave(
+      map,
+      JSON.parse(JSON.stringify(goal7V5)),
+      options,
+    );
+    expect(hydratedGoal7.ok).toBe(true);
+    if (!hydratedGoal7.ok) return;
+    expect(hydratedGoal7.state.firstChapter).toEqual({
+      mode: 'active',
+      villagerSelected: true,
+      completedOnDay: null,
+      prerequisitesMetOnDay: 2,
+    });
+
+    // 4. Schema v4 -> v5 migrations (completed stays completed; uncompleted with goals 1-6 met uses current day)
+    const legacyV4Completed = {
+      ...completedV5,
+      schemaVersion: 4,
+      firstChapter: {
+        mode: 'completed',
+        villagerSelected: true,
+        completedOnDay: 2,
+      },
+    };
+    const migratedV4Completed = validateAndHydrateVillageSave(
+      map,
+      legacyV4Completed,
+      options,
+    );
+    expect(migratedV4Completed.ok).toBe(true);
+    if (!migratedV4Completed.ok) return;
+    expect(migratedV4Completed.migratedFromVersion).toBe(4);
+    expect(migratedV4Completed.save.schemaVersion).toBe(5);
+    expect(migratedV4Completed.state.firstChapter).toEqual({
+      mode: 'completed',
+      villagerSelected: true,
+      completedOnDay: 2,
+      prerequisitesMetOnDay: 1,
+    });
+
+    const legacyV4Goal7 = {
+      ...goal7V5,
+      schemaVersion: 4,
+      firstChapter: {
+        mode: 'active',
+        villagerSelected: true,
+        completedOnDay: null,
+      },
+    };
+    const migratedV4Goal7 = validateAndHydrateVillageSave(map, legacyV4Goal7, options);
+    expect(migratedV4Goal7.ok).toBe(true);
+    if (!migratedV4Goal7.ok) return;
+    expect(migratedV4Goal7.migratedFromVersion).toBe(4);
+    expect(migratedV4Goal7.save.schemaVersion).toBe(5);
+    expect(migratedV4Goal7.state.firstChapter).toEqual({
+      mode: 'active',
+      villagerSelected: true,
+      completedOnDay: null,
+      prerequisitesMetOnDay: 2,
+    });
+
+    // 4b. Schema v3 -> v5 migrations (shortage day uses current day; clean day stays completed)
+    const legacyV3Shortage: Record<string, unknown> = {
+      ...completedV5,
+      schemaVersion: 3,
+    };
+    delete legacyV3Shortage.firstChapter;
+    const migratedV3Shortage = validateAndHydrateVillageSave(
+      map,
+      legacyV3Shortage,
+      options,
+    );
+    expect(migratedV3Shortage.ok).toBe(true);
+    if (!migratedV3Shortage.ok) return;
+    expect(migratedV3Shortage.migratedFromVersion).toBe(3);
+    expect(migratedV3Shortage.save.schemaVersion).toBe(5);
+    expect(migratedV3Shortage.state.firstChapter).toEqual({
+      mode: 'active',
+      villagerSelected: true,
+      completedOnDay: null,
+      prerequisitesMetOnDay: 3,
     });
 
     // Mature Day 2 clean-upkeep v3 save migrates directly to completed
@@ -1777,14 +1861,15 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       mode: 'completed',
       villagerSelected: true,
       completedOnDay: 2,
+      prerequisitesMetOnDay: 1,
     });
 
     // 5. Reject malformed or inconsistent firstChapter payloads
     const invalidChapterCases: Array<{ label: string; payload: unknown }> = [
       {
-        label: 'missing firstChapter on v4',
+        label: 'missing firstChapter on v5',
         payload: (() => {
-          const copy = { ...completedV4 } as Record<string, unknown>;
+          const copy = { ...completedV5 } as Record<string, unknown>;
           delete copy.firstChapter;
           return copy;
         })(),
@@ -1792,36 +1877,61 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       {
         label: 'invalid chapter mode',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'paused', villagerSelected: true, completedOnDay: null },
+          ...completedV5,
+          firstChapter: {
+            mode: 'paused',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'non-boolean villagerSelected',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'skipped', villagerSelected: 'yes', completedOnDay: null },
+          ...completedV5,
+          firstChapter: {
+            mode: 'skipped',
+            villagerSelected: 'yes',
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'active with non-null completedOnDay',
         payload: {
-          ...selectedSave as Record<string, unknown>,
-          firstChapter: { mode: 'active', villagerSelected: true, completedOnDay: 2 },
+          ...(selectedSave as Record<string, unknown>),
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: 2,
+            prerequisitesMetOnDay: null,
+          },
         },
       },
       {
         label: 'completed on Day 1',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'completed', villagerSelected: true, completedOnDay: 1 },
+          ...completedV5,
+          firstChapter: {
+            mode: 'completed',
+            villagerSelected: true,
+            completedOnDay: 1,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'completedOnDay exceeds current day',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'completed', villagerSelected: true, completedOnDay: 9 },
+          ...completedV5,
+          firstChapter: {
+            mode: 'completed',
+            villagerSelected: true,
+            completedOnDay: 9,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
@@ -1834,35 +1944,136 @@ describe('villageSave schema serialization, validation, and hydration', () => {
             ticksPerDay: options.ticksPerDay,
             lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 0 },
           },
-          firstChapter: { mode: 'completed', villagerSelected: true, completedOnDay: 2 },
+          firstChapter: {
+            mode: 'completed',
+            villagerSelected: true,
+            completedOnDay: 2,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'completed on shortage day',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'completed', villagerSelected: true, completedOnDay: 3 },
+          ...completedV5,
+          firstChapter: {
+            mode: 'completed',
+            villagerSelected: true,
+            completedOnDay: 3,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'villagerSelected false despite observed task/building progress',
         payload: {
-          ...completedV4,
-          firstChapter: { mode: 'skipped', villagerSelected: false, completedOnDay: null },
+          ...completedV5,
+          firstChapter: {
+            mode: 'skipped',
+            villagerSelected: false,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1,
+          },
         },
       },
       {
         label: 'active when all 7 goals are already met',
         payload: {
           ...serializeVillageSimulation(map, cleanDay2),
-          firstChapter: { mode: 'active', villagerSelected: true, completedOnDay: null },
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1,
+          },
+        },
+      },
+      {
+        label: 'v5 with invalid non-integer prerequisitesMetOnDay',
+        payload: {
+          ...goal7V5,
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1.5,
+          },
+        },
+      },
+      {
+        label: 'v5 with prerequisitesMetOnDay exceeding current day',
+        payload: {
+          ...goal7V5,
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 9,
+          },
+        },
+      },
+      {
+        label: 'v5 with null prerequisitesMetOnDay when goals 1 to 6 are met',
+        payload: {
+          ...goal7V5,
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: null,
+          },
+        },
+      },
+      {
+        label: 'v5 with non-null prerequisitesMetOnDay when goals 1 to 6 are unfinished',
+        payload: {
+          ...(selectedSave as Record<string, unknown>),
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+            prerequisitesMetOnDay: 1,
+          },
+        },
+      },
+      {
+        label: 'v5 completed with prerequisitesMetOnDay >= completedOnDay',
+        payload: {
+          ...completedV5,
+          firstChapter: {
+            mode: 'completed',
+            villagerSelected: true,
+            completedOnDay: 2,
+            prerequisitesMetOnDay: 2,
+          },
+        },
+      },
+      {
+        label: 'v5 missing prerequisitesMetOnDay',
+        payload: {
+          ...goal7V5,
+          firstChapter: {
+            mode: 'active',
+            villagerSelected: true,
+            completedOnDay: null,
+          },
+        },
+      },
+      {
+        label: 'legacy v4 with unexpected prerequisitesMetOnDay',
+        payload: {
+          ...legacyV4Goal7,
+          firstChapter: {
+            ...legacyV4Goal7.firstChapter,
+            prerequisitesMetOnDay: 2,
+          },
         },
       },
       {
         label: 'legacy v3 with unexpected firstChapter',
         payload: {
           ...v3CleanPayload,
-          firstChapter: completedV4.firstChapter,
+          firstChapter: completedV5.firstChapter,
         },
       },
     ];

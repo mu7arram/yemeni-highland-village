@@ -214,6 +214,7 @@ describe('placeholder building placement simulation', () => {
       throw new Error('Expected valid placement at (10, 8) to succeed.');
     }
 
+    expect(PLACEHOLDER_BUILDING_SPEC.label).toBe('Highland House (2×2)');
     expect(placedOne.building).toEqual({
       id: 'placeholder-building-1',
       kind: PLACEHOLDER_BUILDING_KIND,

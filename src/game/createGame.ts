@@ -108,6 +108,9 @@ export function createGame(
     confirmPlacement: () => scene.confirmPlacement(),
     skipFirstChapter: () => scene.skipFirstChapter(),
     resumeFirstChapter: () => scene.resumeFirstChapter(),
+    refreshBounds: () => {
+      game.scale.updateBounds();
+    },
     exportSave: (savedAt?: string) => scene.exportSave(savedAt),
     loadSave: (raw: unknown) => scene.loadSave(raw),
     destroy: () => {

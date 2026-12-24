@@ -38,7 +38,7 @@ export interface PlaceholderBuildingSpec {
 
 export const PLACEHOLDER_BUILDING_SPEC: PlaceholderBuildingSpec = {
   kind: PLACEHOLDER_BUILDING_KIND,
-  label: 'Placeholder Structure (2×2)',
+  label: 'Highland House (2×2)',
   footprintSize: PLACEHOLDER_FOOTPRINT_SIZE,
   visualHeight: 40,
   stoneCost: CONSTRUCTION_STONE_COST,
