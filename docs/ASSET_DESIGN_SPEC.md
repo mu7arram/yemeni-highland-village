@@ -2,7 +2,14 @@
 
 ## Status
 
-The first approved village art set (Set 01: three villagers, completed `2×2` highland dwelling, unfinished construction stage, and `1×1` cultivated plot) is exported to `public/assets/village/*.webp` and cataloged in `docs/ASSET_MANIFEST.md` and `docs/ASSET_CREDITS.md`. Remaining terrain tiles, walls, and landmark props still use geometric placeholders.
+The first approved village art set (Set 01: three villagers, completed `2×2` highland dwelling, unfinished construction stage, and `1×1` cultivated plot) is exported to `public/assets/village/*.webp` and cataloged in `docs/ASSET_MANIFEST.md` and `docs/ASSET_CREDITS.md`. Set 02 adds the ground, terrace walls, trees, boulder, grain store, well, and rain cistern. Unfinished `1×1` sites are still drawn in code.
+
+### Set 02 surfaces
+
+- **Ground:** one `4096×2048` picture of the whole map, shown at `2048×1024`. It is laid out flat from the terrain in `src/world/sampleMap.ts`, then tilted to the 2:1 view. If the terrain layout changes, this picture must be made again.
+- **Repeats:** each surface mirrors every second copy. One copy covers `4×4` cells for earth and farmland, `6×6` for the clearing, and `2×2` for the footpath and wall top.
+- **Terrace walls:** `16` pieces in a `4×4` sheet of `256 px` frames. Columns are map column `% 4`. Rows are map row `% 2`, then the same two rows with the open east end drawn. Each piece reaches slightly under the next one, so no gap shows.
+- **Trees:** fade to half strength while a villager is behind them.
 
 ## Fixed direction
 

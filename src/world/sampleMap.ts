@@ -93,7 +93,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'granary-south-west',
     kind: 'granary',
-    label: 'Granary (Placeholder)',
+    label: 'Grain Store',
     footprint: { col: 3, row: 9, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 28,
@@ -101,7 +101,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'village-well',
     kind: 'well',
-    label: 'Village Well (Placeholder)',
+    label: 'Village Well',
     footprint: { col: 6, row: 6, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 16,
@@ -109,7 +109,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'tree-upper-west',
     kind: 'terrace-tree',
-    label: 'Highland Tree (Placeholder)',
+    label: 'Highland Tree',
     footprint: { col: 3, row: 2, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 38,
@@ -117,7 +117,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'tree-upper-east',
     kind: 'terrace-tree',
-    label: 'Highland Tree (Placeholder)',
+    label: 'Highland Tree',
     footprint: { col: 12, row: 2, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 36,
@@ -125,7 +125,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'tree-lower-west',
     kind: 'terrace-tree',
-    label: 'Highland Tree (Placeholder)',
+    label: 'Highland Tree',
     footprint: { col: 4, row: 13, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 34,
@@ -133,7 +133,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'tree-lower-east',
     kind: 'terrace-tree',
-    label: 'Highland Tree (Placeholder)',
+    label: 'Highland Tree',
     footprint: { col: 11, row: 13, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 36,
@@ -141,7 +141,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'boulder-upper',
     kind: 'boulder',
-    label: 'Limestone Boulder (Placeholder)',
+    label: 'Limestone Boulder',
     footprint: { col: 14, row: 1, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 16,
@@ -149,7 +149,7 @@ const SAMPLE_PROPS: readonly MapProp[] = [
   {
     id: 'boulder-lower',
     kind: 'boulder',
-    label: 'Limestone Boulder (Placeholder)',
+    label: 'Limestone Boulder',
     footprint: { col: 2, row: 14, cols: 1, rows: 1 },
     blocksMovement: true,
     visualHeight: 14,

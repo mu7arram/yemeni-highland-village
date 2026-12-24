@@ -12,7 +12,7 @@ Build a compact isometric highland scene with a small villager group, core resou
 
 ## Growing village — In progress
 
-Expand the first village with deterministic route finding, new families, additional buildings, and a second guided chapter ([milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2)). In review: [Grow the village with new families and buildings (#47)](https://github.com/mu7arram/yemeni-highland-village/issues/47) on `feature/issue-47-growing-village`. Planned: [issue #48](https://github.com/mu7arram/yemeni-highland-village/issues/48) for the new pictures, and better sounds (planned, no issue yet). Remaining production art (terrain tiles, stone retaining walls, well, granary, trees, boulders, crop-specific art, and animations), music, and a general quest engine are not yet implemented.
+Expand the first village with deterministic route finding, new families, additional buildings, and a second guided chapter ([milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2)). Merged: [Grow the village with new families and buildings (#47)](https://github.com/mu7arram/yemeni-highland-village/issues/47) ([PR #49](https://github.com/mu7arram/yemeni-highland-village/pull/49), `a122a3f`). In review: [Add hand-painted ground, walls and landmarks (#48)](https://github.com/mu7arram/yemeni-highland-village/issues/48). Planned: better sounds (planned, no issue yet). Crop-specific art, animations, music, and a general quest engine are not yet implemented.
 
 ## Browser polish and release — Planned
 

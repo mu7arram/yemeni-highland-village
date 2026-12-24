@@ -205,3 +205,11 @@
   - Limited `water-collected`, `stone-collected`, and `harvest` to at most once every `8000 ms` (`REPEATING_WORK_SOUND_COOLDOWN_MS`, first play immediate) while keeping `site-placed`, `house-finished`, `dawn-good`, and `dawn-short` at the `180 ms` cooldown.
   - **Fix verification:** `npm run typecheck`, `npm run lint`, `npm test` (`24` files, `125` tests passed), and `npm run build` (`dist/index.html` `0.94 kB` / gzip `0.55 kB`, `dist/assets/index-Dgkk62uY.css` `18.39 kB` / gzip `3.70 kB`, `dist/assets/index-F_oiurxX.js` `1,817.44 kB` / gzip `476.65 kB`; pre-existing Vite >500 kB chunk warning) passed. Live browser QA (`vite preview` at `http://127.0.0.1:4173/`) confirmed `0` console errors, `0` failed requests, `1` overlay over the map during Goal 7 evening at all three viewports, non-live attributes on both visible warning copies, and map top edge at or above `main` (`400.7 px` vs `405 px` at `1280×800`, `634.7 px` vs `657 px` at `375×667`, `693.5 px` vs `695 px` at `320×667`).
 - **Status:** In review on `feature/issue-44-living-village`.
+
+## 2026-12-24 — Hand-painted ground, walls and landmarks (issue #48)
+
+- Added nine approved pictures to `public/assets/village/` (`940,794 B`): the whole-map ground, a terrace wall sheet, two junipers, an olive, a boulder, the grain store, the well, and the rain cistern.
+- `src/game/villageAssets.ts` now chooses the picture for each landmark and the piece for each wall cell. `src/game/isometricMapScene.ts` draws them, keeps every drawn version as a fallback, and fades trees that cover a villager.
+- Removed `(Placeholder)` from landmark labels, renamed `Granary` to `Grain Store`, and fixed the missing space between each `"A growing village"` goal and its progress.
+- **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (`28` files, `174` tests), and `npm run build` passed. In a browser at `1280×800`, `375×667`, and `320×667`, all four parts of the day showed no console errors and no sideways scrolling. Blocking each new picture in turn showed only its drawing, with no crash. Moving and zooming at `375×667` averaged `59.8` frames per second before and `60.0` after, on a desktop browser with software rendering; a real phone was not tested.
+- **Status:** In review on `feature/issue-48-village-surroundings`.

@@ -95,9 +95,11 @@ describe('16x16 sample highland map', () => {
 
     expect(describeCell(map, { col: 2, row: 5 })?.prop?.label).toBe('Stone House');
     expect(describeCell(map, { col: 11, row: 5 })?.prop?.label).toBe('Stone House');
-    expect(describeCell(map, { col: 6, row: 6 })?.prop?.label).toContain('(Placeholder)');
-    expect(describeCell(map, { col: 3, row: 9 })?.prop?.label).toContain('(Placeholder)');
-    expect(describeCell(map, { col: 14, row: 1 })?.prop?.label).toContain('(Placeholder)');
+    expect(describeCell(map, { col: 6, row: 6 })?.prop?.label).toBe('Village Well');
+    expect(describeCell(map, { col: 3, row: 9 })?.prop?.label).toBe('Grain Store');
+    expect(describeCell(map, { col: 14, row: 1 })?.prop?.label).toBe('Limestone Boulder');
+
+    expect(map.props.some((prop) => prop.label.includes('Placeholder'))).toBe(false);
 
     const workCell = getCellAt(map, { col: 6, row: 13 });
     expect(workCell?.terrain).toBe('terrace-soil');

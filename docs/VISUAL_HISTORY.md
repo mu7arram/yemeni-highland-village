@@ -72,3 +72,13 @@ Copy this template for each qualifying milestone (newest entries can be added at
 - **Visible state / change (mobile `320×667`):** Shows the phone-width `Villagers (3), 0 idle` compact roster, open/occupied work-spot badges, per-worker progress bars, and `>= 44px` task buttons wrapping cleanly with zero horizontal scrolling.
 
 ![Yemeni Highland Village growing-village mobile villager list at 320x667](screenshots/2026-12-24-growing-village-320x667.png)
+
+### 2026-12-24 — Hand-painted village surroundings (issue #48)
+
+- **Date:** `2026-12-24`
+- **Milestone:** Set 02 pictures for the ground, terrace walls, trees, boulders, grain store, well, and rain cistern ([issue #48](https://github.com/mu7arram/yemeni-highland-village/issues/48))
+- **Commit / build:** `feature/issue-48-village-surroundings`, on top of `a122a3f` (`npm run build`, `vite preview`)
+- **Capture viewport:** `1280×800` (1× DPR)
+- **Visible state / change:** The whole map is hand-painted. A saved village with 5 villagers, a family house, and a second field at midday.
+
+![Yemeni Highland Village with hand-painted ground, terrace walls, trees and landmarks at 1280x800](screenshots/2026-12-24-village-surroundings-1280x800.png)
