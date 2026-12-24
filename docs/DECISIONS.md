@@ -87,6 +87,22 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Reason:** Zero external files, zero licensing complexity, tiny bundle impact, and clean separation of pure sound-event detection from audio playback.
 - **Consequence:** Sound defaults on at a modest volume (`35%`), unlocks on the first click, tap, or key press, pauses when the tab is hidden, persists mute/volume separately in `localStorage` (falling back safely if unavailable), and keeps every sound paired with a visible equivalent. Music is deferred until a dedicated decision covers source, rights, and cultural fit.
 
+## D-012 — Deterministic BFS route finding for the 16×16 map
+
+- **Status:** Approved
+- **Date:** 2026-12-24
+- **Decision:** Replace authored per-villager connector paths with one shared deterministic breadth-first shortest-path route finder (`src/sim/pathfinding.ts`) on the 4-direction `16×16` grid, breaking ties in a fixed cardinal order (`north`, `east`, `south`, `west`). Protect all work spots, unfinished sites, growing fields, villager home spots, idle loops, and villagers from being cut off from the footpath or shut in by new buildings.
+- **Reason:** Hand-authored connectors broke as soon as buildings blocked them, allowed houses to shut each other in (~1 in 10 in random fills), and could not scale to 9 villagers or multiple dynamic fields.
+- **Consequence:** Identical village layouts always yield identical shortest routes. Existing v1–v6 saves with older non-shortest routes continue to load and walk cleanly without jumping.
+
+## D-013 — Save schema v7 for village growth, multi-field farming, and second chapter
+
+- **Status:** Approved
+- **Date:** 2026-12-24
+- **Decision:** Raise the IndexedDB save schema from `6` to `7` (`src/sim/villageSave.ts`) while migrating versions `1`–`6` cleanly. Add `kind: BuildingKind` (`placeholder-structure`, `growing-field`, `rain-cistern`), `completedSequence`, `nextCompletedSequence`, `arrivedFamilies`, per-villager `homeCell`, `fieldStates` (per-field `watered` and `workTicksElapsed`), `secondChapter`, and `lastUpkeep.{villagersFed, cisternWaterAdded, arrivedFamilyHouseId, arrivedVillagerIds}`.
+- **Reason:** Supports variable population (`3` to `9`), oldest-finished-house family arrivals without double-spawning, independent multi-field progress, Rain Cistern dawn water bonuses, and second-chapter tracking while keeping older saves playable.
+- **Consequence:** Loader checks villager count against `3 + arrivedFamilies.length * 2` and checks `lastUpkeep` against `villagersFed` (allowing `remainingWater` to rise by `cisternWaterAdded`). Shut-in completed houses from older saves load cleanly, count as homes, and place arriving family members on the nearest reachable distinct free cells.
+
 ## Open decisions
 
 - Future production-art automation or provider workflow (revisit when production volume needs and provider terms warrant it).

@@ -103,16 +103,18 @@ export function resolveVillageAssetUrl(
   return `${normalizedBase}${normalizedPath}`;
 }
 
-/** Maps a simulation villager identifier to its approved sprite asset key, or null. */
+/** Maps a simulation villager identifier to its approved sprite asset key, cycling through the 3 approved pictures. */
 export function getVillagerAssetKey(villagerId: string): VillageAssetKey | null {
-  if (
-    villagerId === 'villager-1' ||
-    villagerId === 'villager-2' ||
-    villagerId === 'villager-3'
-  ) {
-    return villagerId;
+  const match = /^villager-(\d+)$/.exec(villagerId);
+  if (!match) {
+    return null;
   }
-  return null;
+  const num = Number.parseInt(match[1], 10);
+  if (!Number.isInteger(num) || num < 1) {
+    return null;
+  }
+  const cycleIndex = ((num - 1) % 3) + 1;
+  return `villager-${cycleIndex}` as VillageAssetKey;
 }
 
 /** Returns true when the default front-right villager pose should mirror horizontally. */

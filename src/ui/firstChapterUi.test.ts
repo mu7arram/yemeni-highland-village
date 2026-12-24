@@ -71,15 +71,42 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
     isTired: false,
     isPlotWaitingForWater: false,
     lastDailyUpkeep: null,
+    arrivedFamilies: [],
+    familyStatus: {
+      arrivedFamilyCount: 0,
+      maxFamilies: 3,
+      completedPlayerHouseCount: 0,
+      noMoreFamiliesWaiting: false,
+      waitingHouseId: null,
+      waitingHouseCount: 0,
+      nextVillagerCount: 5,
+      foodTargetForNextFamily: 0,
+      waterTargetForNextFamily: 0,
+      missingFood: 0,
+      missingWater: 0,
+      goalsReadyForFamilies: false,
+      statusMessage: null,
+    },
     buildingStoneCost: CONSTRUCTION_STONE_COST,
+    rainCisternCompleted: false,
     unfinishedSiteCount: 0,
     completedBuildingCount: 0,
     constructionSites: [],
     placementActive: false,
+    placementKind: 'placeholder-structure',
     placementPreview: null,
     placedBuildings: [],
     lastPlacementFeedback: null,
     firstChapter: deriveFirstChapterProgress(baseSim),
+    secondChapter: {
+      mode: 'locked',
+      completedOnDay: null,
+      sustainedNineAtDawn: false,
+      activeStepId: null,
+      completedCount: 0,
+      totalCount: 3,
+      steps: [],
+    },
     zoom: 0.75,
     minZoom: MIN_ZOOM,
     maxZoom: MAX_ZOOM,
@@ -132,7 +159,7 @@ describe('firstChapterUi helpers', () => {
     const initialUi = deriveFirstChapterUiState(initial);
     expect(initialUi.sitePhaseBadgeText).toBe('Cycle 1 · First village chapter');
     expect(initialUi.headerBadgeText).toBe('Step 1 of 7');
-    expect(initialUi.activeStep?.instruction).toMatch(/V or 1–3/);
+    expect(initialUi.activeStep?.instruction).toMatch(/V or 1–9/);
     expect(initialUi.calloutTone).toBe('none');
     expect(describeInitialFirstChapterStatus(initial)).toMatch(/Select a villager/i);
 
@@ -214,6 +241,7 @@ describe('firstChapterUi helpers', () => {
       stoneCount: 3,
       placementActive: true,
       placementPreview: {
+        kind: 'placeholder-structure',
         origin: { col: 7, row: 7 },
         footprint: { col: 7, row: 7, cols: 2, rows: 2 },
         anchor: { col: 8, row: 8 },
@@ -249,6 +277,7 @@ describe('firstChapterUi helpers', () => {
       foodCount: 0,
       lastDailyUpkeep: {
         day: 2,
+        villagersFed: 3,
         required: 3,
         consumed: 1,
         shortage: 2,
@@ -256,7 +285,10 @@ describe('firstChapterUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 3,
         waterShortage: 0,
+        cisternWaterAdded: 0,
         remainingWater: 0,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
       firstChapter: makeChapterProgress(6),
     });
@@ -304,6 +336,7 @@ describe('firstChapterUi helpers', () => {
       day: 2,
       lastDailyUpkeep: {
         day: 2,
+        villagersFed: 3,
         required: 3,
         consumed: 2,
         shortage: 1,
@@ -311,7 +344,10 @@ describe('firstChapterUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 3,
         waterShortage: 0,
+        cisternWaterAdded: 0,
         remainingWater: 0,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
       firstChapter: makeChapterProgress(6),
     });

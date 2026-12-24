@@ -32,12 +32,17 @@ import {
   type TerrainKind,
 } from '../world/sampleMap';
 import {
+  BUILDING_SPECS,
+  GROWING_FIELD_KIND,
+  PLACEHOLDER_BUILDING_KIND,
   PLACEHOLDER_BUILDING_SPEC,
+  RAIN_CISTERN_KIND,
   enterPlacementMode,
   evaluateBuildingPlacement,
   exitPlacementMode,
   getPlacedBuildingAtCell,
   setPlacementCandidate,
+  type BuildingKind,
   type PlacedBuilding,
   type PlacementEvaluation,
 } from '../sim/buildingPlacement';
@@ -54,10 +59,14 @@ import {
   assignGatherStoneTask,
   assignGatherWaterTask,
   assignTendPlotTask,
+  buildPlacementValidationContext,
   confirmVillageBuildingPlacement,
   createVillageSimulation,
+  deriveFamilyArrivalStatus,
   deriveFirstChapterProgress,
+  deriveSecondChapterProgress,
   findFoodPlotProp,
+  getAllFoodFields,
   getAvailableFoodWorkCells,
   getAvailableStoneWorkCells,
   getAvailableWellWorkCells,
@@ -69,10 +78,13 @@ import {
   getDayProgress,
   getTaskProgress,
   getVillagerById,
+  hasCompletedRainCistern,
   isFullUpkeepActiveNow,
   recordFirstChapterVillagerSelection,
   resumeFirstChapter,
+  resumeSecondChapter,
   skipFirstChapter,
+  skipSecondChapter,
   stopTendPlotTask,
   stopVillagerTask,
   type CreateVillageSimulationOptions,
@@ -171,21 +183,33 @@ const DEFAULT_PALETTE: VillagerVisualPalette = {
   trimStyle: 'plain',
 };
 
-const VILLAGER_PALETTES: Record<string, VillagerVisualPalette> = {
-  'villager-1': DEFAULT_PALETTE,
-  'villager-2': {
+const VILLAGER_PALETTES: readonly VillagerVisualPalette[] = [
+  DEFAULT_PALETTE,
+  {
     tunicColor: 0x8e5236,
     sashColor: 0x34544c,
     wrapColor: 0xefe3c8,
     trimStyle: 'hem-band',
   },
-  'villager-3': {
+  {
     tunicColor: 0x3e4f65,
     sashColor: 0xb68642,
     wrapColor: 0xf7f1e3,
     trimStyle: 'shoulder-band',
   },
-};
+];
+
+function getVillagerPalette(villagerId: string): VillagerVisualPalette {
+  const match = /^villager-(\d+)$/.exec(villagerId);
+  if (!match) {
+    return DEFAULT_PALETTE;
+  }
+  const num = Number.parseInt(match[1], 10);
+  if (!Number.isInteger(num) || num < 1) {
+    return DEFAULT_PALETTE;
+  }
+  return VILLAGER_PALETTES[(num - 1) % VILLAGER_PALETTES.length] ?? DEFAULT_PALETTE;
+}
 
 function cellsEqual(a: GridCell | null, b: GridCell | null): boolean {
   if (a === b) return true;
@@ -315,6 +339,9 @@ export class IsometricMapScene extends Phaser.Scene {
       this.tickAccumulatorMs,
       delta,
       this.simulation,
+      undefined,
+      undefined,
+      this.map,
     );
     this.tickAccumulatorMs = step.accumulatorMs;
     if (step.ticksAdvanced > 0) {
@@ -593,7 +620,7 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
-  assignTendPlotTask(villagerId?: string): TaskCommandResult {
+  assignTendPlotTask(villagerId?: string, fieldId?: string): TaskCommandResult {
     const targetId = villagerId ?? this.selectedVillagerId;
     if (!targetId) {
       return {
@@ -602,8 +629,25 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
+    let preferredFieldId = fieldId;
+    if (preferredFieldId === undefined) {
+      const selectedField = getAllFoodFields(this.simulation).find(
+        (field) =>
+          field.plotCell.col === this.selectedCell.col &&
+          field.plotCell.row === this.selectedCell.row,
+      );
+      if (selectedField) {
+        preferredFieldId = selectedField.id;
+      }
+    }
+
     const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
-    const result = assignTendPlotTask(this.map, this.simulation, targetId);
+    const result = assignTendPlotTask(
+      this.map,
+      this.simulation,
+      targetId,
+      preferredFieldId,
+    );
     if (!result.ok) {
       return {
         ok: false,
@@ -655,7 +699,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
-    const result = stopVillagerTask(this.simulation, targetId);
+    const result = stopVillagerTask(this.simulation, targetId, this.map);
     if (!result.ok) {
       return {
         ok: false,
@@ -700,7 +744,7 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const result = stopTendPlotTask(this.simulation, targetId);
+    const result = stopTendPlotTask(this.simulation, targetId, this.map);
     if (!result.ok) {
       return {
         ok: false,
@@ -802,7 +846,10 @@ export class IsometricMapScene extends Phaser.Scene {
     };
   }
 
-  enterPlacementMode(origin?: GridCell): void {
+  enterPlacementMode(
+    origin?: GridCell,
+    kind: BuildingKind = PLACEHOLDER_BUILDING_KIND,
+  ): void {
     const startOrigin = origin ? clampCell(origin, this.map.size) : this.selectedCell;
     this.selectedVillagerId = null;
     this.selectedCell = startOrigin;
@@ -811,6 +858,7 @@ export class IsometricMapScene extends Phaser.Scene {
       buildingPlacement: enterPlacementMode(
         this.simulation.buildingPlacement,
         startOrigin,
+        kind,
       ),
     };
     this.syncVillagerVisuals();
@@ -874,6 +922,7 @@ export class IsometricMapScene extends Phaser.Scene {
       outcome: 'placed',
       message: result.message,
     };
+    this.syncVillagerVisuals();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -895,6 +944,20 @@ export class IsometricMapScene extends Phaser.Scene {
 
   resumeFirstChapter(): void {
     const next = resumeFirstChapter(this.simulation);
+    if (next === this.simulation) return;
+    this.simulation = next;
+    this.emitSnapshot();
+  }
+
+  skipSecondChapter(): void {
+    const next = skipSecondChapter(this.simulation);
+    if (next === this.simulation) return;
+    this.simulation = next;
+    this.emitSnapshot();
+  }
+
+  resumeSecondChapter(): void {
+    const next = resumeSecondChapter(this.simulation);
     if (next === this.simulation) return;
     this.simulation = next;
     this.emitSnapshot();
@@ -1074,9 +1137,31 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   private syncVillagerVisuals(): void {
+    const activeIds = new Set(this.simulation.villagers.map((entry) => entry.id));
+    for (const [id, sprite] of this.villagerSprites.entries()) {
+      if (!activeIds.has(id)) {
+        sprite.destroy();
+        this.villagerSprites.delete(id);
+      }
+    }
+    for (const [id, graphics] of this.villagerGraphics.entries()) {
+      if (!activeIds.has(id)) {
+        graphics.destroy();
+        this.villagerGraphics.delete(id);
+        this.renderedVillagerKeys.delete(id);
+      }
+    }
+
     for (const entry of this.simulation.villagers) {
-      const graphics = this.villagerGraphics.get(entry.id);
-      if (!graphics) continue;
+      let graphics = this.villagerGraphics.get(entry.id);
+      if (!graphics) {
+        graphics = this.add.graphics();
+        this.villagerGraphics.set(entry.id, graphics);
+        this.renderedVillagerKeys.delete(entry.id);
+      }
+      if (!this.villagerSprites.has(entry.id)) {
+        this.ensureVillagerSprite(entry.id);
+      }
 
       const worldPos = gridToWorld(entry.villager.position);
       const depth = getDepthKey(worldPos, 2);
@@ -1211,7 +1296,7 @@ export class IsometricMapScene extends Phaser.Scene {
     gatheringProgress: number,
   ): void {
     const facingOffset = VILLAGER_FACING_OFFSETS[facing];
-    const palette = VILLAGER_PALETTES[villagerId] ?? DEFAULT_PALETTE;
+    const palette = getVillagerPalette(villagerId);
     graphics.clear();
 
     if (isSelected) {
@@ -1425,8 +1510,8 @@ export class IsometricMapScene extends Phaser.Scene {
       ? `${dayCycle.lastUpkeep.day},${dayCycle.lastUpkeep.consumed},${dayCycle.lastUpkeep.shortage},${dayCycle.lastUpkeep.waterConsumed},${dayCycle.lastUpkeep.waterShortage}`
       : 'none';
     const { firstChapter } = this.simulation;
-    const chapterKey = `${firstChapter.mode}:${firstChapter.villagerSelected}:${firstChapter.completedOnDay ?? 'none'}:${firstChapter.prerequisitesMetOnDay ?? 'none'}`;
-    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedWaterTasks},${this.simulation.completedStoneTasks},${this.simulation.completedFoodTasks},${this.simulation.completedBuildings}|${dayCycle.day}:${dayCycle.phase}:${dayCycle.isTired}:${dayProgressBucket}:${upkeepKey}|${chapterKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    const chapterKey = `${firstChapter.mode}:${firstChapter.villagerSelected}:${firstChapter.completedOnDay ?? 'none'}:${firstChapter.prerequisitesMetOnDay ?? 'none'}:${this.simulation.secondChapter.mode}:${this.simulation.secondChapter.completedOnDay ?? 'none'}:${this.simulation.secondChapter.sustainedNineAtDawn}`;
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedWaterTasks},${this.simulation.completedStoneTasks},${this.simulation.completedFoodTasks},${this.simulation.completedBuildings}|${this.simulation.arrivedFamilies.length}|${dayCycle.day}:${dayCycle.phase}:${dayCycle.isTired}:${dayProgressBucket}:${upkeepKey}|${chapterKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1436,10 +1521,12 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     const evaluation = evaluateBuildingPlacement(
       this.map,
-      this.simulation,
+      buildPlacementValidationContext(this.simulation),
       mode.candidateOrigin,
+      mode.selectedKind,
     );
     return {
+      kind: evaluation.kind,
       origin: evaluation.origin,
       footprint: evaluation.footprint,
       anchor: evaluation.anchor,
@@ -1479,6 +1566,7 @@ export class IsometricMapScene extends Phaser.Scene {
       hasActiveTask: entry.activeTask !== null,
       activeTaskKind: entry.activeTask?.kind ?? null,
       isWaitingForWater: entry.activity === 'waiting-for-water',
+      isStationaryHome: entry.villager.route.length === 1,
       gatheringProgress: getTaskProgress(entry.activeTask, placedBuildings),
       assignedWorkCell: entry.activeTask ? entry.activeTask.workCell : null,
       assignedBuildingId:
@@ -1487,6 +1575,10 @@ export class IsometricMapScene extends Phaser.Scene {
           : null,
     }));
 
+    const familyStatus = deriveFamilyArrivalStatus(this.simulation);
+    const housesWithFamily = new Set(
+      this.simulation.arrivedFamilies.map((item) => item.houseId),
+    );
     const constructionSites: ConstructionSiteSnapshot[] = placedBuildings.map(
       (building, index) => {
         const builder = getConstructionSiteBuilder(this.simulation, building.id);
@@ -1494,9 +1586,27 @@ export class IsometricMapScene extends Phaser.Scene {
           builder?.activeTask?.kind === 'construct-building'
             ? builder.activeTask.phase
             : null;
+        const isHouse = building.kind === PLACEHOLDER_BUILDING_KIND;
+        const hasFamily = isHouse && housesWithFamily.has(building.id);
+        const familyMessage = !isHouse
+          ? null
+          : hasFamily
+            ? 'Family moved in'
+            : familyStatus.waitingHouseId === building.id
+              ? familyStatus.statusMessage
+              : building.status === 'completed' && familyStatus.noMoreFamiliesWaiting
+                ? 'No more families are waiting'
+                : null;
+        const displayLabel =
+          building.kind === GROWING_FIELD_KIND
+            ? `Growing Field #${index + 1}`
+            : building.kind === RAIN_CISTERN_KIND
+              ? `Rain Cistern`
+              : `Highland House #${index + 1}`;
         return {
           id: building.id,
-          label: `Highland House #${index + 1}`,
+          kind: building.kind,
+          label: displayLabel,
           origin: { col: building.footprint.col, row: building.footprint.row },
           footprint: building.footprint,
           workCell: building.workCell,
@@ -1508,6 +1618,8 @@ export class IsometricMapScene extends Phaser.Scene {
           assignedBuilderId: builder?.id ?? null,
           assignedBuilderLabel: builder?.label ?? null,
           builderPhase,
+          hasFamily,
+          familyMessage,
         };
       },
     );
@@ -1534,7 +1646,7 @@ export class IsometricMapScene extends Phaser.Scene {
       foodCount: this.simulation.resources.food,
       completedFoodTasks: this.simulation.completedFoodTasks,
       availableFoodWorkPositions: availableFoodCount,
-      totalFoodWorkPositions: 1,
+      totalFoodWorkPositions: getAllFoodFields(this.simulation).length,
       foodPlotCell: this.simulation.foodPlotCell,
       foodWorkCell: this.simulation.foodWorkCell,
       foodHarvestYield: this.simulation.foodHarvestYield,
@@ -1562,15 +1674,20 @@ export class IsometricMapScene extends Phaser.Scene {
         (entry) => entry.activity === 'waiting-for-water',
       ),
       lastDailyUpkeep: this.simulation.dayCycle.lastUpkeep,
+      arrivedFamilies: this.simulation.arrivedFamilies,
+      familyStatus,
+      rainCisternCompleted: hasCompletedRainCistern(placedBuildings),
       buildingStoneCost: CONSTRUCTION_STONE_COST,
       unfinishedSiteCount,
       completedBuildingCount: this.simulation.completedBuildings,
       constructionSites,
       placementActive: this.simulation.buildingPlacement.mode.active,
+      placementKind: this.simulation.buildingPlacement.mode.selectedKind,
       placementPreview: this.buildPlacementPreviewSnapshot(),
       placedBuildings,
       lastPlacementFeedback: this.lastPlacementFeedback,
       firstChapter: deriveFirstChapterProgress(this.simulation),
+      secondChapter: deriveSecondChapterProgress(this.simulation),
       zoom: cam.zoom,
       minZoom: MIN_ZOOM,
       maxZoom: MAX_ZOOM,
@@ -1715,8 +1832,9 @@ export class IsometricMapScene extends Phaser.Scene {
           } else {
             const evaluation = evaluateBuildingPlacement(
               this.map,
-              this.simulation,
+              buildPlacementValidationContext(this.simulation),
               picked,
+              this.simulation.buildingPlacement.mode.selectedKind,
             );
             this.placementFeedbackSeq += 1;
             this.lastPlacementFeedback = {
@@ -2430,12 +2548,19 @@ export class IsometricMapScene extends Phaser.Scene {
     for (const building of this.simulation.buildingPlacement.placedBuildings) {
       const anchorWorld = getFootprintAnchorWorld(building.footprint);
       const depth = getDepthKey(anchorWorld, 1);
-      const buildingSpec = getBuildingAssetSpec(building.status);
+      const buildingSpec =
+        building.kind === PLACEHOLDER_BUILDING_KIND
+          ? getBuildingAssetSpec(building.status)
+          : building.kind === GROWING_FIELD_KIND && building.status === 'completed'
+            ? VILLAGE_ASSET_BY_KEY['cultivated-plot']
+            : null;
       const hasBuildingTexture =
-        this.hasLoadedTexture(buildingSpec.key) && typeof this.add?.image === 'function';
+        buildingSpec !== null &&
+        this.hasLoadedTexture(buildingSpec.key) &&
+        typeof this.add?.image === 'function';
 
       let sprite = this.placedBuildingSprites.get(building.id);
-      if (hasBuildingTexture) {
+      if (hasBuildingTexture && buildingSpec) {
         if (!sprite) {
           sprite = this.add.image(anchorWorld.x, anchorWorld.y, buildingSpec.key);
           sprite.setName(`placed-building-sprite-${building.id}`);
@@ -2466,7 +2591,7 @@ export class IsometricMapScene extends Phaser.Scene {
       const progressBucket = Math.floor(progress * 20);
       const builder = getConstructionSiteBuilder(this.simulation, building.id);
       const hasSprite = sprite !== undefined;
-      const renderKey = `${hasSprite}|${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
+      const renderKey = `${hasSprite}|${building.kind}|${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
       if (this.renderedBuildingKeys.get(building.id) === renderKey) {
         continue;
       }
@@ -2483,11 +2608,33 @@ export class IsometricMapScene extends Phaser.Scene {
             -44,
           );
         }
+      } else if (building.kind === RAIN_CISTERN_KIND && building.status === 'completed') {
+        // Simple drawn stone rain cistern matching the village well style (no unapproved picture).
+        graphics.fillStyle(0xa89f8d, 1);
+        graphics.lineStyle(2, 0x6f6656, 1);
+        graphics.fillEllipse(0, 0, 56, 28);
+        graphics.strokeEllipse(0, 0, 56, 28);
+        graphics.fillStyle(0x958c79, 1);
+        graphics.fillRect(-28, -14, 56, 14);
+        graphics.strokeEllipse(0, -14, 56, 28);
+        graphics.fillStyle(0x3a6f73, 0.95);
+        graphics.fillEllipse(0, -14, 42, 20);
+        graphics.lineStyle(1.4, 0x264b4e, 0.9);
+        graphics.strokeEllipse(0, -14, 42, 20);
+      } else if (building.status === 'completed' && building.kind === GROWING_FIELD_KIND) {
+        this.drawGrowingPlotPlaceholder(graphics, {
+          id: building.id,
+          kind: 'growing-plot',
+          label: building.label,
+          footprint: building.footprint,
+          blocksMovement: true,
+          visualHeight: building.visualHeight,
+        });
       } else if (building.status === 'completed') {
         this.drawNeutralPlaceholderBuilding(
           graphics,
           building.footprint,
-          building.visualHeight,
+          BUILDING_SPECS[building.kind].visualHeight,
           anchorWorld,
           1,
           false,
@@ -2831,7 +2978,7 @@ export class IsometricMapScene extends Phaser.Scene {
       const isStoneTask = activeTask.kind === 'gather-stone';
       const isFoodTask = activeTask.kind === 'tend-plot';
       const isConstructTask = activeTask.kind === 'construct-building';
-      const palette = VILLAGER_PALETTES[entry.id] ?? DEFAULT_PALETTE;
+      const palette = getVillagerPalette(entry.id);
       const markerColor = isSelected
         ? isStoneTask
           ? 0x76553d
@@ -2874,8 +3021,9 @@ export class IsometricMapScene extends Phaser.Scene {
     if (mode.active && mode.candidateOrigin !== null) {
       const evaluation = evaluateBuildingPlacement(
         this.map,
-        this.simulation,
+        buildPlacementValidationContext(this.simulation),
         mode.candidateOrigin,
+        mode.selectedKind,
       );
       this.drawPlacementPreviewOverlay(graphics, evaluation);
       return;

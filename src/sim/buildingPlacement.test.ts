@@ -151,10 +151,27 @@ describe('placeholder building placement simulation', () => {
     expect(foodWorkSpot.valid).toBe(false);
     expect(foodWorkSpot.primaryReason).toBe('food-work-position');
 
-    // Interferes with authored stone-gathering connector cells at (9, 3)-(10, 3)
-    const stoneConnectorOverlap = evaluateBuildingPlacement(map, sim, { col: 9, row: 2 });
-    expect(stoneConnectorOverlap.valid).toBe(false);
-    expect(stoneConnectorOverlap.primaryReason).toBe('villager-route');
+    // Upper-east (9, 2) is open when villagers can route around it, but rejected if it would cut off the stone boulder
+    const simWithPlentyStone = createVillageSimulation(map, { initialStone: 9 });
+    expect(evaluateBuildingPlacement(map, simWithPlentyStone, { col: 9, row: 2 }).valid).toBe(
+      true,
+    );
+    const placedNorth = placeVillageBuildingAt(map, simWithPlentyStone, { col: 9, row: 0 });
+    expect(placedNorth.ok).toBe(true);
+    const placedEastGap = placeVillageBuildingAt(
+      map,
+      placedNorth.state,
+      { col: 14, row: 5 },
+    );
+    expect(placedEastGap.ok).toBe(true);
+    const cutsOffStone = evaluateBuildingPlacement(
+      map,
+      placedEastGap.state,
+      { col: 9, row: 2 },
+    );
+    expect(cutsOffStone.valid).toBe(false);
+    expect(cutsOffStone.primaryReason).toBe('cuts-off-stone');
+    expect(cutsOffStone.message).toMatch(/block the way to the stone boulder/i);
 
     // Site adjacent to (6, 13) on lower terrace resolves a non-food work cell instead of (6, 13)
     const simWithStone = createVillageSimulation(map, { initialStone: 3 });
@@ -229,6 +246,7 @@ describe('placeholder building placement simulation', () => {
       workTargetCell: { col: 11, row: 8 },
       workTicksCompleted: 0,
       workTicksRequired: DEFAULT_CONSTRUCTION_TICKS,
+      completedSequence: null,
     });
     expect(placedOne.state.resources.stone).toBe(3);
     expect(placedOne.state.buildingPlacement.mode.active).toBe(false);

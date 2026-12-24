@@ -57,11 +57,29 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
     isTired: false,
     isPlotWaitingForWater: false,
     lastDailyUpkeep: null,
+    arrivedFamilies: [],
+    familyStatus: {
+      arrivedFamilyCount: 0,
+      maxFamilies: 3,
+      completedPlayerHouseCount: 0,
+      noMoreFamiliesWaiting: false,
+      waitingHouseId: null,
+      waitingHouseCount: 0,
+      nextVillagerCount: 5,
+      foodTargetForNextFamily: 0,
+      waterTargetForNextFamily: 0,
+      missingFood: 0,
+      missingWater: 0,
+      goalsReadyForFamilies: false,
+      statusMessage: null,
+    },
     buildingStoneCost: 3,
+    rainCisternCompleted: false,
     unfinishedSiteCount: 0,
     completedBuildingCount: 0,
     constructionSites: [],
     placementActive: false,
+    placementKind: 'placeholder-structure',
     placementPreview: null,
     placedBuildings: [],
     lastPlacementFeedback: null,
@@ -79,6 +97,15 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
         currentCount: 0,
         targetCount: id === 'gather-stone' ? 3 : 1,
       })),
+    },
+    secondChapter: {
+      mode: 'locked',
+      completedOnDay: null,
+      sustainedNineAtDawn: false,
+      activeStepId: null,
+      completedCount: 0,
+      totalCount: 3,
+      steps: [],
     },
     zoom: 0.75,
     minZoom: MIN_ZOOM,
@@ -155,6 +182,7 @@ describe('dayCycleUi helpers', () => {
       isWaterUpkeepActive: true,
       lastDailyUpkeep: {
         day: 2,
+        villagersFed: 3,
         required: 3,
         consumed: 3,
         shortage: 0,
@@ -162,7 +190,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 3,
         waterShortage: 0,
+        cisternWaterAdded: 0,
         remainingWater: 9,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     const metUi = deriveDayCycleUiState(met);
@@ -184,6 +215,7 @@ describe('dayCycleUi helpers', () => {
       isTired: true,
       lastDailyUpkeep: {
         day: 3,
+        villagersFed: 3,
         required: 3,
         consumed: 1,
         shortage: 2,
@@ -191,7 +223,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 1,
         waterShortage: 2,
+        cisternWaterAdded: 0,
         remainingWater: 0,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     const shortageUi = deriveDayCycleUiState(shortage);
@@ -218,6 +253,7 @@ describe('dayCycleUi helpers', () => {
       isWaterUpkeepActive: true,
       lastDailyUpkeep: {
         day: 2,
+        villagersFed: 3,
         required: 3,
         consumed: 3,
         shortage: 0,
@@ -225,7 +261,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 0,
         waterConsumed: 0,
         waterShortage: 0,
+        cisternWaterAdded: 0,
         remainingWater: 4,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     expect(describeDayCycleTransition(midday, day2Met)).toBe(
@@ -241,6 +280,7 @@ describe('dayCycleUi helpers', () => {
       isTired: true,
       lastDailyUpkeep: {
         day: 3,
+        villagersFed: 3,
         required: 3,
         consumed: 1,
         shortage: 2,
@@ -248,7 +288,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 1,
         waterShortage: 2,
+        cisternWaterAdded: 0,
         remainingWater: 0,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     expect(describeDayCycleTransition(day2Met, day3Shortage)).toMatch(
@@ -264,6 +307,7 @@ describe('dayCycleUi helpers', () => {
       isTired: false,
       lastDailyUpkeep: {
         day: 4,
+        villagersFed: 3,
         required: 3,
         consumed: 3,
         shortage: 0,
@@ -271,7 +315,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 3,
         waterShortage: 0,
+        cisternWaterAdded: 0,
         remainingWater: 2,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     expect(describeDayCycleTransition(day3Shortage, day4Recovery)).toMatch(
@@ -285,6 +332,7 @@ describe('dayCycleUi helpers', () => {
       foodCount: 0,
       lastDailyUpkeep: {
         day: 4,
+        villagersFed: 3,
         required: 3,
         consumed: 0,
         shortage: 3,
@@ -292,7 +340,10 @@ describe('dayCycleUi helpers', () => {
         waterRequired: 3,
         waterConsumed: 0,
         waterShortage: 3,
+        cisternWaterAdded: 0,
         remainingWater: 0,
+        arrivedFamilyHouseId: null,
+        arrivedVillagerIds: [],
       },
     });
     expect(describeDayCycleTransition(day3Shortage, loaded)).toBeNull();

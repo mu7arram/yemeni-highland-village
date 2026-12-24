@@ -5,6 +5,7 @@ import {
   SIMULATION_TICK_MS,
   validateWalkablePath,
 } from './villagerMovement';
+import { findShortestWalkableRoute } from './pathfinding';
 import {
   DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_TEND_TICKS,
@@ -66,11 +67,16 @@ describe('deterministic food-growing simulation', () => {
     );
     expect(getCellAt(map, DEFAULT_FOOD_WORK_CELL)?.walkable).toBe(true);
 
-    // Every villager has a validated walkable connector to (6, 13)
+    // Every villager has a validated walkable route to (6, 13)
     for (const entry of sim.villagers) {
-      expect(entry.foodWorkConnector).not.toBeNull();
-      expect(entry.foodWorkConnector?.workCell).toEqual(DEFAULT_FOOD_WORK_CELL);
-      expect(validateWalkablePath(map, entry.foodWorkConnector!.path)).toEqual({
+      const route = findShortestWalkableRoute(
+        map,
+        entry.villager.currentCell,
+        DEFAULT_FOOD_WORK_CELL,
+      );
+      expect(route).not.toBeNull();
+      expect(route?.[route.length - 1]).toEqual(DEFAULT_FOOD_WORK_CELL);
+      expect(validateWalkablePath(map, route!)).toEqual({
         valid: true,
       });
     }
@@ -91,16 +97,6 @@ describe('deterministic food-growing simulation', () => {
     expect(() =>
       createVillageSimulation(map, { foodWorkCell: { col: 5, row: 13 } }),
     ).toThrow(/walkable and cardinally adjacent/i);
-    expect(() =>
-      createVillageSimulation(map, {
-        villagers: [
-          {
-            ...DEFAULT_VILLAGER_SPECS[0],
-            foodWorkConnector: [{ col: 5, row: 5 }],
-          },
-        ],
-      }),
-    ).toThrow(/must equal foodWorkCell/i);
   });
 
   it('completes repeatable tending cycles granting +2 food per cycle and returns to idle route when stopped', () => {

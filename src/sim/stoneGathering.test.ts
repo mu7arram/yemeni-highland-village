@@ -5,6 +5,7 @@ import {
   SIMULATION_TICK_MS,
   validateWalkablePath,
 } from './villagerMovement';
+import { findShortestWalkableRoute } from './pathfinding';
 import {
   DEFAULT_STONE_GATHER_TICKS,
   DEFAULT_STONE_WORK_CELL,
@@ -54,11 +55,16 @@ describe('deterministic stone-gathering simulation', () => {
     );
     expect(getCellAt(map, DEFAULT_STONE_WORK_CELL)?.walkable).toBe(true);
 
-    // Every villager has a validated walkable stone connector to (14, 2)
+    // Every villager has a validated walkable route to (14, 2)
     for (const entry of sim.villagers) {
-      expect(entry.stoneWorkConnector).not.toBeNull();
-      expect(entry.stoneWorkConnector?.workCell).toEqual(DEFAULT_STONE_WORK_CELL);
-      expect(validateWalkablePath(map, entry.stoneWorkConnector!.path)).toEqual({
+      const route = findShortestWalkableRoute(
+        map,
+        entry.villager.currentCell,
+        DEFAULT_STONE_WORK_CELL,
+      );
+      expect(route).not.toBeNull();
+      expect(route?.[route.length - 1]).toEqual(DEFAULT_STONE_WORK_CELL);
+      expect(validateWalkablePath(map, route!)).toEqual({
         valid: true,
       });
     }
@@ -73,16 +79,6 @@ describe('deterministic stone-gathering simulation', () => {
     expect(() =>
       createVillageSimulation(map, { stoneWorkCell: { col: 14, row: 1 } }),
     ).toThrow(/walkable and cardinally adjacent/i);
-    expect(() =>
-      createVillageSimulation(map, {
-        villagers: [
-          {
-            ...DEFAULT_VILLAGER_SPECS[0],
-            stoneWorkConnector: [{ col: 5, row: 5 }],
-          },
-        ],
-      }),
-    ).toThrow(/must equal stoneWorkCell/i);
   });
 
   it('completes a full stone-gathering lifecycle, adds +1 stone deterministically, and returns to idle route', () => {
@@ -352,13 +348,13 @@ describe('deterministic stone-gathering simulation', () => {
     expect(stoneAssigned.ok).toBe(true);
     if (!stoneAssigned.ok) return;
 
-    // Wait 14 ticks so Villager 2 has 14 ticks left and Villager 1 (at (4,6)) needs 10 travel + 4 gather = 14 ticks
-    const after14 = advanceVillageTicks(stoneAssigned.state, 14);
-    const waterAssigned = assignGatherWaterTask(map, after14, 'villager-1');
+    // Wait 18 ticks so Villager 2 has 10 ticks left and Villager 1 (at (5,5)) needs 3 segments * 2 = 6 travel + 4 gather = 10 ticks
+    const after18 = advanceVillageTicks(stoneAssigned.state, 18);
+    const waterAssigned = assignGatherWaterTask(map, after18, 'villager-1');
     expect(waterAssigned.ok).toBe(true);
     if (!waterAssigned.ok) return;
 
-    const beforeSimultaneous = advanceVillageTicks(waterAssigned.state, 13);
+    const beforeSimultaneous = advanceVillageTicks(waterAssigned.state, 9);
     expect(beforeSimultaneous.resources).toEqual({ water: 0, stone: 0, food: 0 });
 
     const onSimultaneous = advanceVillageTick(beforeSimultaneous);

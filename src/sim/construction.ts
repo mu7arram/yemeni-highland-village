@@ -6,6 +6,10 @@ import {
 } from '../world/iso';
 import { getCellAt, type SampleMap } from '../world/sampleMap';
 import {
+  collectReachableFromFootpath,
+  findShortestWalkableRoute,
+} from './pathfinding';
+import {
   validateWalkablePath,
   type RouteValidationResult,
 } from './villagerMovement';
@@ -27,30 +31,6 @@ export interface ConstructionWorkPosition {
   readonly targetCell: GridCell;
 }
 
-export interface ConstructionConnector {
-  readonly workCell: GridCell;
-  readonly path: readonly GridCell[];
-  readonly routeIndex: number;
-}
-
-export interface ConstructionRouteParticipant {
-  readonly villager: {
-    readonly route: readonly GridCell[];
-  };
-  readonly wellWorkConnectors: readonly {
-    readonly path: readonly GridCell[];
-    readonly routeIndex: number;
-  }[];
-  readonly stoneWorkConnector: {
-    readonly path: readonly GridCell[];
-    readonly routeIndex: number;
-  } | null;
-  readonly foodWorkConnector?: {
-    readonly path: readonly GridCell[];
-    readonly routeIndex: number;
-  } | null;
-}
-
 export interface ResolveConstructionWorkPositionOptions {
   readonly footprint: Footprint;
   readonly placedBuildings: readonly {
@@ -63,31 +43,17 @@ export interface ResolveConstructionWorkPositionOptions {
   readonly wellWorkCells: readonly GridCell[];
   readonly stoneWorkCell?: GridCell;
   readonly foodWorkCell?: GridCell;
+  readonly extraExcludedWorkCells?: readonly GridCell[];
   readonly idleLoopCellKeys: ReadonlySet<string>;
+  readonly reachableCellKeys?: ReadonlySet<string>;
 }
 
 function cellKey(cell: GridCell): string {
   return `${cell.col},${cell.row}`;
 }
 
-function cellsEqual(a: GridCell, b: GridCell): boolean {
-  return a.col === b.col && a.row === b.row;
-}
-
 function cloneCell(cell: GridCell): GridCell {
   return { col: cell.col, row: cell.row };
-}
-
-function dedupeNumbers(values: readonly number[]): number[] {
-  const seen = new Set<number>();
-  const result: number[] = [];
-  for (const value of values) {
-    if (!seen.has(value)) {
-      seen.add(value);
-      result.push(value);
-    }
-  }
-  return result;
 }
 
 /** Collects all grid cell keys covered by placed building footprints. */
@@ -178,110 +144,9 @@ export function getCandidateConstructionWorkPositions(
   return candidates;
 }
 
-function getOrderedCorridorRows(targetRow: number): number[] {
-  if (targetRow <= 3) {
-    return dedupeNumbers([targetRow, 3, 0, 1, 2]);
-  }
-  if (targetRow === 4) {
-    return [3, 5];
-  }
-  if (targetRow <= 10) {
-    return dedupeNumbers([targetRow, 7, 5, 10, 8, 9, 6]);
-  }
-  if (targetRow === 11) {
-    return [10, 12];
-  }
-  return dedupeNumbers([targetRow, 12, 15, 14, 13]);
-}
-
-function appendLinearAxisSteps(
-  path: GridCell[],
-  targetCol: number,
-  targetRow: number,
-): void {
-  const current = path[path.length - 1];
-  let col = current.col;
-  let row = current.row;
-
-  while (col !== targetCol) {
-    col += col < targetCol ? 1 : -1;
-    path.push({ col, row });
-  }
-  while (row !== targetRow) {
-    row += row < targetRow ? 1 : -1;
-    path.push({ col, row });
-  }
-}
-
-function isRouteWalkableAndClear(
-  map: SampleMap,
-  blockedKeys: ReadonlySet<string>,
-  path: readonly GridCell[],
-): boolean {
-  const validation = validateWalkablePath(map, path);
-  if (!validation.valid) {
-    return false;
-  }
-  for (const cell of path) {
-    if (blockedKeys.has(cellKey(cell))) {
-      return false;
-    }
-  }
-  return true;
-}
-
 /**
- * Builds a deterministic axis-aligned corridor route from a cell on the central
- * spine (`col === 7 || col === 8`) to `targetCell`, avoiding blocked cells.
- */
-export function buildSpineToCellCorridorRoute(
-  map: SampleMap,
-  blockedKeys: ReadonlySet<string>,
-  spineStart: GridCell,
-  targetCell: GridCell,
-): GridCell[] | null {
-  if (spineStart.col !== SPINE_WEST_COL && spineStart.col !== SPINE_EAST_COL) {
-    return null;
-  }
-
-  if (cellsEqual(spineStart, targetCell)) {
-    const single = [cloneCell(spineStart)];
-    return isRouteWalkableAndClear(map, blockedKeys, single) ? single : null;
-  }
-
-  const preferredSpineCol =
-    targetCell.col <= SPINE_WEST_COL ? SPINE_WEST_COL : SPINE_EAST_COL;
-  const otherSpineCol =
-    preferredSpineCol === SPINE_WEST_COL ? SPINE_EAST_COL : SPINE_WEST_COL;
-  const spineCols = [preferredSpineCol, otherSpineCol];
-  const corridorRows = getOrderedCorridorRows(targetCell.row);
-
-  let bestPath: GridCell[] | null = null;
-
-  for (const spineCol of spineCols) {
-    for (const corridorRow of corridorRows) {
-      const candidate: GridCell[] = [cloneCell(spineStart)];
-      appendLinearAxisSteps(candidate, spineCol, spineStart.row);
-      appendLinearAxisSteps(candidate, spineCol, corridorRow);
-      appendLinearAxisSteps(candidate, targetCell.col, corridorRow);
-      appendLinearAxisSteps(candidate, targetCell.col, targetCell.row);
-
-      if (!isRouteWalkableAndClear(map, blockedKeys, candidate)) {
-        continue;
-      }
-
-      if (bestPath === null || candidate.length < bestPath.length) {
-        bestPath = candidate;
-      }
-    }
-  }
-
-  return bestPath;
-}
-
-/**
- * Deterministically picks one reachable adjacent work position for a 2×2 site,
- * or returns `null` if no adjacent cell is valid and reachable from the spine.
+ * Deterministically picks one reachable adjacent work position for a construction site,
+ * or returns `null` if no adjacent cell is free and reachable from the village footpath.
  */
 export function resolveConstructionWorkPosition(
   map: SampleMap,
@@ -291,6 +156,10 @@ export function resolveConstructionWorkPosition(
     ...options.placedBuildings.map((item) => item.footprint),
     options.footprint,
   ]);
+
+  const reachableKeys =
+    options.reachableCellKeys ??
+    collectReachableFromFootpath(map, { blockedCellKeys: blockedKeys });
 
   const excludedKeys = new Set<string>(blockedKeys);
   excludedKeys.add(cellKey(options.wellCell));
@@ -302,6 +171,11 @@ export function resolveConstructionWorkPosition(
   }
   if (options.foodWorkCell) {
     excludedKeys.add(cellKey(options.foodWorkCell));
+  }
+  if (options.extraExcludedWorkCells) {
+    for (const cell of options.extraExcludedWorkCells) {
+      excludedKeys.add(cellKey(cell));
+    }
   }
   for (const building of options.placedBuildings) {
     if (building.status === 'under-construction' && building.workCell) {
@@ -333,16 +207,17 @@ export function resolveConstructionWorkPosition(
     if (!mapCell || !mapCell.walkable) continue;
     const workKey = cellKey(workCell);
     if (excludedKeys.has(workKey)) continue;
+    if (!reachableKeys.has(workKey)) continue;
 
     let minRouteLen = Infinity;
     for (const anchor of spineAnchors) {
-      const route = buildSpineToCellCorridorRoute(map, blockedKeys, anchor, workCell);
+      const route = findShortestWalkableRoute(map, anchor, workCell, {
+        blockedCellKeys: blockedKeys,
+      });
       if (route && route.length < minRouteLen) {
         minRouteLen = route.length;
       }
     }
-
-    if (!Number.isFinite(minRouteLen)) continue;
 
     ranked.push({
       position: {
@@ -374,124 +249,4 @@ export function resolveConstructionWorkPosition(
   });
 
   return ranked[0].position;
-}
-
-/**
- * Builds a deterministic validated connector from a villager's idle loop to a
- * construction work position, avoiding all placed building footprints.
- */
-export function buildVillagerConnectorToWorkCell(
-  map: SampleMap,
-  blockedKeys: ReadonlySet<string>,
-  participant: ConstructionRouteParticipant,
-  workCell: GridCell,
-): ConstructionConnector | null {
-  const candidates: ConstructionConnector[] = [];
-
-  const considerCandidate = (routeIndex: number, path: readonly GridCell[]) => {
-    if (path.length < 1) return;
-    if (!cellsEqual(path[path.length - 1], workCell)) return;
-    if (!isRouteWalkableAndClear(map, blockedKeys, path)) return;
-    candidates.push({
-      workCell: cloneCell(workCell),
-      path: path.map(cloneCell),
-      routeIndex,
-    });
-  };
-
-  // 1. Direct on-loop or 1-step adjacent work cells
-  for (let i = 0; i < participant.villager.route.length; i += 1) {
-    const loopCell = participant.villager.route[i];
-    if (cellsEqual(loopCell, workCell)) {
-      considerCandidate(i, [loopCell]);
-    } else if (
-      Math.abs(loopCell.col - workCell.col) + Math.abs(loopCell.row - workCell.row) ===
-      1
-    ) {
-      considerCandidate(i, [loopCell, workCell]);
-    }
-  }
-
-  // 2. Spine entries from idle loop, well connectors, and stone connector
-  interface SpineEntry {
-    readonly routeIndex: number;
-    readonly prefixPath: readonly GridCell[];
-  }
-
-  const spineEntries: SpineEntry[] = [];
-  const seenSpineKeys = new Set<string>();
-
-  const addSpineEntry = (routeIndex: number, prefixPath: readonly GridCell[]) => {
-    if (prefixPath.length < 1) return;
-    const end = prefixPath[prefixPath.length - 1];
-    if (end.col !== SPINE_WEST_COL && end.col !== SPINE_EAST_COL) return;
-    if (!isRouteWalkableAndClear(map, blockedKeys, prefixPath)) return;
-    const key = `${routeIndex}:${prefixPath.map(cellKey).join('>')}`;
-    if (seenSpineKeys.has(key)) return;
-    seenSpineKeys.add(key);
-    spineEntries.push({
-      routeIndex,
-      prefixPath: prefixPath.map(cloneCell),
-    });
-  };
-
-  for (let i = 0; i < participant.villager.route.length; i += 1) {
-    const cell = participant.villager.route[i];
-    if (cell.col === SPINE_WEST_COL || cell.col === SPINE_EAST_COL) {
-      addSpineEntry(i, [cell]);
-    }
-  }
-
-  const baseConnectors: {
-    readonly path: readonly GridCell[];
-    readonly routeIndex: number;
-  }[] = [...participant.wellWorkConnectors];
-  if (participant.stoneWorkConnector) {
-    baseConnectors.push(participant.stoneWorkConnector);
-  }
-  if (participant.foodWorkConnector) {
-    baseConnectors.push(participant.foodWorkConnector);
-  }
-
-  for (const connector of baseConnectors) {
-    for (let k = 0; k < connector.path.length; k += 1) {
-      const cell = connector.path[k];
-      if (cell.col === SPINE_WEST_COL || cell.col === SPINE_EAST_COL) {
-        addSpineEntry(connector.routeIndex, connector.path.slice(0, k + 1));
-      }
-    }
-
-    const tail = connector.path[connector.path.length - 1];
-    if (tail && tail.col !== SPINE_WEST_COL && tail.col !== SPINE_EAST_COL) {
-      for (const spineCol of [SPINE_WEST_COL, SPINE_EAST_COL]) {
-        if (Math.abs(tail.col - spineCol) === 1) {
-          addSpineEntry(connector.routeIndex, [
-            ...connector.path,
-            { col: spineCol, row: tail.row },
-          ]);
-        }
-      }
-    }
-  }
-
-  for (const spineEntry of spineEntries) {
-    const spineStart = spineEntry.prefixPath[spineEntry.prefixPath.length - 1];
-    const corridor = buildSpineToCellCorridorRoute(map, blockedKeys, spineStart, workCell);
-    if (!corridor) continue;
-    const fullPath = [...spineEntry.prefixPath, ...corridor.slice(1)];
-    considerCandidate(spineEntry.routeIndex, fullPath);
-  }
-
-  if (candidates.length === 0) {
-    return null;
-  }
-
-  candidates.sort((a, b) => {
-    if (a.path.length !== b.path.length) {
-      return a.path.length - b.path.length;
-    }
-    return a.routeIndex - b.routeIndex;
-  });
-
-  return candidates[0];
 }

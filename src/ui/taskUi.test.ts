@@ -202,6 +202,8 @@ function createSceneController(
     confirmPlacement: () => scene.confirmPlacement(),
     skipFirstChapter: () => scene.skipFirstChapter(),
     resumeFirstChapter: () => scene.resumeFirstChapter(),
+    skipSecondChapter: () => scene.skipSecondChapter(),
+    resumeSecondChapter: () => scene.resumeSecondChapter(),
     refreshBounds: () => {},
     exportSave: (savedAt) => scene.exportSave(savedAt),
     loadSave: (raw) => scene.loadSave(raw),
@@ -221,6 +223,40 @@ describe('villager stone and water task UI integration', () => {
     expect(deriveVillagerTaskHint(latest(), null)).toMatch(
       /Gather water, Gather stone, or Tend plot/i,
     );
+
+    // Fix 6: stationary newcomer standing at home reports "Resting" instead of "Walking"
+    expect(
+      formatShortActivity({
+        id: 'villager-4',
+        label: 'Villager 4',
+        currentCell: { col: 10, row: 10 },
+        facing: 'south',
+        activity: 'walking-route',
+        hasActiveTask: false,
+        activeTaskKind: null,
+        isWaitingForWater: false,
+        isStationaryHome: true,
+        gatheringProgress: 0,
+        assignedWorkCell: null,
+        assignedBuildingId: null,
+      }),
+    ).toBe('Resting');
+    expect(
+      formatActivityLabel({
+        id: 'villager-4',
+        label: 'Villager 4',
+        currentCell: { col: 10, row: 10 },
+        facing: 'south',
+        activity: 'walking-route',
+        hasActiveTask: false,
+        activeTaskKind: null,
+        isWaitingForWater: false,
+        isStationaryHome: true,
+        gatheringProgress: 0,
+        assignedWorkCell: null,
+        assignedBuildingId: null,
+      }),
+    ).toBe('Resting at home (Col 10, Row 10)');
 
     // Modifier-held shortcuts (e.g. Cmd+T / Ctrl+G) are ignored
     expect(handleTaskKeyboardCommand('t', true, controller)).toEqual({

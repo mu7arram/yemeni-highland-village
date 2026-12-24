@@ -1116,7 +1116,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 6,
+      schemaVersion: 7,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
@@ -1124,6 +1124,7 @@ describe('IsometricMapScene local save export and load integration', () => {
       day: sourceSnap.day,
       dayPhase: sourceSnap.dayPhase,
       isTired: false,
+      villagerCount: 3,
       chapterMode: 'active',
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
@@ -1492,6 +1493,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(latest().foodCount).toBe(1);
     expect(latest().lastDailyUpkeep).toEqual({
       day: 2,
+      villagersFed: 3,
       required: 3,
       consumed: 3,
       shortage: 0,
@@ -1499,7 +1501,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       waterRequired: 0,
       waterConsumed: 0,
       waterShortage: 0,
+      cisternWaterAdded: 0,
       remainingWater: 0,
+      arrivedFamilyHouseId: null,
+      arrivedVillagerIds: [],
     });
 
     // Cross Day 2 -> Day 3 boundary with 1 food -> partial shortage (1 -> 0, short 2)
@@ -1510,6 +1515,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(latest().foodCount).toBe(0);
     expect(latest().lastDailyUpkeep).toEqual({
       day: 3,
+      villagersFed: 3,
       required: 3,
       consumed: 1,
       shortage: 2,
@@ -1517,7 +1523,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       waterRequired: 0,
       waterConsumed: 0,
       waterShortage: 0,
+      cisternWaterAdded: 0,
       remainingWater: 0,
+      arrivedFamilyHouseId: null,
+      arrivedVillagerIds: [],
     });
 
     // Loading the saved Night state immediately restores Night lighting, Day 1, and 4 food
@@ -1536,13 +1545,20 @@ describe('IsometricMapScene local save export and load integration', () => {
     const v2Save: Record<string, unknown> = {
       ...nightSave,
       schemaVersion: 2,
-      villagers: nightSave.villagers.map(({ workSubTick: _sub, ...rest }) => {
-        void _sub;
-        return rest;
-      }),
+      villagers: nightSave.villagers.map(
+        ({ workSubTick: _sub, homeCell: _home, ...rest }) => {
+          void _sub;
+          void _home;
+          return rest;
+        },
+      ),
     };
     delete v2Save.dayCycle;
     delete v2Save.firstChapter;
+    delete v2Save.nextCompletedSequence;
+    delete v2Save.arrivedFamilies;
+    delete v2Save.fieldStates;
+    delete v2Save.secondChapter;
     const loadedV2 = scene.loadSave(v2Save);
     expect(loadedV2.ok).toBe(true);
     expect(loadedV2.message).toMatch(/migrated from save v2/i);
@@ -1639,8 +1655,9 @@ describe('IsometricMapScene local save export and load integration', () => {
       JSON.stringify(scene.exportSave('2026-12-15T01:20:00.000Z')),
     ) as Record<string, unknown>;
     const legacyVillagers = (completedV6Save.villagers as Array<Record<string, unknown>>).map(
-      ({ workSubTick: _sub, ...rest }) => {
+      ({ workSubTick: _sub, homeCell: _home, ...rest }) => {
         void _sub;
+        void _home;
         return rest;
       },
     );
@@ -1667,6 +1684,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       villagers: legacyVillagers,
     };
     delete legacyV3Save.firstChapter;
+    delete legacyV3Save.nextCompletedSequence;
+    delete legacyV3Save.arrivedFamilies;
+    delete legacyV3Save.fieldStates;
+    delete legacyV3Save.secondChapter;
 
     const loadedV3 = scene.loadSave(legacyV3Save);
     expect(loadedV3.ok).toBe(true);
@@ -1685,6 +1706,10 @@ describe('IsometricMapScene local save export and load integration', () => {
         completedOnDay: 2,
       },
     };
+    delete legacyV4Save.nextCompletedSequence;
+    delete legacyV4Save.arrivedFamilies;
+    delete legacyV4Save.fieldStates;
+    delete legacyV4Save.secondChapter;
     const loadedV4 = scene.loadSave(legacyV4Save);
     expect(loadedV4.ok).toBe(true);
     expect(loadedV4.message).toMatch(/Guide: Complete/);
@@ -1697,6 +1722,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       dayCycle: legacyDayCycle,
       villagers: legacyVillagers,
     };
+    delete legacyV5Save.nextCompletedSequence;
+    delete legacyV5Save.arrivedFamilies;
+    delete legacyV5Save.fieldStates;
+    delete legacyV5Save.secondChapter;
     const loadedV5 = scene.loadSave(legacyV5Save);
     expect(loadedV5.ok).toBe(true);
     expect(loadedV5.message).toMatch(/migrated from save v5/i);

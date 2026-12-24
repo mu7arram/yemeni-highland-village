@@ -96,20 +96,23 @@ export function createGame(
       scene.assignGatherWaterTask(villagerId),
     assignGatherStoneTask: (villagerId?: string) =>
       scene.assignGatherStoneTask(villagerId),
-    assignTendPlotTask: (villagerId?: string) =>
-      scene.assignTendPlotTask(villagerId),
+    assignTendPlotTask: (villagerId?: string, fieldId?: string) =>
+      scene.assignTendPlotTask(villagerId, fieldId),
     stopTendPlotTask: (villagerId?: string) =>
       scene.stopTendPlotTask(villagerId),
     stopWorkingTask: (villagerId?: string) =>
       scene.stopWorkingTask(villagerId),
     assignConstructBuildingTask: (villagerId?: string, buildingId?: string) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
-    enterPlacementMode: (origin?: GridCell) => scene.enterPlacementMode(origin),
+    enterPlacementMode: (origin?: GridCell, kind?: Parameters<MapController['enterPlacementMode']>[1]) =>
+      scene.enterPlacementMode(origin, kind),
     exitPlacementMode: () => scene.exitPlacementMode(),
     setPlacementCandidate: (origin: GridCell) => scene.setPlacementCandidate(origin),
     confirmPlacement: () => scene.confirmPlacement(),
     skipFirstChapter: () => scene.skipFirstChapter(),
     resumeFirstChapter: () => scene.resumeFirstChapter(),
+    skipSecondChapter: () => scene.skipSecondChapter(),
+    resumeSecondChapter: () => scene.resumeSecondChapter(),
     refreshBounds: () => {
       game.scale.updateBounds();
     },

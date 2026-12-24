@@ -47,6 +47,8 @@ export interface CreateVillagerOptions {
   readonly id?: string;
   readonly route?: readonly GridCell[];
   readonly ticksPerCell?: number;
+  readonly allowStationary?: boolean;
+  readonly initialFacing?: CardinalDirection;
 }
 
 export type RouteValidationIssue =
@@ -215,7 +217,13 @@ export function validateWalkablePath(
 export function validateVillagerRoute(
   map: SampleMap,
   route: readonly GridCell[],
+  allowStationary = false,
 ): RouteValidationResult {
+  if (allowStationary && route.length === 1) {
+    const cellIssue = validatePathCells(map, route, 'Route');
+    if (cellIssue) return cellIssue;
+    return { valid: true };
+  }
   if (route.length < 2) {
     return {
       valid: false,
@@ -251,13 +259,30 @@ export function createVillagerState(
     throw new Error(`ticksPerCell must be a positive integer, got ${ticksPerCell}.`);
   }
 
-  const validation = validateVillagerRoute(map, rawRoute);
+  const validation = validateVillagerRoute(
+    map,
+    rawRoute,
+    options.allowStationary ?? false,
+  );
   if (!validation.valid) {
     throw new Error(validation.issue.message);
   }
 
   const route = rawRoute.map((cell) => ({ col: cell.col, row: cell.row }));
   const startCell = route[0];
+  if (route.length === 1) {
+    return {
+      id,
+      route,
+      routeIndex: 0,
+      segmentTick: 0,
+      ticksPerCell,
+      tickCount: 0,
+      position: { col: startCell.col, row: startCell.row },
+      currentCell: { col: startCell.col, row: startCell.row },
+      facing: options.initialFacing ?? 'south',
+    };
+  }
   const nextCell = route[1];
 
   return {
@@ -275,6 +300,21 @@ export function createVillagerState(
 
 /** Advances villager movement by exactly one deterministic fixed simulation tick. */
 export function advanceVillagerTick(state: VillagerState): VillagerState {
+  if (state.route.length === 1) {
+    const home = state.route[0];
+    return {
+      id: state.id,
+      route: state.route,
+      routeIndex: 0,
+      segmentTick: 0,
+      ticksPerCell: state.ticksPerCell,
+      tickCount: state.tickCount + 1,
+      position: { col: home.col, row: home.row },
+      currentCell: { col: home.col, row: home.row },
+      facing: state.facing,
+    };
+  }
+
   let nextRouteIndex = state.routeIndex;
   let nextSegmentTick = state.segmentTick + 1;
 

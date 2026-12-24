@@ -58,3 +58,17 @@ Copy this template for each qualifying milestone (newest entries can be added at
 - **Visible state / change:** Renders the mipmap-smoothed (`LINEAR_MIPMAP_LINEAR`) Set 01 RGBA WebP sprites (`public/assets/village/*.webp`, including the power-of-two `512×512` `dwelling-construction.webp` asset) for villagers, highland dwellings, construction sites, and the cultivated plot alongside updated `Stone House` / `Growing Plot` labels, remaining geometric placeholders for terrain, retaining walls, well, granary, trees, and boulders, and the `First village chapter` panel.
 
 ![Yemeni Highland Village with mipmap-smoothed Set 01 art on commit 26e1d27 working tree](screenshots/2026-12-23-first-village-art-set-26e1d27-1280x800.png)
+
+### 2026-12-24 — Growing village UI, controls, and 9-villager village (issue #47)
+
+- **Date:** `2026-12-24`
+- **Milestone:** Issue #47 (`feature/issue-47-growing-village`, on top of `958383e`) — deterministic route finding, families up to 9 villagers, Growing Field & Rain Cistern build menu, `"A growing village"` second chapter, keys `1`–`9`, compact villager list (`Villagers (N), M idle`), and save schema v7.
+- **Commit / build:** `feature/issue-47-growing-village` (`npm run build`, `vite preview` on `http://127.0.0.1:4173/`)
+- **Capture viewports:** `1280×800` (desktop review capture) and `320×667` (mobile browser QA screenshot).
+- **Visible state / change (desktop `1280×800`):** The village with 9 villagers and three family houses after finishing `"A growing village"`, captured by the review at `1280×800`. The second field and rain cistern are built but hidden behind houses.
+
+![Yemeni Highland Village with 9 villagers and three family houses after finishing A growing village at 1280x800](screenshots/2026-12-24-growing-village-1280x800.png)
+
+- **Visible state / change (mobile `320×667`):** Shows the phone-width `Villagers (3), 0 idle` compact roster, open/occupied work-spot badges, per-worker progress bars, and `>= 44px` task buttons wrapping cleanly with zero horizontal scrolling.
+
+![Yemeni Highland Village growing-village mobile villager list at 320x667](screenshots/2026-12-24-growing-village-320x667.png)

@@ -71,8 +71,9 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
 
     // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0, Day 1 (Morning), and Guide: Active
     const legacyVillagers = validRecord.villagers.map(
-      ({ workSubTick: _sub, ...rest }) => {
+      ({ workSubTick: _sub, homeCell: _home, ...rest }) => {
         void _sub;
+        void _home;
         return rest;
       },
     );
@@ -85,6 +86,10 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     delete (legacyV1Record as { completedFoodTasks?: unknown }).completedFoodTasks;
     delete (legacyV1Record as { dayCycle?: unknown }).dayCycle;
     delete (legacyV1Record as { firstChapter?: unknown }).firstChapter;
+    delete (legacyV1Record as { nextCompletedSequence?: unknown }).nextCompletedSequence;
+    delete (legacyV1Record as { arrivedFamilies?: unknown }).arrivedFamilies;
+    delete (legacyV1Record as { fieldStates?: unknown }).fieldStates;
+    delete (legacyV1Record as { secondChapter?: unknown }).secondChapter;
     const v1Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -111,6 +116,10 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     };
     delete (legacyV2Record as { dayCycle?: unknown }).dayCycle;
     delete (legacyV2Record as { firstChapter?: unknown }).firstChapter;
+    delete (legacyV2Record as { nextCompletedSequence?: unknown }).nextCompletedSequence;
+    delete (legacyV2Record as { arrivedFamilies?: unknown }).arrivedFamilies;
+    delete (legacyV2Record as { fieldStates?: unknown }).fieldStates;
+    delete (legacyV2Record as { secondChapter?: unknown }).secondChapter;
     const v2Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -138,6 +147,10 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
       villagers: legacyVillagers,
     };
     delete (legacyV3Record as { firstChapter?: unknown }).firstChapter;
+    delete (legacyV3Record as { nextCompletedSequence?: unknown }).nextCompletedSequence;
+    delete (legacyV3Record as { arrivedFamilies?: unknown }).arrivedFamilies;
+    delete (legacyV3Record as { fieldStates?: unknown }).fieldStates;
+    delete (legacyV3Record as { secondChapter?: unknown }).secondChapter;
     const v3Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -160,6 +173,10 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
         completedOnDay: null,
       },
     };
+    delete (legacyV4Record as { nextCompletedSequence?: unknown }).nextCompletedSequence;
+    delete (legacyV4Record as { arrivedFamilies?: unknown }).arrivedFamilies;
+    delete (legacyV4Record as { fieldStates?: unknown }).fieldStates;
+    delete (legacyV4Record as { secondChapter?: unknown }).secondChapter;
     const v4Store: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),
@@ -167,7 +184,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     };
     const migratedV4State = await inspectStoredVillageSave(v4Store, map);
     expect(migratedV4State.availability).toBe('available');
-    expect(migratedV4State.summary?.schemaVersion).toBe(6);
+    expect(migratedV4State.summary?.schemaVersion).toBe(7);
     expect(migratedV4State.summary?.chapterMode).toBe('skipped');
 
     const invalidStore: VillageSaveStore = {

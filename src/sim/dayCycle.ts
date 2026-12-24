@@ -30,6 +30,7 @@ export const DAY_PHASE_ORDER: readonly DayPhase[] = [
 export interface DailyFoodUpkeepReport {
   /** 1-based day number that began when this upkeep settled (e.g. 2 at Day 1 -> Day 2). */
   readonly day: number;
+  readonly villagersFed: number;
   readonly required: number;
   readonly consumed: number;
   readonly shortage: number;
@@ -37,7 +38,10 @@ export interface DailyFoodUpkeepReport {
   readonly waterRequired: number;
   readonly waterConsumed: number;
   readonly waterShortage: number;
+  readonly cisternWaterAdded: number;
   readonly remainingWater: number;
+  readonly arrivedFamilyHouseId: string | null;
+  readonly arrivedVillagerIds: readonly string[];
 }
 
 export interface DayCycleState {
@@ -177,6 +181,7 @@ export function settleDailyFoodUpkeep(
 
   return {
     day: nextDay,
+    villagersFed: villagerCount,
     required,
     consumed,
     shortage,
@@ -184,7 +189,10 @@ export function settleDailyFoodUpkeep(
     waterRequired,
     waterConsumed,
     waterShortage,
+    cisternWaterAdded: 0,
     remainingWater,
+    arrivedFamilyHouseId: null,
+    arrivedVillagerIds: [],
   };
 }
 
