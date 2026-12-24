@@ -132,6 +132,26 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(migratedV3State.summary?.food).toBe(5);
     expect(migratedV3State.summary?.chapterMode).toBe('active');
 
+    // Schema v4 saves migrate cleanly during storage inspection preserving chapterMode
+    const legacyV4Record = {
+      ...validRecord,
+      schemaVersion: 4,
+      firstChapter: {
+        mode: 'skipped' as const,
+        villagerSelected: true,
+        completedOnDay: null,
+      },
+    };
+    const v4Store: VillageSaveStore = {
+      isAvailable: () => true,
+      save: async () => ({ ok: true, value: undefined }),
+      loadRaw: async () => ({ ok: true, value: legacyV4Record }),
+    };
+    const migratedV4State = await inspectStoredVillageSave(v4Store, map);
+    expect(migratedV4State.availability).toBe('available');
+    expect(migratedV4State.summary?.schemaVersion).toBe(5);
+    expect(migratedV4State.summary?.chapterMode).toBe('skipped');
+
     const invalidStore: VillageSaveStore = {
       isAvailable: () => true,
       save: async () => ({ ok: true, value: undefined }),

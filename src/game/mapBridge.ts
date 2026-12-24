@@ -152,6 +152,7 @@ export interface MapController {
   confirmPlacement(): PlacementCommandResult;
   skipFirstChapter(): void;
   resumeFirstChapter(): void;
+  refreshBounds(): void;
   exportSave(savedAt?: string): VillageSave;
   loadSave(raw: unknown): LoadSaveCommandResult;
   destroy(): void;

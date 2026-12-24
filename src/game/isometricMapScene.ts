@@ -1402,7 +1402,7 @@ export class IsometricMapScene extends Phaser.Scene {
             : null;
         return {
           id: building.id,
-          label: `Placeholder Structure #${index + 1}`,
+          label: `Highland House #${index + 1}`,
           origin: { col: building.footprint.col, row: building.footprint.row },
           footprint: building.footprint,
           workCell: building.workCell,

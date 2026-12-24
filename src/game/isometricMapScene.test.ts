@@ -1096,7 +1096,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 4,
+      schemaVersion: 5,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
@@ -1604,12 +1604,17 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(latest().firstChapter.completedOnDay).toBe(2);
     expect(latest().firstChapter.completedCount).toBe(7);
 
-    // Export v4 completed save and verify legacy v3 migration in scene.loadSave
-    const completedV4Save = JSON.parse(
+    // Export v5 completed save and verify legacy v3/v4 migration in scene.loadSave
+    expect(latest().constructionSites[0].label).toBe('Highland House #1');
+    expect(latest().placedBuildings[0].label).toBe('Highland House (2×2)');
+    expect(latest().placedBuildings[0].kind).toBe('placeholder-structure');
+    expect(latest().placedBuildings[0].id).toBe('placeholder-building-1');
+
+    const completedV5Save = JSON.parse(
       JSON.stringify(scene.exportSave('2026-12-15T01:20:00.000Z')),
     ) as Record<string, unknown>;
     const legacyV3Save: Record<string, unknown> = {
-      ...completedV4Save,
+      ...completedV5Save,
       schemaVersion: 3,
     };
     delete legacyV3Save.firstChapter;
@@ -1620,9 +1625,24 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(loadedV3.message).toMatch(/migrated from save v3/i);
     expect(latest().firstChapter.mode).toBe('completed');
 
-    const loadedV4 = scene.loadSave(completedV4Save);
+    const legacyV4Save: Record<string, unknown> = {
+      ...completedV5Save,
+      schemaVersion: 4,
+      firstChapter: {
+        mode: 'completed',
+        villagerSelected: true,
+        completedOnDay: 2,
+      },
+    };
+    const loadedV4 = scene.loadSave(legacyV4Save);
     expect(loadedV4.ok).toBe(true);
     expect(loadedV4.message).toMatch(/Guide: Complete/);
+    expect(loadedV4.message).toMatch(/migrated from save v4/i);
+    expect(latest().firstChapter.completedOnDay).toBe(2);
+
+    const loadedV5 = scene.loadSave(completedV5Save);
+    expect(loadedV5.ok).toBe(true);
+    expect(loadedV5.message).toMatch(/Guide: Complete/);
     expect(latest().firstChapter.completedOnDay).toBe(2);
   });
 
