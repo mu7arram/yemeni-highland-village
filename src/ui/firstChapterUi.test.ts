@@ -3,6 +3,7 @@ import type { MapSnapshot } from '../game/mapBridge';
 import {
   CONSTRUCTION_STONE_COST,
   DAILY_FOOD_PER_VILLAGER,
+  DAILY_WATER_PER_VILLAGER,
   DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_WORK_CELL,
@@ -37,6 +38,7 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
       activity: 'walking-route',
       hasActiveTask: false,
       activeTaskKind: null,
+      isWaitingForWater: false,
       gatheringProgress: 0,
       assignedWorkCell: null,
       assignedBuildingId: null,
@@ -63,6 +65,11 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
     ticksPerDay: DEFAULT_TICKS_PER_DAY,
     dailyFoodRequired: 3,
     foodPerVillagerPerDay: DAILY_FOOD_PER_VILLAGER,
+    dailyWaterRequired: 3,
+    waterPerVillagerPerDay: DAILY_WATER_PER_VILLAGER,
+    isWaterUpkeepActive: false,
+    isTired: false,
+    isPlotWaitingForWater: false,
     lastDailyUpkeep: null,
     buildingStoneCost: CONSTRUCTION_STONE_COST,
     unfinishedSiteCount: 0,
@@ -116,7 +123,7 @@ function makeChapterProgress(
 }
 
 describe('firstChapterUi helpers', () => {
-  it('derives keyboard-accessible step instructions, blocked callouts, and failure callouts', () => {
+  it('derives keyboard-accessible step instructions, waiting-for-water callout, blocked callouts, and failure callouts', () => {
     expect(formatChapterModeLabel('active')).toBe('Active');
     expect(formatChapterModeLabel('skipped')).toBe('Skipped');
     expect(formatChapterModeLabel('completed')).toBe('Complete');
@@ -128,6 +135,68 @@ describe('firstChapterUi helpers', () => {
     expect(initialUi.activeStep?.instruction).toMatch(/V or 1–3/);
     expect(initialUi.calloutTone).toBe('none');
     expect(describeInitialFirstChapterStatus(initial)).toMatch(/Select a villager/i);
+
+    // Goal 4 callout when plot is waiting for water
+    const waitingPlot = makeSnapshot({
+      firstChapter: makeChapterProgress(3),
+      isPlotWaitingForWater: true,
+      villagers: DEFAULT_VILLAGER_SPECS.map((spec, idx) => ({
+        id: spec.id,
+        label: spec.label,
+        currentCell: spec.route[0],
+        facing: 'west',
+        activity: idx === 2 ? 'waiting-for-water' : 'walking-route',
+        hasActiveTask: idx === 2,
+        activeTaskKind: idx === 2 ? 'tend-plot' : null,
+        isWaitingForWater: idx === 2,
+        gatheringProgress: 0,
+        assignedWorkCell: idx === 2 ? { col: 6, row: 13 } : null,
+        assignedBuildingId: null,
+      })),
+    });
+    const waitingPlotUi = deriveFirstChapterUiState(waitingPlot);
+    expect(waitingPlotUi.calloutTone).toBe('blocked');
+    expect(waitingPlotUi.calloutText).toMatch(/Waiting for water.*Gather water \(G\)/i);
+
+    // Goal 7 instruction mentions crops need water and village drinking (concise)
+    const step7Ui = deriveFirstChapterUiState(
+      makeSnapshot({ firstChapter: makeChapterProgress(6) }),
+    );
+    expect(step7Ui.activeStep?.instruction).toMatch(/crops need water/i);
+    expect(step7Ui.activeStep?.instruction).toMatch(/drinks 3\/day/i);
+
+    // Goal 7 with a farmer waiting for water says so and never asks to assign a plot worker
+    const step7Waiting = makeSnapshot({
+      firstChapter: makeChapterProgress(6),
+      foodCount: 0,
+      isPlotWaitingForWater: true,
+      villagers: DEFAULT_VILLAGER_SPECS.map((spec, idx) => ({
+        id: spec.id,
+        label: spec.label,
+        currentCell: spec.route[0],
+        facing: 'west',
+        activity: idx === 2 ? 'waiting-for-water' : 'walking-route',
+        hasActiveTask: idx === 2,
+        activeTaskKind: idx === 2 ? 'tend-plot' : null,
+        isWaitingForWater: idx === 2,
+        gatheringProgress: 0,
+        assignedWorkCell: idx === 2 ? { col: 6, row: 13 } : null,
+        assignedBuildingId: null,
+      })),
+    });
+    const step7WaitingUi = deriveFirstChapterUiState(step7Waiting);
+    expect(step7WaitingUi.calloutTone).toBe('blocked');
+    expect(step7WaitingUi.calloutText).toMatch(/Waiting for water.*Gather water \(G\)/i);
+    expect(step7WaitingUi.calloutText).not.toMatch(/nobody tending the plot/i);
+    expect(step7WaitingUi.calloutText).not.toMatch(/Tend plot/i);
+    expect(step7WaitingUi.isShortageCallout).toBe(false);
+
+    // Goal 7 with no plot worker and low food is marked as a shortage callout
+    const step7AtRiskUi = deriveFirstChapterUiState(
+      makeSnapshot({ firstChapter: makeChapterProgress(6), foodCount: 0 }),
+    );
+    expect(step7AtRiskUi.calloutTone).toBe('blocked');
+    expect(step7AtRiskUi.isShortageCallout).toBe(true);
 
     // Blocked state: placement step without enough stone
     const placeNeedStone = makeSnapshot({
@@ -184,12 +253,17 @@ describe('firstChapterUi helpers', () => {
         consumed: 1,
         shortage: 2,
         remainingFood: 0,
+        waterRequired: 3,
+        waterConsumed: 3,
+        waterShortage: 0,
+        remainingWater: 0,
       },
       firstChapter: makeChapterProgress(6),
     });
     const shortageUi = deriveFirstChapterUiState(dayShortage);
     expect(shortageUi.headerBadgeTone).toBe('blocked');
     expect(shortageUi.calloutTone).toBe('failure');
+    expect(shortageUi.isShortageCallout).toBe(true);
     expect(shortageUi.calloutText).toMatch(/Day 2 upkeep fell short by 2 food/i);
 
     // Skipped and completed sandbox views
@@ -209,7 +283,7 @@ describe('firstChapterUi helpers', () => {
     expect(completedUi.summaryText).toMatch(/completed on Day 2/i);
   });
 
-  it('announces step completion, shortage failures, skip/resume, and sandbox completion while suppressing load transitions', () => {
+  it('announces step completion, skip/resume, and sandbox completion without duplicating dawn shortage announcements', () => {
     const step1 = makeSnapshot({ firstChapter: makeChapterProgress(0) });
     const step2 = makeSnapshot({ firstChapter: makeChapterProgress(1) });
     expect(describeFirstChapterTransition(step1, step2)).toEqual({
@@ -234,12 +308,15 @@ describe('firstChapterUi helpers', () => {
         consumed: 2,
         shortage: 1,
         remainingFood: 0,
+        waterRequired: 3,
+        waterConsumed: 3,
+        waterShortage: 0,
+        remainingWater: 0,
       },
       firstChapter: makeChapterProgress(6),
     });
-    const shortageTransition = describeFirstChapterTransition(step7Day1, step7Day2Short);
-    expect(shortageTransition?.tone).toBe('failure');
-    expect(shortageTransition?.message).toMatch(/Day 2 upkeep fell short by 1 food/i);
+    // Day cycle panel announces each dawn once, so chapter transition must not duplicate it
+    expect(describeFirstChapterTransition(step7Day1, step7Day2Short)).toBeNull();
 
     const completed = makeSnapshot({
       day: 2,

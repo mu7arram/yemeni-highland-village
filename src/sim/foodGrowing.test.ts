@@ -110,6 +110,7 @@ describe('deterministic food-growing simulation', () => {
     const initial = createVillageSimulation(map, {
       ticksPerCell,
       foodWorkTicksRequired,
+      initialWater: 10,
     });
     const baseline = createVillageSimulation(map, {
       ticksPerCell,
@@ -171,11 +172,11 @@ describe('deterministic food-growing simulation', () => {
     expect(getTendPlotProgress(getVillagerById(sim, 'villager-3')!.activeTask)).toBe(0.9);
     expect(sim.resources.food).toBe(0);
 
-    // Tick 10: completes cycle 1 -> +2 food once, stays tending-plot at 0% for cycle 2
+    // Tick 10: completes cycle 1 -> +2 food once, spends 1 water for cycle 2, stays tending-plot at 0%
     sim = advanceVillageTick(sim);
     v3 = getVillagerById(sim, 'villager-3')!;
     expect(sim.resources.food).toBe(DEFAULT_FOOD_HARVEST_YIELD);
-    expect(sim.resources.water).toBe(0);
+    expect(sim.resources.water).toBe(8);
     expect(sim.resources.stone).toBe(0);
     expect(sim.completedFoodTasks).toBe(1);
     expect(v3.activity).toBe('tending-plot');
@@ -199,7 +200,7 @@ describe('deterministic food-growing simulation', () => {
     expect(sim.completedFoodTasks).toBe(3);
     expect(getVillagerById(sim, 'villager-3')?.activity).toBe('tending-plot');
 
-    // Stopping tending transitions smoothly to returning-to-route and resumes idle loop at (7, 10)
+    // Stopping tending transitions smoothly to returning-to-route and frees the plot spot immediately
     const stopped = stopTendPlotTask(sim, 'villager-3');
     expect(stopped.ok).toBe(true);
     if (!stopped.ok) return;
@@ -208,7 +209,7 @@ describe('deterministic food-growing simulation', () => {
     expect(v3.activity).toBe('returning-to-route');
     expect(v3.activeTask).toBeNull();
     expect(v3.returnState?.taskKind).toBe('tend-plot');
-    expect(isFoodWorkCellAvailable(map, sim)).toBe(false);
+    expect(isFoodWorkCellAvailable(map, sim)).toBe(true);
 
     // Return connector length is 5 cells (4 segments * 4 ticks = 16 ticks) -> resumes own idle loop at (7, 10)
     sim = advanceVillageTicks(sim, 16);
@@ -262,6 +263,7 @@ describe('deterministic food-growing simulation', () => {
     const initial = createVillageSimulation(map, {
       ticksPerCell: 2,
       foodWorkTicksRequired: 4,
+      initialWater: 3,
     });
 
     expect(assignTendPlotTask(map, initial, 'missing-id')).toMatchObject({
@@ -310,26 +312,18 @@ describe('deterministic food-growing simulation', () => {
     expect(getVillagerById(harvested, 'villager-3')?.activity).toBe('tending-plot');
     expect(isFoodWorkCellAvailable(map, harvested)).toBe(false);
 
-    // Stopping tending enters returning-to-route; spot stays reserved while returning
+    // Stopping tending enters returning-to-route and frees the plot spot immediately
     const stopped = stopTendPlotTask(harvested, 'villager-3');
     expect(stopped.ok).toBe(true);
     if (!stopped.ok) return;
     expect(getVillagerById(stopped.state, 'villager-3')?.activity).toBe(
       'returning-to-route',
     );
-    expect(getVillagerById(stopped.state, 'villager-1')?.activity).toBe('walking-route');
-    expect(getVillagerById(stopped.state, 'villager-2')?.activity).toBe('walking-route');
-    expect(isFoodWorkCellAvailable(map, stopped.state)).toBe(false);
+    expect(isFoodWorkCellAvailable(map, stopped.state)).toBe(true);
+    const immediateNext = assignTendPlotTask(map, stopped.state, 'villager-1');
+    expect(immediateNext.ok).toBe(true);
 
-    // Second tending assignment is rejected without changing state while Villager 3 is returning
-    const rejectedReturning = assignTendPlotTask(map, stopped.state, 'villager-1');
-    expect(rejectedReturning.ok).toBe(false);
-    if (!rejectedReturning.ok) {
-      expect(rejectedReturning.reason).toBe('no-available-work-cell');
-      expect(rejectedReturning.state).toBe(stopped.state);
-    }
-
-    // Finish return connector (4 segments * 2 = 8 ticks) -> Villager 3 resumes idle route and spot reopens
+    // Finish return connector (4 segments * 2 = 8 ticks) -> Villager 3 resumes idle route
     const resumed = advanceVillageTicks(stopped.state, 8);
     expect(getVillagerById(resumed, 'villager-3')?.activity).toBe('walking-route');
     expect(isFoodWorkCellAvailable(map, resumed)).toBe(true);
@@ -378,6 +372,7 @@ describe('deterministic food-growing simulation', () => {
       foodWorkTicksRequired: 4,
       constructionWorkTicksRequired: 20,
       initialStone: 3,
+      initialWater: 3,
     });
 
     const assignedFood = assignTendPlotTask(map, initial, 'villager-3');
@@ -416,30 +411,10 @@ describe('deterministic food-growing simulation', () => {
     expect(v3Switched.returnState).toBeNull();
     expect(v3Switched.villager.currentCell).toEqual(DEFAULT_FOOD_WORK_CELL);
 
-    // Plot spot stays reserved while Villager 3 still occupies (6, 13)
-    expect(isFoodWorkCellAvailable(map, switchedToWater.state)).toBe(false);
-    expect(getOccupiedFoodWorkCells(switchedToWater.state)).toEqual([
-      DEFAULT_FOOD_WORK_CELL,
-    ]);
-    const rejectedImmediate = assignTendPlotTask(
-      map,
-      switchedToWater.state,
-      'villager-1',
-    );
-    expect(rejectedImmediate.ok).toBe(false);
-    if (!rejectedImmediate.ok) {
-      expect(rejectedImmediate.reason).toBe('no-available-work-cell');
-      expect(rejectedImmediate.state).toBe(switchedToWater.state);
-    }
-
-    // Advance 4 ticks (1 full cell) -> Villager 3 moves to (7, 13) and plot spot reopens
-    const movedClear = advanceVillageTicks(switchedToWater.state, 4);
-    expect(getVillagerById(movedClear, 'villager-3')?.villager.currentCell).toEqual({
-      col: 7,
-      row: 13,
-    });
-    expect(isFoodWorkCellAvailable(map, movedClear)).toBe(true);
-    const v1Tending = assignTendPlotTask(map, movedClear, 'villager-1');
+    // Plot spot is freed immediately when switching off (6, 13)
+    expect(isFoodWorkCellAvailable(map, switchedToWater.state)).toBe(true);
+    expect(getOccupiedFoodWorkCells(switchedToWater.state)).toEqual([]);
+    const v1Tending = assignTendPlotTask(map, switchedToWater.state, 'villager-1');
     expect(v1Tending.ok).toBe(true);
     if (!v1Tending.ok) return;
     // Switching Villager 1 from tend-plot directly to stone also succeeds
@@ -477,7 +452,7 @@ describe('deterministic food-growing simulation', () => {
 
   it('matches fixed tick stepping with bounded elapsed-time accumulation', () => {
     const map = createSampleMap();
-    const defaultSim = createVillageSimulation(map);
+    const defaultSim = createVillageSimulation(map, { initialWater: 2 });
     const defaultFood = assignTendPlotTask(map, defaultSim, 'villager-3');
     expect(defaultFood.ok).toBe(true);
     if (!defaultFood.ok) return;

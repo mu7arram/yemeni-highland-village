@@ -4,12 +4,12 @@ A browser-first village-building simulation inspired by the landscapes, architec
 
 ## Project status
 
-The technical foundation is complete and first-playable milestone planning is next. No gameplay is available yet, and planned features must not be described as implemented.
+The first playable village loop is implemented: an interactive `16×16` isometric highland village map with three controllable villagers, repeating water, stone, and food jobs (crops need water), `2×2` house construction, a 4-phase day cycle with daily food and water upkeep (shortages slow work until the next good dawn), synthesized Web Audio village sound, a guided 7-goal `First village chapter`, and versioned local IndexedDB saves. Planned or unapproved features are not described as implemented.
 
 ## Technology stack
 
-- TypeScript, React, Vite, and Phaser 4 (current starter shell)
-- Local-first browser saves (planned, IndexedDB once the save model exists)
+- TypeScript, React, Vite, Phaser 4, and browser Web Audio API (synthesized village sounds)
+- Local-first browser saves (versioned IndexedDB storage, separate from sound preferences)
 - GitHub for source control; Vercel is planned for Vite (`dist/`) web previews and hosting
 - Capacitor may be considered after the browser game is stable
 

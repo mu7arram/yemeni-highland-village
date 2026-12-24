@@ -266,6 +266,34 @@ export function areFirstChapterPrerequisitesCompleted(
   );
 }
 
+/**
+ * Returns true when daily drinking water and tiredness apply at the dawn
+ * starting `nextDay` (after goals 1–6 have been met on an earlier day, or once completed).
+ */
+export function isFullUpkeepActiveForDawn(
+  firstChapter: FirstChapterState,
+  nextDay: number,
+): boolean {
+  if (firstChapter.mode === 'completed') {
+    return true;
+  }
+  return (
+    firstChapter.prerequisitesMetOnDay !== null &&
+    nextDay > firstChapter.prerequisitesMetOnDay
+  );
+}
+
+/**
+ * Returns true when the upcoming dawn after `currentDay` will enforce daily
+ * water drinking and tiredness.
+ */
+export function isFullUpkeepActiveNow(
+  firstChapter: FirstChapterState,
+  currentDay: number,
+): boolean {
+  return isFullUpkeepActiveForDawn(firstChapter, currentDay + 1);
+}
+
 /** Returns true when every step in the guided first chapter is satisfied. */
 export function areAllFirstChapterStepsCompleted(
   source: FirstChapterEvaluationSource,

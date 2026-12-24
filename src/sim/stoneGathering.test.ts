@@ -29,6 +29,7 @@ import {
   getTaskProgress,
   getVillagerById,
   isStoneWorkCellAvailable,
+  stopVillagerTask,
 } from './waterGathering';
 
 describe('deterministic stone-gathering simulation', () => {
@@ -154,22 +155,39 @@ describe('deterministic stone-gathering simulation', () => {
     );
     expect(sim.resources.stone).toBe(0);
 
-    // Tick 10: completes gathering -> +1 stone, water untouched, starts returning while stone spot stays reserved
+    // Tick 10: completes round 1 -> +1 stone, water untouched, repeats gathering at 0%
     sim = advanceVillageTick(sim);
     v2 = getVillagerById(sim, 'villager-2')!;
     expect(sim.resources.stone).toBe(1);
     expect(sim.resources.water).toBe(0);
     expect(sim.completedStoneTasks).toBe(1);
     expect(sim.completedWaterTasks).toBe(0);
-    expect(v2.activity).toBe('returning-to-route');
-    expect(v2.activeTask).toBeNull();
-    expect(v2.returnState?.taskKind).toBe('gather-stone');
+    expect(v2.activity).toBe('gathering-stone');
+    expect(getGatherStoneProgress(v2.activeTask)).toBe(0);
     expect(getOccupiedStoneWorkCells(sim)).toEqual([DEFAULT_STONE_WORK_CELL]);
     expect(isStoneWorkCellAvailable(map, sim)).toBe(false);
 
-    // Return connector length is 10 cells (9 segments * 4 ticks = 36 ticks) -> resumes own idle loop at (8, 5) and reopens spot
+    // One order repeats until 3 stone without another click
+    sim = advanceVillageTicks(sim, 20);
+    expect(sim.resources.stone).toBe(3);
+    expect(sim.completedStoneTasks).toBe(3);
+    expect(getVillagerById(sim, 'villager-2')?.activity).toBe('gathering-stone');
+
+    // Stopping stone gathering transitions smoothly to returning-to-route and frees the spot immediately
+    const stopped2 = stopVillagerTask(sim, 'villager-2');
+    expect(stopped2.ok).toBe(true);
+    if (!stopped2.ok) return;
+    sim = stopped2.state;
+    v2 = getVillagerById(sim, 'villager-2')!;
+    expect(v2.activity).toBe('returning-to-route');
+    expect(v2.activeTask).toBeNull();
+    expect(v2.returnState?.taskKind).toBe('gather-stone');
+    expect(getOccupiedStoneWorkCells(sim)).toEqual([]);
+    expect(isStoneWorkCellAvailable(map, sim)).toBe(true);
+
+    // Return connector length is 10 cells (9 segments * 4 ticks = 36 ticks) -> resumes own idle loop at (8, 5)
     sim = advanceVillageTicks(sim, 36);
-    base = advanceVillageTicks(baseline, 44 + 10 + 36);
+    base = advanceVillageTicks(baseline, 44 + 30 + 36);
     v2 = getVillagerById(sim, 'villager-2')!;
     expect(v2.activity).toBe('walking-route');
     expect(v2.returnState).toBeNull();
@@ -181,7 +199,7 @@ describe('deterministic stone-gathering simulation', () => {
     expect(v2.villager.facing).toBe('east');
     expect(v2.villager.tickCount).toBe(getVillagerById(base, 'villager-2')!.villager.tickCount);
 
-    // Villager 1 and Villager 3 can also complete stone tasks and return to their own idle loops
+    // Villager 1 and Villager 3 can also gather stone and return cleanly when stopped
     for (const [id, resumeCell] of [
       ['villager-1', { col: 5, row: 5 }],
       ['villager-3', { col: 7, row: 8 }],
@@ -189,7 +207,16 @@ describe('deterministic stone-gathering simulation', () => {
       const assignedOther = assignGatherStoneTask(map, sim, id);
       expect(assignedOther.ok).toBe(true);
       if (!assignedOther.ok) return;
-      const done = advanceVillageTicks(assignedOther.state, 200);
+      let runner = assignedOther.state;
+      const targetStone = runner.resources.stone + 1;
+      for (let i = 0; i < 120 && runner.resources.stone < targetStone; i += 1) {
+        runner = advanceVillageTick(runner);
+      }
+      expect(runner.resources.stone).toBe(targetStone);
+      const stoppedOther = stopVillagerTask(runner, id);
+      expect(stoppedOther.ok).toBe(true);
+      if (!stoppedOther.ok) return;
+      const done = advanceVillageTicks(stoppedOther.state, 100);
       const villagerAfter = getVillagerById(done, id)!;
       expect(villagerAfter.activity).toBe('walking-route');
       expect(villagerAfter.villager.route).toEqual(
@@ -202,7 +229,7 @@ describe('deterministic stone-gathering simulation', () => {
       ).toBe(true);
       sim = done;
     }
-    expect(sim.resources.stone).toBe(3);
+    expect(sim.resources.stone).toBe(5);
   });
 
   it('enforces single-capacity without queuing while moving or gathering and handles missing/blocked sources', () => {
@@ -221,19 +248,19 @@ describe('deterministic stone-gathering simulation', () => {
     expect(first.ok).toBe(true);
     if (!first.ok) return;
 
-    // Already-active villager cannot take a second stone or water task
+    // Already-active villager cannot take a duplicate stone task, but CAN switch directly to water
     const sameStone = assignGatherStoneTask(map, first.state, 'villager-2');
     expect(sameStone.ok).toBe(false);
     if (!sameStone.ok) {
       expect(sameStone.reason).toBe('task-already-active');
       expect(sameStone.state).toBe(first.state);
     }
-    const sameWater = assignGatherWaterTask(map, first.state, 'villager-2');
-    expect(sameWater.ok).toBe(false);
-    if (!sameWater.ok) {
-      expect(sameWater.reason).toBe('task-already-active');
-      expect(sameWater.message).toMatch(/gathering stone/i);
-    }
+    const switchToWater = assignGatherWaterTask(map, first.state, 'villager-2');
+    expect(switchToWater.ok).toBe(true);
+    expect(getVillagerById(switchToWater.state, 'villager-2')?.activity).toBe(
+      'moving-to-well',
+    );
+    expect(isStoneWorkCellAvailable(map, switchToWater.state)).toBe(true);
 
     // Second villager is rejected cleanly with no queuing while first is moving-to-stone
     const rejectedMoving = assignGatherStoneTask(map, first.state, 'villager-1');
@@ -254,24 +281,25 @@ describe('deterministic stone-gathering simulation', () => {
       expect(rejectedGathering.state).toBe(gathering);
     }
 
-    // Complete gathering (4 ticks) -> enters returning-to-route; spot stays reserved while returning
+    // Complete round 1 (4 ticks) -> keeps gathering stone and spot stays reserved while active
     const completed = advanceVillageTicks(gathering, 4);
     expect(completed.resources.stone).toBe(1);
-    expect(getVillagerById(completed, 'villager-2')?.activity).toBe('returning-to-route');
-    expect(getVillagerById(completed, 'villager-1')?.activity).toBe('walking-route');
-    expect(getVillagerById(completed, 'villager-3')?.activity).toBe('walking-route');
+    expect(getVillagerById(completed, 'villager-2')?.activity).toBe('gathering-stone');
     expect(isStoneWorkCellAvailable(map, completed)).toBe(false);
 
-    // Second stone assignment is rejected without changing state while Villager 2 is returning
-    const rejectedReturning = assignGatherStoneTask(map, completed, 'villager-1');
-    expect(rejectedReturning.ok).toBe(false);
-    if (!rejectedReturning.ok) {
-      expect(rejectedReturning.reason).toBe('no-available-work-cell');
-      expect(rejectedReturning.state).toBe(completed);
-    }
+    // Stopping stone frees the stone spot immediately even while Villager 2 is returning
+    const stopped2 = stopVillagerTask(completed, 'villager-2');
+    expect(stopped2.ok).toBe(true);
+    if (!stopped2.ok) return;
+    expect(getVillagerById(stopped2.state, 'villager-2')?.activity).toBe(
+      'returning-to-route',
+    );
+    expect(isStoneWorkCellAvailable(map, stopped2.state)).toBe(true);
+    const immediateTakeover = assignGatherStoneTask(map, stopped2.state, 'villager-1');
+    expect(immediateTakeover.ok).toBe(true);
 
-    // Finish return connector (9 segments * 2 = 18 ticks) -> Villager 2 resumes idle route and spot reopens
-    const resumed = advanceVillageTicks(completed, 18);
+    // Finish return connector (9 segments * 2 = 18 ticks) -> Villager 2 resumes idle route
+    const resumed = advanceVillageTicks(stopped2.state, 18);
     expect(getVillagerById(resumed, 'villager-2')?.activity).toBe('walking-route');
     expect(isStoneWorkCellAvailable(map, resumed)).toBe(true);
 
@@ -338,8 +366,11 @@ describe('deterministic stone-gathering simulation', () => {
     expect(onSimultaneous.completedWaterTasks).toBe(1);
     expect(onSimultaneous.completedStoneTasks).toBe(1);
 
-    // Mid-return cross-task turn: Villager 2 is returning from stone; step 1 tick then reassign to water
-    const midReturn = advanceVillageTick(onSimultaneous);
+    // Stop stone gathering to verify mid-return cross-task turn
+    const stoppedStone = stopVillagerTask(onSimultaneous, 'villager-2');
+    expect(stoppedStone.ok).toBe(true);
+    if (!stoppedStone.ok) return;
+    const midReturn = advanceVillageTick(stoppedStone.state);
     const v2Mid = getVillagerById(midReturn, 'villager-2')!;
     expect(v2Mid.activity).toBe('returning-to-route');
     const switchedToWater = assignGatherWaterTask(map, midReturn, 'villager-2');
@@ -376,7 +407,7 @@ describe('deterministic stone-gathering simulation', () => {
     expect(stepped).toEqual(advanceVillageTicks(defaultStone.state, totalTicks));
   });
 
-  it('keeps the stone work position reserved when a villager switches to water before leaving the stone cell', () => {
+  it('frees the stone work position immediately when a villager switches to water before leaving the stone cell', () => {
     const map = createSampleMap();
     const initial = createVillageSimulation(map, {
       ticksPerCell: 4,
@@ -388,11 +419,11 @@ describe('deterministic stone-gathering simulation', () => {
     expect(assignedStone.ok).toBe(true);
     if (!assignedStone.ok) return;
 
-    // 11 segments * 4 ticks = 44 travel ticks + 4 gathering ticks = 48 ticks -> completes at (14, 2)
+    // 11 segments * 4 ticks = 44 travel ticks + 4 gathering ticks = 48 ticks -> +1 stone at (14, 2)
     const completed = advanceVillageTicks(assignedStone.state, 48);
     const v2Completed = getVillagerById(completed, 'villager-2')!;
     expect(completed.resources.stone).toBe(1);
-    expect(v2Completed.activity).toBe('returning-to-route');
+    expect(v2Completed.activity).toBe('gathering-stone');
     expect(v2Completed.villager.currentCell).toEqual(DEFAULT_STONE_WORK_CELL);
 
     // Immediately reassign Villager 2 to water while still standing on (14, 2)
@@ -405,45 +436,14 @@ describe('deterministic stone-gathering simulation', () => {
     expect(v2Switched.returnState).toBeNull();
     expect(v2Switched.villager.currentCell).toEqual(DEFAULT_STONE_WORK_CELL);
 
-    // Stone spot stays reserved while Villager 2 still occupies (14, 2)
-    expect(isStoneWorkCellAvailable(map, switchedToWater.state)).toBe(false);
-    expect(getOccupiedStoneWorkCells(switchedToWater.state)).toEqual([
-      DEFAULT_STONE_WORK_CELL,
-    ]);
-    const rejectedImmediate = assignGatherStoneTask(
+    // Stone spot is freed immediately upon switching
+    expect(isStoneWorkCellAvailable(map, switchedToWater.state)).toBe(true);
+    expect(getOccupiedStoneWorkCells(switchedToWater.state)).toEqual([]);
+    const acceptedImmediate = assignGatherStoneTask(
       map,
       switchedToWater.state,
       'villager-1',
     );
-    expect(rejectedImmediate.ok).toBe(false);
-    if (!rejectedImmediate.ok) {
-      expect(rejectedImmediate.reason).toBe('no-available-work-cell');
-      expect(rejectedImmediate.state).toBe(switchedToWater.state);
-    }
-
-    // After 1 tick (position (14, 2.25)), Villager 2 is still on (14, 2) so stone remains reserved
-    const oneTickLater = advanceVillageTick(switchedToWater.state);
-    expect(getVillagerById(oneTickLater, 'villager-2')?.villager.currentCell).toEqual(
-      DEFAULT_STONE_WORK_CELL,
-    );
-    expect(isStoneWorkCellAvailable(map, oneTickLater)).toBe(false);
-    const rejectedStillOnCell = assignGatherStoneTask(map, oneTickLater, 'villager-1');
-    expect(rejectedStillOnCell.ok).toBe(false);
-    if (!rejectedStillOnCell.ok) {
-      expect(rejectedStillOnCell.reason).toBe('no-available-work-cell');
-      expect(rejectedStillOnCell.state).toBe(oneTickLater);
-    }
-
-    // Advance 3 more ticks (1 full cell = 4 ticks total) -> Villager 2 is clear at (14, 3) and spot reopens
-    const movedClear = advanceVillageTicks(oneTickLater, 3);
-    expect(getVillagerById(movedClear, 'villager-2')?.villager.currentCell).toEqual({
-      col: 14,
-      row: 3,
-    });
-    expect(isStoneWorkCellAvailable(map, movedClear)).toBe(true);
-    expect(getOccupiedStoneWorkCells(movedClear)).toEqual([]);
-
-    const acceptedAfterClear = assignGatherStoneTask(map, movedClear, 'villager-1');
-    expect(acceptedAfterClear.ok).toBe(true);
+    expect(acceptedImmediate.ok).toBe(true);
   });
 });

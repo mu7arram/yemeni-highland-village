@@ -19,6 +19,7 @@ import {
   recordFirstChapterVillagerSelection,
   skipFirstChapter,
   stopTendPlotTask,
+  stopVillagerTask,
   type VillageSimulationState,
 } from './waterGathering';
 import {
@@ -28,6 +29,43 @@ import {
   summarizeVillageSave,
   validateAndHydrateVillageSave,
 } from './villageSave';
+
+function stripWorkSubTick<T extends { readonly workSubTick?: 0 | 1 }>(
+  villagers: readonly T[],
+): Omit<T, 'workSubTick'>[] {
+  return villagers.map(({ workSubTick: _sub, ...rest }) => {
+    void _sub;
+    return rest;
+  });
+}
+
+function toLegacyDayCycle(dayCycle: {
+  readonly day: number;
+  readonly tickInDay: number;
+  readonly ticksPerDay: number;
+  readonly lastUpkeep: {
+    readonly day: number;
+    readonly required: number;
+    readonly consumed: number;
+    readonly shortage: number;
+    readonly remainingFood: number;
+  } | null;
+}): Record<string, unknown> {
+  return {
+    day: dayCycle.day,
+    tickInDay: dayCycle.tickInDay,
+    ticksPerDay: dayCycle.ticksPerDay,
+    lastUpkeep: dayCycle.lastUpkeep
+      ? {
+          day: dayCycle.lastUpkeep.day,
+          required: dayCycle.lastUpkeep.required,
+          consumed: dayCycle.lastUpkeep.consumed,
+          shortage: dayCycle.lastUpkeep.shortage,
+          remainingFood: dayCycle.lastUpkeep.remainingFood,
+        }
+      : null,
+  };
+}
 
 describe('villageSave schema serialization, validation, and hydration', () => {
   it('round-trips resources, villagers, active tasks, unfinished site progress, and completed structures deterministically', () => {
@@ -87,14 +125,13 @@ describe('villageSave schema serialization, validation, and hydration', () => {
 
     let safety = 0;
     while (
-      (state.villagers.find((v) => v.id === 'villager-1')?.activity !== 'constructing' ||
-        state.villagers.find((v) => v.id === 'villager-3')?.activity !==
-          'returning-to-route') &&
+      state.villagers.find((v) => v.id === 'villager-1')?.activity !== 'constructing' &&
       safety < 120
     ) {
       state = advanceVillageTicks(state, 1);
       safety += 1;
     }
+    state = stopVillagerTask(state, 'villager-3').state;
 
     // Now assign villager-2 to gather water and advance until villager-2 is gathering-water
     const assignWater = assignGatherWaterTask(map, state, 'villager-2');
@@ -147,6 +184,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       food: state.resources.food,
       day: state.dayCycle.day,
       dayPhase: state.dayCycle.phase,
+      isTired: false,
       chapterMode: state.firstChapter.mode,
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
@@ -316,8 +354,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       { label: 'null root', payload: null, expectedCode: 'invalid-root' },
       { label: 'array root', payload: [], expectedCode: 'invalid-root' },
       {
-        label: 'unsupported version 6',
-        payload: { ...validSave, schemaVersion: 6 },
+        label: 'unsupported version 7',
+        payload: { ...validSave, schemaVersion: 7 },
         expectedCode: 'unsupported-version',
       },
       {
@@ -551,6 +589,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       ticksPerCell: 2,
       foodWorkTicksRequired: 10,
       initialFood: 4,
+      initialWater: 5,
     };
 
     let state = createVillageSimulation(map, options);
@@ -686,7 +725,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       completedBuildings: v3Payload.completedBuildings,
       nextBuildingNumber: v3Payload.nextBuildingNumber,
       placedBuildings: v3Payload.placedBuildings,
-      villagers: v3Payload.villagers,
+      villagers: stripWorkSubTick(v3Payload.villagers),
     };
 
     const migrated = validateAndHydrateVillageSave(map, legacyV1Payload, options);
@@ -694,7 +733,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!migrated.ok) return;
 
     expect(migrated.migratedFromVersion).toBe(1);
-    expect(migrated.save.schemaVersion).toBe(5);
+    expect(migrated.save.schemaVersion).toBe(6);
     expect(migrated.state.firstChapter.mode).toBe('active');
     expect(migrated.state.firstChapter.villagerSelected).toBe(true);
     expect(migrated.state.resources).toEqual({
@@ -891,7 +930,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       completedBuildings: serializedV1Source.completedBuildings,
       nextBuildingNumber: serializedV1Source.nextBuildingNumber,
       placedBuildings: serializedV1Source.placedBuildings,
-      villagers: serializedV1Source.villagers,
+      villagers: stripWorkSubTick(serializedV1Source.villagers),
     };
 
     const migrated = validateAndHydrateVillageSave(map, v1Payload, options);
@@ -950,16 +989,16 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       evaluateBuildingPlacement(map, v2Reloaded.state, { col: 10, row: 12 }).reasons,
     ).toContain('occupied-prop');
 
-    // Finish active tasks, tend the relocated plot mid-way, save v2, reload, and harvest +2 food
+    // Finish active tasks, switch villager-3 to tend the relocated plot mid-way, save, reload, and harvest +2 food
     let progressed = advanceVillageTicks(v2Reloaded.state, 100);
-    expect(getVillagerById(progressed, 'villager-3')?.activity).toBe('walking-route');
+    expect(getVillagerById(progressed, 'villager-3')?.activity).toBe('gathering-stone');
     expect(progressed.completedBuildings).toBe(2);
 
     const assignedFood = assignTendPlotTask(map, progressed, 'villager-3');
     expect(assignedFood.ok).toBe(true);
     if (!assignedFood.ok) return;
     progressed = assignedFood.state;
-    for (let i = 0; i < 40; i += 1) {
+    for (let i = 0; i < 120; i += 1) {
       progressed = advanceVillageTicks(progressed, 1);
       const v3 = getVillagerById(progressed, 'villager-3')!;
       if (
@@ -1049,7 +1088,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       completedBuildings: 3,
       nextBuildingNumber: placementState.nextBuildingNumber,
       placedBuildings: v2Base.placedBuildings,
-      villagers: v2Base.villagers,
+      villagers: stripWorkSubTick(v2Base.villagers),
     };
 
     const migrated = validateAndHydrateVillageSave(map, packedV1, options);
@@ -1068,7 +1107,11 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!roundTrip.ok) return;
     expect(roundTrip.state).toEqual(migrated.state);
 
-    const assigned = assignTendPlotTask(map, roundTrip.state, 'villager-2');
+    const assigned = assignTendPlotTask(
+      map,
+      { ...roundTrip.state, resources: { ...roundTrip.state.resources, water: 5 } },
+      'villager-2',
+    );
     expect(assigned.ok).toBe(true);
     if (!assigned.ok) return;
     const finished = advanceVillageTicks(assigned.state, 60);
@@ -1295,7 +1338,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       nextBuildingNumber: v2Save.nextBuildingNumber,
       foodPlot: { cell: { col: 15, row: 2 }, workCell: { col: 15, row: 3 } },
       placedBuildings: [],
-      villagers: v2Save.villagers,
+      villagers: stripWorkSubTick(v2Save.villagers),
     };
     expect(validateAndHydrateVillageSave(map, v1WithFoodPlot)).toMatchObject({
       ok: false,
@@ -1344,7 +1387,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     };
 
     // Advance into Day 2 Evening (upkeep met: 5 - 3 = 2)
-    let state = createVillageSimulation(map, options);
+    let state = createVillageSimulation(map, { ...options, initialWater: 10 });
     state = assignTendPlotTask(map, state, 'villager-3').state;
     state = advanceVillageTicks(state, 31); // Day 2, tickInDay = 11 (evening)
     expect(state.dayCycle.day).toBe(2);
@@ -1355,6 +1398,10 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       consumed: 3,
       shortage: 0,
       remainingFood: state.dayCycle.lastUpkeep!.remainingFood,
+      waterRequired: 0,
+      waterConsumed: 0,
+      waterShortage: 0,
+      remainingWater: state.dayCycle.lastUpkeep!.remainingWater,
     });
 
     const v3Saved = JSON.parse(
@@ -1381,6 +1428,10 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       consumed: 1,
       shortage: 2,
       remainingFood: 0,
+      waterRequired: 0,
+      waterConsumed: 0,
+      waterShortage: 0,
+      remainingWater: 0,
     });
     const shortageHydrated = validateAndHydrateVillageSave(
       map,
@@ -1425,13 +1476,13 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       completedBuildings: v3Template.completedBuildings,
       nextBuildingNumber: v3Template.nextBuildingNumber,
       placedBuildings: v3Template.placedBuildings,
-      villagers: v3Template.villagers,
+      villagers: stripWorkSubTick(v3Template.villagers),
     };
     const migratedV2 = validateAndHydrateVillageSave(map, legacyV2Payload, options);
     expect(migratedV2.ok).toBe(true);
     if (!migratedV2.ok) return;
     expect(migratedV2.migratedFromVersion).toBe(2);
-    expect(migratedV2.save.schemaVersion).toBe(5);
+    expect(migratedV2.save.schemaVersion).toBe(6);
     expect(migratedV2.state.resources).toEqual(v3Template.resources);
     expect(migratedV2.state.completedFoodTasks).toBe(v3Template.completedFoodTasks);
     expect(migratedV2.state.villagers).toEqual(state.villagers);
@@ -1441,6 +1492,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       ticksPerDay: options.ticksPerDay,
       phase: 'morning',
       foodPerVillagerPerDay: 1,
+      waterPerVillagerPerDay: 1,
+      isTired: false,
       lastUpkeep: null,
     });
 
@@ -1601,6 +1654,10 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       consumed: 6,
       shortage: 0,
       remainingFood: 2,
+      waterRequired: 0,
+      waterConsumed: 0,
+      waterShortage: 0,
+      remainingWater: 0,
     });
     const customRateSaved = JSON.parse(
       JSON.stringify(serializeVillageSimulation(map, customRateDay2)),
@@ -1761,10 +1818,12 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       prerequisitesMetOnDay: 2,
     });
 
-    // 4. Schema v4 -> v5 migrations (completed stays completed; uncompleted with goals 1-6 met uses current day)
+    // 4. Schema v4/v5 -> v6 migrations
     const legacyV4Completed = {
       ...completedV5,
       schemaVersion: 4,
+      dayCycle: toLegacyDayCycle(completedV5.dayCycle),
+      villagers: stripWorkSubTick(completedV5.villagers),
       firstChapter: {
         mode: 'completed',
         villagerSelected: true,
@@ -1779,7 +1838,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV4Completed.ok).toBe(true);
     if (!migratedV4Completed.ok) return;
     expect(migratedV4Completed.migratedFromVersion).toBe(4);
-    expect(migratedV4Completed.save.schemaVersion).toBe(5);
+    expect(migratedV4Completed.save.schemaVersion).toBe(6);
+    expect(migratedV4Completed.state.dayCycle.isTired).toBe(false);
     expect(migratedV4Completed.state.firstChapter).toEqual({
       mode: 'completed',
       villagerSelected: true,
@@ -1790,6 +1850,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     const legacyV4Goal7 = {
       ...goal7V5,
       schemaVersion: 4,
+      dayCycle: toLegacyDayCycle(goal7V5.dayCycle),
+      villagers: stripWorkSubTick(goal7V5.villagers),
       firstChapter: {
         mode: 'active',
         villagerSelected: true,
@@ -1800,7 +1862,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV4Goal7.ok).toBe(true);
     if (!migratedV4Goal7.ok) return;
     expect(migratedV4Goal7.migratedFromVersion).toBe(4);
-    expect(migratedV4Goal7.save.schemaVersion).toBe(5);
+    expect(migratedV4Goal7.save.schemaVersion).toBe(6);
     expect(migratedV4Goal7.state.firstChapter).toEqual({
       mode: 'active',
       villagerSelected: true,
@@ -1808,10 +1870,12 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       prerequisitesMetOnDay: 2,
     });
 
-    // 4b. Schema v3 -> v5 migrations (shortage day uses current day; clean day stays completed)
+    // 4b. Schema v3 -> v6 migrations (shortage day uses current day; clean day stays completed)
     const legacyV3Shortage: Record<string, unknown> = {
       ...completedV5,
       schemaVersion: 3,
+      dayCycle: toLegacyDayCycle(completedV5.dayCycle),
+      villagers: stripWorkSubTick(completedV5.villagers),
     };
     delete legacyV3Shortage.firstChapter;
     const migratedV3Shortage = validateAndHydrateVillageSave(
@@ -1822,7 +1886,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV3Shortage.ok).toBe(true);
     if (!migratedV3Shortage.ok) return;
     expect(migratedV3Shortage.migratedFromVersion).toBe(3);
-    expect(migratedV3Shortage.save.schemaVersion).toBe(5);
+    expect(migratedV3Shortage.save.schemaVersion).toBe(6);
     expect(migratedV3Shortage.state.firstChapter).toEqual({
       mode: 'active',
       villagerSelected: true,
@@ -1831,7 +1895,11 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     });
 
     // Mature Day 2 clean-upkeep v3 save migrates directly to completed
-    let cleanDay2 = createVillageSimulation(map, { ...options, initialStone: 3 });
+    let cleanDay2 = createVillageSimulation(map, {
+      ...options,
+      initialStone: 3,
+      initialWater: 10,
+    });
     cleanDay2 = assignGatherWaterTask(map, cleanDay2, 'villager-1').state;
     cleanDay2 = placeVillageBuildingAt(map, cleanDay2, { col: 10, row: 8 }).state;
     cleanDay2 = assignConstructBuildingTask(
@@ -1844,9 +1912,12 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     for (let i = 0; i < 140; i += 1) {
       cleanDay2 = advanceVillageTicks(cleanDay2, 1);
     }
+    const serializedClean = serializeVillageSimulation(map, cleanDay2);
     const v3CleanPayload: Record<string, unknown> = {
-      ...serializeVillageSimulation(map, cleanDay2),
+      ...serializedClean,
       schemaVersion: 3,
+      dayCycle: toLegacyDayCycle(serializedClean.dayCycle),
+      villagers: stripWorkSubTick(serializedClean.villagers),
     };
     delete v3CleanPayload.firstChapter;
     const migratedV3Clean = validateAndHydrateVillageSave(
@@ -1942,7 +2013,18 @@ describe('villageSave schema serialization, validation, and hydration', () => {
             day: 2,
             tickInDay: 0,
             ticksPerDay: options.ticksPerDay,
-            lastUpkeep: { day: 2, required: 3, consumed: 3, shortage: 0, remainingFood: 0 },
+            isTired: false,
+            lastUpkeep: {
+              day: 2,
+              required: 3,
+              consumed: 3,
+              shortage: 0,
+              remainingFood: 0,
+              waterRequired: 0,
+              waterConsumed: 0,
+              waterShortage: 0,
+              remainingWater: 0,
+            },
           },
           firstChapter: {
             mode: 'completed',
@@ -2084,6 +2166,179 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       if (!res.ok) {
         expect(res.code, bad.label).toBe('invalid-chapter');
       }
+    }
+  });
+
+  it('round-trips v6 tired + workSubTick + waiting-for-water states, migrates v5 140-tick tend round cleanly, and rejects invalid v6 fields', () => {
+    const map = createSampleMap();
+
+    // 1. Tired + workSubTick: 1 + waiting-for-water round-trip (authentic Day 3 short dawn after completed Day 2)
+    let tiredSim = createVillageSimulation(map, {
+      ticksPerCell: 2,
+      workTicksRequired: 20,
+      foodWorkTicksRequired: 20,
+      constructionWorkTicksRequired: 4,
+      ticksPerDay: 200,
+      initialWater: 10,
+      initialFood: 10,
+    });
+    tiredSim = assignGatherWaterTask(map, tiredSim, 'villager-1').state;
+    tiredSim = placeVillageBuildingAt(
+      map,
+      { ...tiredSim, resources: { ...tiredSim.resources, stone: 3 } },
+      { col: 10, row: 8 },
+    ).state;
+    tiredSim = assignConstructBuildingTask(
+      map,
+      tiredSim,
+      'villager-2',
+      'placeholder-building-1',
+    ).state;
+    tiredSim = assignTendPlotTask(map, tiredSim, 'villager-3').state;
+    for (let i = 0; i < 200; i += 1) {
+      tiredSim = advanceVillageTicks(tiredSim, 1);
+    }
+    expect(tiredSim.dayCycle.day).toBe(2);
+    expect(tiredSim.firstChapter.mode).toBe('completed');
+    expect(tiredSim.dayCycle.isTired).toBe(false);
+
+    // Stop tasks, drain stock, and cross Day 2 -> Day 3 dawn -> authentically tired
+    tiredSim = stopVillagerTask(tiredSim, 'villager-1').state;
+    tiredSim = stopVillagerTask(tiredSim, 'villager-3').state;
+    tiredSim = { ...tiredSim, resources: { ...tiredSim.resources, water: 0, food: 0 } };
+    tiredSim = advanceVillageTicks(tiredSim, 200);
+    expect(tiredSim.dayCycle.day).toBe(3);
+    expect(tiredSim.dayCycle.isTired).toBe(true);
+
+    tiredSim = assignGatherStoneTask(map, tiredSim, 'villager-2').state;
+    tiredSim = assignTendPlotTask(map, tiredSim, 'villager-3').state;
+    // Advance until villager-2 is gathering-stone with workSubTick === 1 and villager-3 is waiting-for-water
+    let guard = 0;
+    while (
+      (getVillagerById(tiredSim, 'villager-2')?.workSubTick !== 1 ||
+        getVillagerById(tiredSim, 'villager-3')?.activity !== 'waiting-for-water') &&
+      guard < 80
+    ) {
+      tiredSim = advanceVillageTicks(tiredSim, 1);
+      guard += 1;
+    }
+    expect(getVillagerById(tiredSim, 'villager-2')?.workSubTick).toBe(1);
+    expect(getVillagerById(tiredSim, 'villager-3')?.activity).toBe('waiting-for-water');
+
+    const tiredV6 = JSON.parse(
+      JSON.stringify(serializeVillageSimulation(map, tiredSim, '2026-12-24T06:00:00.000Z')),
+    ) as Record<string, unknown>;
+    const hydratedTired = validateAndHydrateVillageSave(map, tiredV6, {
+      ticksPerCell: 2,
+      workTicksRequired: 20,
+      foodWorkTicksRequired: 20,
+      constructionWorkTicksRequired: 4,
+      ticksPerDay: 200,
+    });
+    expect(hydratedTired.ok).toBe(true);
+    if (!hydratedTired.ok) return;
+    expect(hydratedTired.state).toEqual(tiredSim);
+    expect(summarizeVillageSave(hydratedTired.save).isTired).toBe(true);
+    expect(advanceVillageTicks(hydratedTired.state, 30)).toEqual(
+      advanceVillageTicks(tiredSim, 30),
+    );
+
+    // 2. Older v5 save with in-progress 140-tick tend round finishes at 140, then next round uses 300
+    let legacyTend = createVillageSimulation(map, {
+      ticksPerCell: 2,
+      foodWorkTicksRequired: 140,
+      initialWater: 2,
+    });
+    legacyTend = assignTendPlotTask(map, legacyTend, 'villager-3').state;
+    legacyTend = advanceVillageTicks(legacyTend, 10 + 135);
+    const v6Base = serializeVillageSimulation(map, legacyTend, '2026-12-24T06:05:00.000Z');
+    const v5Save: Record<string, unknown> = {
+      ...v6Base,
+      schemaVersion: 5,
+      dayCycle: toLegacyDayCycle(v6Base.dayCycle),
+      villagers: stripWorkSubTick(v6Base.villagers),
+    };
+    const migratedV5 = validateAndHydrateVillageSave(map, v5Save);
+    expect(migratedV5.ok).toBe(true);
+    if (!migratedV5.ok) return;
+    expect(migratedV5.migratedFromVersion).toBe(5);
+    expect(migratedV5.state.dayCycle.isTired).toBe(false);
+    // Remaining 5 ticks complete the old 140-tick round
+    const afterOldRound = advanceVillageTicks(migratedV5.state, 5);
+    expect(afterOldRound.completedFoodTasks).toBe(1);
+    // Next round automatically uses the new 300-tick default duration
+    const nextRoundTask = getVillagerById(afterOldRound, 'villager-3')?.activeTask;
+    expect(nextRoundTask?.kind).toBe('tend-plot');
+    if (nextRoundTask?.kind === 'tend-plot') {
+      expect(nextRoundTask.workTicksRequired).toBe(300);
+    }
+
+    // 3. Reject invalid v6 fields
+    const day1Save = serializeVillageSimulation(map, createVillageSimulation(map));
+    const invalidV6Cases: Array<{ readonly label: string; readonly payload: unknown }> = [
+      {
+        label: 'non-boolean isTired',
+        payload: { ...tiredV6, dayCycle: { ...(tiredV6.dayCycle as object), isTired: 'yes' } },
+      },
+      {
+        label: 'isTired true on Day 1',
+        payload: { ...day1Save, dayCycle: { ...day1Save.dayCycle, isTired: true } },
+      },
+      {
+        label: 'isTired false when water upkeep had shortage',
+        payload: { ...tiredV6, dayCycle: { ...(tiredV6.dayCycle as object), isTired: false } },
+      },
+      {
+        label: 'workSubTick: 1 when not tired',
+        payload: {
+          ...day1Save,
+          villagers: day1Save.villagers.map((v, i) =>
+            i === 0 ? { ...v, workSubTick: 1 } : v,
+          ),
+        },
+      },
+      {
+        label: 'invalid workSubTick: 2',
+        payload: {
+          ...day1Save,
+          villagers: day1Save.villagers.map((v, i) =>
+            i === 0 ? { ...v, workSubTick: 2 } : v,
+          ),
+        },
+      },
+      {
+        label: 'waiting-for-water with workTicksElapsed > 0',
+        payload: {
+          ...tiredV6,
+          villagers: (tiredV6.villagers as Array<Record<string, unknown>>).map((v) =>
+            v.id === 'villager-3'
+              ? {
+                  ...v,
+                  activeTask: { ...(v.activeTask as object), workTicksElapsed: 3 },
+                }
+              : v,
+          ),
+        },
+      },
+      {
+        label: 'mismatched waterConsumed + waterShortage',
+        payload: {
+          ...tiredV6,
+          dayCycle: {
+            ...(tiredV6.dayCycle as object),
+            lastUpkeep: {
+              ...((tiredV6.dayCycle as Record<string, unknown>).lastUpkeep as object),
+              waterConsumed: 1,
+              waterShortage: 1,
+            },
+          },
+        },
+      },
+    ];
+
+    for (const bad of invalidV6Cases) {
+      const res = validateAndHydrateVillageSave(map, bad.payload);
+      expect(res.ok, bad.label).toBe(false);
     }
   });
 });

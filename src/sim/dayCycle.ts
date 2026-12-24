@@ -1,5 +1,5 @@
 /**
- * Pure, deterministic day cycle and daily food upkeep rules.
+ * Pure, deterministic day cycle and daily food/water upkeep rules.
  * Kept independent of React components and Phaser display objects.
  */
 
@@ -9,8 +9,14 @@ export const DEFAULT_TICKS_PER_DAY = 1200;
 /** Minimum ticks per day ensuring each of the 4 phases spans at least one tick. */
 export const MIN_TICKS_PER_DAY = 4;
 
-/** Named, deterministic daily food upkeep rule: 1 shared food consumed per villager at each day boundary. */
+/** Named, deterministic daily food upkeep rule: 1 shared food consumed per villager at each dawn. */
 export const DAILY_FOOD_PER_VILLAGER = 1;
+
+/** Named, deterministic daily water upkeep rule: 1 shared water consumed per villager at each dawn once active. */
+export const DAILY_WATER_PER_VILLAGER = 1;
+
+/** Work duration multiplier applied while villagers are tired after a short dawn. */
+export const TIRED_WORK_DURATION_MULTIPLIER = 2;
 
 export type DayPhase = 'morning' | 'midday' | 'evening' | 'night';
 
@@ -28,6 +34,10 @@ export interface DailyFoodUpkeepReport {
   readonly consumed: number;
   readonly shortage: number;
   readonly remainingFood: number;
+  readonly waterRequired: number;
+  readonly waterConsumed: number;
+  readonly waterShortage: number;
+  readonly remainingWater: number;
 }
 
 export interface DayCycleState {
@@ -36,17 +46,21 @@ export interface DayCycleState {
   readonly ticksPerDay: number;
   readonly phase: DayPhase;
   readonly foodPerVillagerPerDay: number;
+  readonly waterPerVillagerPerDay: number;
+  readonly isTired: boolean;
   readonly lastUpkeep: DailyFoodUpkeepReport | null;
 }
 
 export interface CreateDayCycleOptions {
   readonly ticksPerDay?: number;
   readonly foodPerVillagerPerDay?: number;
+  readonly waterPerVillagerPerDay?: number;
 }
 
 export interface DayCycleTickResult {
   readonly dayCycle: DayCycleState;
   readonly remainingFood: number;
+  readonly remainingWater: number;
   readonly crossedDayBoundary: boolean;
 }
 
@@ -104,19 +118,45 @@ export function getDailyFoodRequirement(
   return villagerCount * foodPerVillagerPerDay;
 }
 
+/** Computes total daily water required across all villagers for one day boundary. */
+export function getDailyWaterRequirement(
+  villagerCount: number,
+  waterPerVillagerPerDay = DAILY_WATER_PER_VILLAGER,
+): number {
+  if (!Number.isInteger(villagerCount) || villagerCount < 0) {
+    throw new Error(
+      `villagerCount must be a non-negative integer, got ${villagerCount}.`,
+    );
+  }
+  if (!Number.isInteger(waterPerVillagerPerDay) || waterPerVillagerPerDay < 0) {
+    throw new Error(
+      `waterPerVillagerPerDay must be a non-negative integer, got ${waterPerVillagerPerDay}.`,
+    );
+  }
+  return villagerCount * waterPerVillagerPerDay;
+}
+
 /**
- * Settles shared village food upkeep at a day boundary without letting food go negative.
- * Shortage is reported explicitly without health, death, or morale penalties.
+ * Settles shared village food (and optionally water) upkeep at a day boundary
+ * without letting stocks go negative. Shortage causes tiredness until the next good dawn.
  */
 export function settleDailyFoodUpkeep(
   availableFood: number,
   villagerCount: number,
   nextDay: number,
   foodPerVillagerPerDay = DAILY_FOOD_PER_VILLAGER,
+  availableWater = 0,
+  waterPerVillagerPerDay = DAILY_WATER_PER_VILLAGER,
+  fullUpkeepActive = false,
 ): DailyFoodUpkeepReport {
   if (!Number.isInteger(availableFood) || availableFood < 0) {
     throw new Error(
       `availableFood must be a non-negative integer, got ${availableFood}.`,
+    );
+  }
+  if (!Number.isInteger(availableWater) || availableWater < 0) {
+    throw new Error(
+      `availableWater must be a non-negative integer, got ${availableWater}.`,
     );
   }
   if (!Number.isInteger(nextDay) || nextDay < 2) {
@@ -128,12 +168,23 @@ export function settleDailyFoodUpkeep(
   const shortage = required - consumed;
   const remainingFood = availableFood - consumed;
 
+  const waterRequired = fullUpkeepActive
+    ? getDailyWaterRequirement(villagerCount, waterPerVillagerPerDay)
+    : 0;
+  const waterConsumed = fullUpkeepActive ? Math.min(availableWater, waterRequired) : 0;
+  const waterShortage = waterRequired - waterConsumed;
+  const remainingWater = availableWater - waterConsumed;
+
   return {
     day: nextDay,
     required,
     consumed,
     shortage,
     remainingFood,
+    waterRequired,
+    waterConsumed,
+    waterShortage,
+    remainingWater,
   };
 }
 
@@ -144,6 +195,8 @@ export function createInitialDayCycleState(
   const ticksPerDay = options.ticksPerDay ?? DEFAULT_TICKS_PER_DAY;
   const foodPerVillagerPerDay =
     options.foodPerVillagerPerDay ?? DAILY_FOOD_PER_VILLAGER;
+  const waterPerVillagerPerDay =
+    options.waterPerVillagerPerDay ?? DAILY_WATER_PER_VILLAGER;
 
   if (!Number.isInteger(ticksPerDay) || ticksPerDay < MIN_TICKS_PER_DAY) {
     throw new Error(
@@ -155,6 +208,11 @@ export function createInitialDayCycleState(
       `foodPerVillagerPerDay must be a non-negative integer, got ${foodPerVillagerPerDay}.`,
     );
   }
+  if (!Number.isInteger(waterPerVillagerPerDay) || waterPerVillagerPerDay < 0) {
+    throw new Error(
+      `waterPerVillagerPerDay must be a non-negative integer, got ${waterPerVillagerPerDay}.`,
+    );
+  }
 
   return {
     day: 1,
@@ -162,18 +220,22 @@ export function createInitialDayCycleState(
     ticksPerDay,
     phase: 'morning',
     foodPerVillagerPerDay,
+    waterPerVillagerPerDay,
+    isTired: false,
     lastUpkeep: null,
   };
 }
 
 /**
- * Advances the day cycle by one fixed simulation tick and settles daily food upkeep
+ * Advances the day cycle by one fixed simulation tick and settles daily upkeep
  * exactly once when crossing a day boundary.
  */
 export function advanceDayCycleTick(
   dayCycle: DayCycleState,
   availableFood: number,
   villagerCount: number,
+  availableWater = 0,
+  fullUpkeepActive = false,
 ): DayCycleTickResult {
   const nextTick = dayCycle.tickInDay + 1;
 
@@ -185,6 +247,7 @@ export function advanceDayCycleTick(
         phase: getDayPhaseForTick(nextTick, dayCycle.ticksPerDay),
       },
       remainingFood: availableFood,
+      remainingWater: availableWater,
       crossedDayBoundary: false,
     };
   }
@@ -195,7 +258,12 @@ export function advanceDayCycleTick(
     villagerCount,
     nextDay,
     dayCycle.foodPerVillagerPerDay,
+    availableWater,
+    dayCycle.waterPerVillagerPerDay,
+    fullUpkeepActive,
   );
+  const isTired =
+    fullUpkeepActive && (report.shortage > 0 || report.waterShortage > 0);
 
   return {
     dayCycle: {
@@ -203,9 +271,11 @@ export function advanceDayCycleTick(
       day: nextDay,
       tickInDay: 0,
       phase: 'morning',
+      isTired,
       lastUpkeep: report,
     },
     remainingFood: report.remainingFood,
+    remainingWater: report.remainingWater,
     crossedDayBoundary: true,
   };
 }

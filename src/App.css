@@ -160,8 +160,49 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
   color: #5b330d;
 }
 
+.resource-days {
+  color: #455048;
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
 .resource-alert {
   font-weight: 800;
+}
+
+.dawn-warning-banner {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border: 1.5px solid #8c5a2b;
+  border-inline-start-width: 4px;
+  border-radius: 0.45rem;
+  background: #f7ecda;
+  color: #5b330d;
+  font-size: 0.82rem;
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.dawn-warning-overlay {
+  position: absolute;
+  inset-block-end: 0.5rem;
+  inset-inline: 0.5rem;
+  z-index: 2;
+  margin: 0;
+  padding: 0.42rem 0.65rem;
+  max-inline-size: calc(100% - 1rem);
+  border: 1.5px solid #8c5a2b;
+  border-inline-start-width: 4px;
+  border-radius: 0.45rem;
+  background: #f7ecda;
+  color: #5b330d;
+  font-size: 0.8rem;
+  font-weight: 700;
+  line-height: 1.35;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgb(38 58 49 / 14%);
+  overflow-wrap: break-word;
 }
 
 .day-counter {
@@ -220,6 +261,60 @@ h2 { margin: 0; font-family: Georgia, "Times New Roman", serif; font-size: clamp
 }
 
 .game-fallback { display: grid; min-block-size: 220px; margin: 0; padding: 1.5rem; place-items: center; color: #263a31; text-align: center; }
+
+.sound-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.9rem;
+  margin-block-start: 0.6rem;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid #cfc4b0;
+  border-radius: 0.65rem;
+  background: #f5f0e4;
+}
+
+.sound-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.35rem;
+  min-inline-size: 7.25rem;
+}
+
+.sound-toggle-on {
+  border-width: 1.5px;
+  border-color: #263a31;
+  background: #e6ede7;
+}
+
+.sound-volume-label {
+  display: inline-flex;
+  flex: 1 1 11rem;
+  align-items: center;
+  gap: 0.55rem;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  color: #263a31;
+  font-size: 0.82rem;
+  font-weight: 600;
+}
+
+.sound-volume-slider {
+  flex: 1 1 6rem;
+  min-inline-size: 4rem;
+  accent-color: #2c6e63;
+  cursor: pointer;
+}
+
+.sound-volume-readout {
+  min-inline-size: 2.6rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
 
 .map-hud {
   display: grid;

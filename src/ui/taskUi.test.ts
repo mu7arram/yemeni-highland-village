@@ -51,6 +51,9 @@ vi.mock('phaser', () => {
     setDepth(): this {
       return this;
     }
+    setVisible(): this {
+      return this;
+    }
     clear(): this {
       return this;
     }
@@ -190,6 +193,7 @@ function createSceneController(
     assignGatherStoneTask: (villagerId) => scene.assignGatherStoneTask(villagerId),
     assignTendPlotTask: (villagerId) => scene.assignTendPlotTask(villagerId),
     stopTendPlotTask: (villagerId) => scene.stopTendPlotTask(villagerId),
+    stopWorkingTask: (villagerId) => scene.stopWorkingTask(villagerId),
     assignConstructBuildingTask: (villagerId, buildingId) =>
       scene.assignConstructBuildingTask(villagerId, buildingId),
     enterPlacementMode: (origin) => scene.enterPlacementMode(origin),
@@ -244,7 +248,7 @@ describe('villager stone and water task UI integration', () => {
     expect(formatShortActivity(v2Moving)).toBe('To boulder');
     expect(formatActivityLabel(v2Moving)).toMatch(/Col 14, Row 2/);
     expect(deriveVillagerTaskHint(movingSnap, v2Moving)).toMatch(
-      /active stone-gathering task/i,
+      /gathering stone \(repeating/i,
     );
 
     // Select Villager 1 while stone spot is occupied -> hint and T rejection stay clear
@@ -280,7 +284,7 @@ describe('villager stone and water task UI integration', () => {
     expect(formatShortActivity(v2Mid)).toMatch(/^Stone \d+%$/);
     expect(formatActivityLabel(v2Mid)).toMatch(/Gathering stone at boulder/);
 
-    // Finish stone gathering -> announces Stone gathered! and count 1
+    // Finish stone gathering -> announces Stone gathered! and continues gathering
     for (
       let tick = 0;
       tick < Math.ceil(DEFAULT_STONE_GATHER_TICKS / 2);
@@ -292,28 +296,19 @@ describe('villager stone and water task UI integration', () => {
     expect(completedSnap.stoneCount).toBe(1);
     expect(completedSnap.availableStoneWorkPositions).toBe(0);
     expect(describeTaskTransition(startGatherSnap, completedSnap)).toMatch(
-      /Stone gathered! Stone count is now 1/i,
+      /stone count is now 1/i,
     );
 
-    // While Villager 2 is returning, hint and T shortcut still report the stone spot occupied
-    controller.selectVillager('villager-1');
-    const v1WhileReturning = latest().villagers.find((v) => v.id === 'villager-1')!;
-    expect(deriveVillagerTaskHint(latest(), v1WhileReturning)).toMatch(
-      /limestone boulder work position is currently occupied/i,
-    );
-    const rejectedReturning = handleTaskKeyboardCommand('t', false, controller);
-    expect(rejectedReturning.handled).toBe(true);
-    expect(rejectedReturning.announcement).toMatch(/occupied/i);
-
-    // Finish Villager 2's return route -> stone spot reopens and T assignment succeeds
-    for (let tick = 0; tick < 9 * DEFAULT_TICKS_PER_CELL; tick += 1) {
-      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
-    }
+    // Stopping Villager 2 via Stop working frees the stone spot immediately
+    controller.selectVillager('villager-2');
+    const stopStone = controller.stopWorkingTask();
+    expect(stopStone.ok).toBe(true);
     const reopenedSnap = latest();
     expect(reopenedSnap.availableStoneWorkPositions).toBe(1);
-    const acceptedAfterReturn = handleTaskKeyboardCommand('t', false, controller);
-    expect(acceptedAfterReturn.handled).toBe(true);
-    expect(acceptedAfterReturn.announcement).toMatch(/limestone boulder/i);
+    controller.selectVillager('villager-1');
+    const acceptedAfterStop = handleTaskKeyboardCommand('t', false, controller);
+    expect(acceptedAfterStop.handled).toBe(true);
+    expect(acceptedAfterStop.announcement).toMatch(/limestone boulder/i);
   });
 
   it('handles C shortcut for construction, switching announcements, single-builder rejection, and completion', () => {
@@ -443,6 +438,7 @@ describe('villager stone and water task UI integration', () => {
     const snapshots: MapSnapshot[] = [];
     const { scene, controller } = createSceneController(snapshots, {
       initialStone: 3,
+      initialWater: 5,
       constructionWorkTicksRequired: 20,
     });
     const latest = () => snapshots[snapshots.length - 1];
@@ -472,7 +468,7 @@ describe('villager stone and water task UI integration', () => {
     expect(formatShortActivity(v3Moving)).toBe('To plot');
     expect(formatActivityLabel(v3Moving)).toMatch(/Col 6, Row 13/);
     expect(deriveVillagerTaskHint(movingSnap, v3Moving)).toMatch(
-      /active growing-plot tending task/i,
+      /tending the growing plot \(repeating/i,
     );
 
     // Selecting Villager 1 while plot spot is occupied -> hint and F rejection stay clear

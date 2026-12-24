@@ -70,10 +70,17 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(validVm.canRetryCheck).toBe(false);
 
     // Schema v1 saves migrate cleanly during storage inspection with Food initialized to 0, Day 1 (Morning), and Guide: Active
+    const legacyVillagers = validRecord.villagers.map(
+      ({ workSubTick: _sub, ...rest }) => {
+        void _sub;
+        return rest;
+      },
+    );
     const legacyV1Record = {
       ...validRecord,
       schemaVersion: 1,
       resources: { water: 4, stone: 1 },
+      villagers: legacyVillagers,
     };
     delete (legacyV1Record as { completedFoodTasks?: unknown }).completedFoodTasks;
     delete (legacyV1Record as { dayCycle?: unknown }).dayCycle;
@@ -100,6 +107,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
       ...validRecord,
       schemaVersion: 2,
       resources: { water: 2, stone: 3, food: 5 },
+      villagers: legacyVillagers,
     };
     delete (legacyV2Record as { dayCycle?: unknown }).dayCycle;
     delete (legacyV2Record as { firstChapter?: unknown }).firstChapter;
@@ -116,10 +124,18 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     expect(migratedV2State.summary?.chapterMode).toBe('active');
 
     // Schema v3 saves migrate cleanly during storage inspection preserving dayCycle and deriving chapterMode
+    const legacyDayCycle = {
+      day: validRecord.dayCycle.day,
+      tickInDay: validRecord.dayCycle.tickInDay,
+      ticksPerDay: validRecord.dayCycle.ticksPerDay,
+      lastUpkeep: null,
+    };
     const legacyV3Record = {
       ...validRecord,
       schemaVersion: 3,
       resources: { water: 2, stone: 3, food: 5 },
+      dayCycle: legacyDayCycle,
+      villagers: legacyVillagers,
     };
     delete (legacyV3Record as { firstChapter?: unknown }).firstChapter;
     const v3Store: VillageSaveStore = {
@@ -136,6 +152,8 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     const legacyV4Record = {
       ...validRecord,
       schemaVersion: 4,
+      dayCycle: legacyDayCycle,
+      villagers: legacyVillagers,
       firstChapter: {
         mode: 'skipped' as const,
         villagerSelected: true,
@@ -149,7 +167,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     };
     const migratedV4State = await inspectStoredVillageSave(v4Store, map);
     expect(migratedV4State.availability).toBe('available');
-    expect(migratedV4State.summary?.schemaVersion).toBe(5);
+    expect(migratedV4State.summary?.schemaVersion).toBe(6);
     expect(migratedV4State.summary?.chapterMode).toBe('skipped');
 
     const invalidStore: VillageSaveStore = {

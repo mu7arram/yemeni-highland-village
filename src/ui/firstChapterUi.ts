@@ -40,6 +40,7 @@ export interface FirstChapterUiViewModel {
   readonly calloutTone: 'none' | 'in-progress' | 'blocked' | 'failure';
   readonly calloutIcon: '▸' | '!' | '✕' | '';
   readonly calloutText: string | null;
+  readonly isShortageCallout: boolean;
   readonly summaryText: string;
   readonly steps: readonly FirstChapterStepViewModel[];
 }
@@ -86,17 +87,17 @@ function getStepInstruction(
     case 'select-villager':
       return 'Click any villager on the map, choose a card in the Villagers roster, or focus the map and press V or 1–3.';
     case 'gather-water':
-      return 'With a villager selected, select Gather water or press G while the map is focused to draw 1 water at the village well.';
+      return 'With a villager selected, select Gather water or press G while the map is focused. Gathering repeats until you stop or switch jobs.';
     case 'gather-stone':
-      return 'Select a villager and choose Gather stone (or press T on the focused map) until you have 3 stone from the upper boulder.';
+      return 'Select a villager and choose Gather stone (or press T on the focused map). One order repeats until you have 3 stone or switch jobs.';
     case 'harvest-food':
-      return `Select a villager and choose Tend plot (or press F on the focused map) to harvest food (+${snapshot.foodHarvestYield} food per cycle).`;
+      return `Select a villager and choose Tend plot (or press F on the focused map) to harvest food (+${snapshot.foodHarvestYield} food per cycle; uses 1 water each round).`;
     case 'place-building':
       return `Choose Place structure (2×2) or press B on the focused map, move to a valid open site (arrow keys or pointer), and press Enter or Confirm placement (${snapshot.buildingStoneCost} stone).`;
     case 'complete-building':
-      return 'Select a villager and choose Build site (C on the focused map) or Assign builder on the site card to finish construction.';
+      return 'Select any villager and choose Build site (C on the focused map) or Assign builder on the site card to finish construction.';
     case 'daily-food-cycle':
-      return `Keep at least ${snapshot.dailyFoodRequired} shared food (${snapshot.foodPerVillagerPerDay} per villager) stocked when Day ${snapshot.day} ends so Day ${snapshot.day + 1} upkeep settles without a shortage (press F to tend food if needed).`;
+      return `Keep ${snapshot.dailyFoodRequired} food stocked when Day ${snapshot.day} ends (F). Crops need water and the village drinks ${snapshot.dailyWaterRequired}/day (G).`;
   }
 }
 
@@ -135,6 +136,7 @@ function deriveActiveCallout(
   readonly tone: 'none' | 'in-progress' | 'blocked' | 'failure';
   readonly icon: '▸' | '!' | '✕' | '';
   readonly text: string | null;
+  readonly isShortageCallout: boolean;
 } {
   // 1. Explicit failure states
   if (
@@ -147,6 +149,7 @@ function deriveActiveCallout(
       tone: 'failure',
       icon: '✕',
       text: `Day ${lu.day} upkeep fell short by ${lu.shortage} food (needed ${lu.required}, consumed ${lu.consumed}). Assign Tend plot (F) to stock at least ${snapshot.dailyFoodRequired} food before Day ${snapshot.day + 1}.`,
+      isShortageCallout: true,
     };
   }
 
@@ -155,6 +158,7 @@ function deriveActiveCallout(
       tone: 'failure',
       icon: '✕',
       text: `Action failed: ${recentFailure.message}`,
+      isShortageCallout: false,
     };
   }
 
@@ -168,6 +172,7 @@ function deriveActiveCallout(
         tone: 'blocked',
         icon: '!',
         text: 'Blocked: Both village well work spots are currently occupied. Wait for a spot to open before assigning Gather water.',
+        isShortageCallout: false,
       };
     }
   }
@@ -181,11 +186,23 @@ function deriveActiveCallout(
         tone: 'blocked',
         icon: '!',
         text: 'Blocked: The upper limestone boulder work spot is currently occupied. Wait for it to clear before assigning Gather stone.',
+        isShortageCallout: false,
       };
     }
   }
 
   if (activeStepId === 'harvest-food') {
+    const waitingWorker = snapshot.villagers.find(
+      (v) => v.activity === 'waiting-for-water',
+    );
+    if (waitingWorker) {
+      return {
+        tone: 'blocked',
+        icon: '!',
+        text: `Waiting for water: ${waitingWorker.label} is ready at the plot. Select another villager and press Gather water (G) to start growing.`,
+        isShortageCallout: false,
+      };
+    }
     const hasPlotWorker = snapshot.villagers.some(
       (v) => v.activeTaskKind === 'tend-plot',
     );
@@ -194,6 +211,7 @@ function deriveActiveCallout(
         tone: 'blocked',
         icon: '!',
         text: 'Blocked: The growing-plot work spot is currently occupied. Wait for it to clear before assigning Tend plot.',
+        isShortageCallout: false,
       };
     }
   }
@@ -208,6 +226,7 @@ function deriveActiveCallout(
         tone: 'blocked',
         icon: '!',
         text: `Placement blocked: ${snapshot.placementPreview.message}`,
+        isShortageCallout: false,
       };
     }
     if (snapshot.stoneCount < snapshot.buildingStoneCost) {
@@ -215,38 +234,35 @@ function deriveActiveCallout(
         tone: 'blocked',
         icon: '!',
         text: `Blocked: Placing a 2×2 site needs ${snapshot.buildingStoneCost} stone (${snapshot.stoneCount} / ${snapshot.buildingStoneCost} available). Gather stone (T) first.`,
-      };
-    }
-  }
-
-  if (activeStepId === 'complete-building') {
-    const hasBuilder = snapshot.constructionSites.some(
-      (site) => site.status === 'under-construction' && site.assignedBuilderId !== null,
-    );
-    const allBusyNonSwitchable =
-      snapshot.villagers.length > 0 &&
-      snapshot.villagers.every(
-        (v) =>
-          v.activeTaskKind === 'gather-water' || v.activeTaskKind === 'gather-stone',
-      );
-    if (snapshot.unfinishedSiteCount > 0 && !hasBuilder && allBusyNonSwitchable) {
-      return {
-        tone: 'blocked',
-        icon: '!',
-        text: 'Blocked: All villagers are currently gathering water or stone. Wait for a villager to finish returning before assigning Build site (C).',
+        isShortageCallout: false,
       };
     }
   }
 
   if (activeStepId === 'daily-food-cycle') {
+    const waitingWorker = snapshot.villagers.find(
+      (v) => v.activity === 'waiting-for-water',
+    );
+    if (waitingWorker) {
+      return {
+        tone: 'blocked',
+        icon: '!',
+        text: `Waiting for water: ${waitingWorker.label} is ready at the plot. Select another villager and press Gather water (G) to start growing.`,
+        isShortageCallout: false,
+      };
+    }
     const hasPlotWorker = snapshot.villagers.some(
-      (v) => v.activity === 'moving-to-plot' || v.activity === 'tending-plot',
+      (v) =>
+        v.activity === 'moving-to-plot' ||
+        v.activity === 'tending-plot' ||
+        v.activity === 'waiting-for-water',
     );
     if (snapshot.foodCount < snapshot.dailyFoodRequired && !hasPlotWorker) {
       return {
         tone: 'blocked',
         icon: '!',
         text: `At risk of shortfall: Food is ${snapshot.foodCount} / ${snapshot.dailyFoodRequired} with nobody tending the plot. Assign Tend plot (F) before Day ${snapshot.day} ends.`,
+        isShortageCallout: true,
       };
     }
   }
@@ -265,6 +281,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: ${worker.label} is ${detail}.`,
+        isShortageCallout: false,
       };
     }
   }
@@ -282,6 +299,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: ${worker.label} is ${detail} (${snapshot.stoneCount} / ${snapshot.buildingStoneCost} stone stocked).`,
+        isShortageCallout: false,
       };
     }
   }
@@ -299,6 +317,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: ${worker.label} is ${detail}.`,
+        isShortageCallout: false,
       };
     }
   }
@@ -310,6 +329,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: Valid 2×2 site previewed at Col ${col}, Row ${row}. Press Enter or choose Confirm placement to place it.`,
+        isShortageCallout: false,
       };
     }
   }
@@ -328,6 +348,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: ${activeSite.assignedBuilderLabel} is ${detail} at ${activeSite.label}.`,
+        isShortageCallout: false,
       };
     }
   }
@@ -339,6 +360,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `Ready for Day ${snapshot.day + 1} upkeep (${snapshot.foodCount} / ${snapshot.dailyFoodRequired} food stocked · ${dayPercent}% through Day ${snapshot.day}).`,
+        isShortageCallout: false,
       };
     }
     const tender = snapshot.villagers.find(
@@ -349,6 +371,7 @@ function deriveActiveCallout(
         tone: 'in-progress',
         icon: '▸',
         text: `In progress: ${tender.label} is tending the growing plot toward ${snapshot.dailyFoodRequired} shared food (${snapshot.foodCount} / ${snapshot.dailyFoodRequired} stocked).`,
+        isShortageCallout: false,
       };
     }
   }
@@ -357,6 +380,7 @@ function deriveActiveCallout(
     tone: 'none',
     icon: '',
     text: null,
+    isShortageCallout: false,
   };
 }
 
@@ -404,6 +428,7 @@ export function deriveFirstChapterUiState(
       calloutTone: 'none',
       calloutIcon: '',
       calloutText: null,
+      isShortageCallout: false,
       summaryText: `First village chapter completed${daySuffix} (${chapter.completedCount} / ${chapter.totalCount} goals). Continue freely in sandbox play — gather resources, tend the growing plot, place and build 2×2 structures, and save locally at any time.`,
       steps,
     };
@@ -423,6 +448,7 @@ export function deriveFirstChapterUiState(
       calloutTone: 'none',
       calloutIcon: '',
       calloutText: null,
+      isShortageCallout: false,
       summaryText: `Guided onboarding skipped (${chapter.completedCount} / ${chapter.totalCount} goals met so far). All village actions and sandbox play are open; choose Resume guide to return to the checklist.`,
       steps,
     };
@@ -432,7 +458,12 @@ export function deriveFirstChapterUiState(
     steps.find((step) => step.id === chapter.activeStepId) ?? steps[0] ?? null;
   const callout = activeStep
     ? deriveActiveCallout(activeStep.id, snapshot, recentFailure)
-    : { tone: 'none' as const, icon: '' as const, text: null };
+    : {
+        tone: 'none' as const,
+        icon: '' as const,
+        text: null,
+        isShortageCallout: false,
+      };
 
   const stepNumber = activeStep?.stepNumber ?? chapter.totalCount;
   let headerBadgeTone: FirstChapterUiViewModel['headerBadgeTone'] = 'walkable';
@@ -462,6 +493,7 @@ export function deriveFirstChapterUiState(
     calloutTone: callout.tone,
     calloutIcon: callout.icon,
     calloutText: callout.text,
+    isShortageCallout: callout.isShortageCallout,
     summaryText: `${chapter.completedCount} of ${chapter.totalCount} onboarding goals complete.`,
     steps,
   };
@@ -526,20 +558,6 @@ export function describeFirstChapterTransition(
     return {
       tone: 'in-progress',
       message: 'Guided chapter resumed.',
-    };
-  }
-
-  if (
-    nextChapter.mode === 'active' &&
-    nextChapter.activeStepId === 'daily-food-cycle' &&
-    next.day > prev.day &&
-    next.lastDailyUpkeep !== null &&
-    next.lastDailyUpkeep.shortage > 0
-  ) {
-    const lu = next.lastDailyUpkeep;
-    return {
-      tone: 'failure',
-      message: `Day ${lu.day} upkeep fell short by ${lu.shortage} food, so the daily food cycle goal is still active. Assign Tend plot (F) to stock at least ${next.dailyFoodRequired} food before Day ${next.day + 1}.`,
     };
   }
 
