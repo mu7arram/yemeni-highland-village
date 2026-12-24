@@ -4,6 +4,7 @@ import {
   RAIN_CISTERN_KIND,
   evaluateBuildingPlacement,
 } from './buildingPlacement';
+import { collectReachableFromFootpath } from './pathfinding';
 import {
   FAMILY_SIZE,
   MAX_ARRIVING_FAMILIES,
@@ -266,7 +267,7 @@ describe('Part 2: houses bring families', () => {
             label: 'Highland House (2×2)',
             footprint: shutInFootprint,
             anchor: { col: 13, row: 15 },
-            blocksMovement: true,
+            blocksMovement: true as const,
             visualHeight: 40,
             status: 'completed',
             stoneCost: 3,
@@ -282,7 +283,7 @@ describe('Part 2: houses bring families', () => {
             label: 'Highland House (2×2)',
             footprint: { col: 12, row: 12, cols: 2, rows: 2 },
             anchor: { col: 13, row: 13 },
-            blocksMovement: true,
+            blocksMovement: true as const,
             visualHeight: 40,
             status: 'completed',
             stoneCost: 3,
@@ -298,7 +299,7 @@ describe('Part 2: houses bring families', () => {
             label: 'Highland House (2×2)',
             footprint: { col: 10, row: 14, cols: 2, rows: 2 },
             anchor: { col: 11, row: 15 },
-            blocksMovement: true,
+            blocksMovement: true as const,
             visualHeight: 40,
             status: 'completed',
             stoneCost: 3,
@@ -314,7 +315,7 @@ describe('Part 2: houses bring families', () => {
             label: 'Highland House (2×2)',
             footprint: { col: 14, row: 14, cols: 2, rows: 2 },
             anchor: { col: 15, row: 15 },
-            blocksMovement: true,
+            blocksMovement: true as const,
             visualHeight: 40,
             status: 'completed',
             stoneCost: 3,
@@ -331,11 +332,147 @@ describe('Part 2: houses bring families', () => {
     };
 
     const homes = resolveFamilyHomeCells(map, stateWithWalls, shutInFootprint, 2);
+    expect(homes).not.toBeNull();
+    if (!homes) return;
     expect(homes).toHaveLength(2);
     expect(homes[0]).not.toEqual(homes[1]);
-    for (const home of homes) {
-      expect(home.col >= 0 && home.col < 16 && home.row >= 0 && home.row < 16).toBe(true);
+
+    const blockedKeys = new Set<string>();
+    for (const b of stateWithWalls.buildingPlacement.placedBuildings) {
+      for (let dc = 0; dc < b.footprint.cols; dc += 1) {
+        for (let dr = 0; dr < b.footprint.rows; dr += 1) {
+          blockedKeys.add(`${b.footprint.col + dc},${b.footprint.row + dr}`);
+        }
+      }
     }
+    const reachableKeys = collectReachableFromFootpath(map, {
+      blockedCellKeys: blockedKeys,
+    });
+    const reservedKeys = new Set<string>(blockedKeys);
+    reservedKeys.add(`${stateWithWalls.wellCell.col},${stateWithWalls.wellCell.row}`);
+    for (const c of stateWithWalls.wellWorkCells) reservedKeys.add(`${c.col},${c.row}`);
+    reservedKeys.add(`${stateWithWalls.stoneWorkCell.col},${stateWithWalls.stoneWorkCell.row}`);
+    reservedKeys.add(`${stateWithWalls.foodWorkCell.col},${stateWithWalls.foodWorkCell.row}`);
+    for (const entry of stateWithWalls.villagers) {
+      for (const c of entry.villager.route) {
+        reservedKeys.add(`${c.col},${c.row}`);
+      }
+    }
+
+    for (const home of homes) {
+      const key = `${home.col},${home.row}`;
+      expect(home.col >= 0 && home.col < 16 && home.row >= 0 && home.row < 16).toBe(true);
+      expect(reachableKeys.has(key)).toBe(true);
+      expect(reservedKeys.has(key)).toBe(false);
+    }
+  });
+
+  function createCrowdedStateWithFewerThanTwoFreeCells(base: VillageSimulationState) {
+    const map = createSampleMap();
+    const occupied = new Set<string>();
+    const reserved = new Set<string>();
+    reserved.add(`${base.wellCell.col},${base.wellCell.row}`);
+    for (const c of base.wellWorkCells) reserved.add(`${c.col},${c.row}`);
+    reserved.add(`${base.stoneWorkCell.col},${base.stoneWorkCell.row}`);
+    reserved.add(`${base.foodWorkCell.col},${base.foodWorkCell.row}`);
+    for (const v of base.villagers) {
+      if (v.homeCell) reserved.add(`${v.homeCell.col},${v.homeCell.row}`);
+      else for (const c of v.villager.route) reserved.add(`${c.col},${c.row}`);
+    }
+    for (const b of base.buildingPlacement.placedBuildings) {
+      for (let dc = 0; dc < b.footprint.cols; dc += 1) {
+        for (let dr = 0; dr < b.footprint.rows; dr += 1) {
+          occupied.add(`${b.footprint.col + dc},${b.footprint.row + dr}`);
+        }
+      }
+    }
+
+    // Add synthetic 1x1 blockers over every walkable unreserved cell except at most 1
+    const freeCells = map.cells.filter((cell) => {
+      const key = `${cell.col},${cell.row}`;
+      return cell.walkable && !occupied.has(key) && !reserved.has(key);
+    });
+    const cellsToBlock = freeCells.slice(1);
+    const blockers = cellsToBlock.map((cell, idx) => ({
+      id: `blocker-${idx + 1}`,
+      kind: 'placeholder-structure' as const,
+      label: 'Blocker',
+      footprint: { col: cell.col, row: cell.row, cols: 1, rows: 1 },
+      anchor: { col: cell.col, row: cell.row },
+      blocksMovement: true as const,
+      visualHeight: 16,
+      status: 'completed' as const,
+      stoneCost: 0,
+      workCell: { col: cell.col, row: cell.row },
+      workTargetCell: { col: cell.col, row: cell.row },
+      workTicksCompleted: 1,
+      workTicksRequired: 1,
+      completedSequence: base.buildingPlacement.nextCompletedSequence + idx,
+    }));
+
+    return {
+      map,
+      crowded: {
+        ...base,
+        buildingPlacement: {
+          ...base.buildingPlacement,
+          placedBuildings: [...base.buildingPlacement.placedBuildings, ...blockers],
+          nextCompletedSequence:
+            base.buildingPlacement.nextCompletedSequence + blockers.length,
+        },
+      },
+    };
+  }
+
+  it('returns null from resolveFamilyHomeCells when fewer than two free cells exist', () => {
+    const base = createReadyForFamiliesVillage({ initialFood: 20, initialWater: 20 });
+    const { map, crowded } = createCrowdedStateWithFewerThanTwoFreeCells(base);
+    const house = crowded.buildingPlacement.placedBuildings.find(
+      (b) => b.id === 'placeholder-building-1',
+    )!;
+    expect(resolveFamilyHomeCells(map, crowded, house.footprint, 2)).toBeNull();
+  });
+
+  it('skips family arrival on dawn without enough free cells, then welcomes the waiting family once cells open', () => {
+    const base = createReadyForFamiliesVillage({ initialFood: 20, initialWater: 20 });
+    const { map, crowded } = createCrowdedStateWithFewerThanTwoFreeCells(base);
+
+    // Dawn with fewer than 2 free cells: day advances, food/water consumed, nobody arrives
+    let sim = advanceVillageTicks(crowded, 1, map);
+    expect(sim.dayCycle.day).toBe(2);
+    expect(sim.resources.food).toBe(17);
+    expect(sim.resources.water).toBe(17);
+    expect(sim.villagers).toHaveLength(3);
+    expect(sim.arrivedFamilies).toHaveLength(0);
+    expect(sim.dayCycle.lastUpkeep?.arrivedFamilyHouseId).toBeNull();
+    expect(sim.dayCycle.lastUpkeep?.arrivedVillagerIds).toEqual([]);
+    expect(deriveFamilyArrivalStatus(sim).waitingHouseId).toBe('placeholder-building-1');
+
+    // Free the cells again and advance to the next dawn with enough food/water
+    sim = {
+      ...sim,
+      buildingPlacement: {
+        ...sim.buildingPlacement,
+        placedBuildings: sim.buildingPlacement.placedBuildings.filter(
+          (b) => !b.id.startsWith('blocker-'),
+        ),
+        nextCompletedSequence: base.buildingPlacement.nextCompletedSequence,
+      },
+    };
+    sim = advanceVillageTicks(sim, 200, map);
+    expect(sim.dayCycle.day).toBe(3);
+    expect(sim.villagers).toHaveLength(5);
+    expect(sim.arrivedFamilies).toHaveLength(1);
+    expect(sim.arrivedFamilies[0]).toEqual({
+      houseId: 'placeholder-building-1',
+      villagerIds: ['villager-4', 'villager-5'],
+      arrivedOnDay: 3,
+    });
+    expect(sim.dayCycle.lastUpkeep?.arrivedFamilyHouseId).toBe('placeholder-building-1');
+    expect(sim.dayCycle.lastUpkeep?.arrivedVillagerIds).toEqual([
+      'villager-4',
+      'villager-5',
+    ]);
   });
 
   it('requires at least current villagers daily water even with a finished cistern', () => {

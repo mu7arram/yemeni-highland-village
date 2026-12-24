@@ -1177,10 +1177,11 @@ export function getPlayerBuiltHouseCount(state: VillageSimulationState): number 
 }
 
 /**
- * Picks `count` deterministic, distinct, reachable home cells for a family moving
- * into `houseFootprint`. Prefers free cells cardinally adjacent to the house; if
- * fewer adjacent cells are free (e.g. a shut-in house from an older save), falls
- * back to the nearest distinct reachable free cells on the map.
+ * Picks `count` deterministic, distinct, reachable, unreserved home cells for a
+ * family moving into `houseFootprint`. Prefers free cells cardinally adjacent
+ * to the house; if fewer adjacent cells are free (e.g. a shut-in house from an
+ * older save), falls back to the nearest distinct reachable free cells on the
+ * map. Returns `null` if fewer than `count` such cells exist.
  */
 export function resolveFamilyHomeCells(
   map: SampleMap,
@@ -1192,7 +1193,7 @@ export function resolveFamilyHomeCells(
     readonly rows: number;
   },
   count = FAMILY_SIZE,
-): GridCell[] {
+): GridCell[] | null {
   const effectiveMap = resolveEffectiveFoodPlotMap(map, state);
   const blockedKeys = getPlacedFootprintCellKeys(
     state.buildingPlacement.placedBuildings.map((item) => item.footprint),
@@ -1223,13 +1224,13 @@ export function resolveFamilyHomeCells(
 
   const chosen: GridCell[] = [];
   const chosenKeys = new Set<string>();
-  const tryAdd = (cell: GridCell, allowReserved: boolean): boolean => {
+  const tryAdd = (cell: GridCell): boolean => {
     if (chosen.length >= count) return true;
     const key = cellKey(cell);
     if (chosenKeys.has(key)) return false;
     if (!isWalkableGridCell(effectiveMap, cell, blockedKeys)) return false;
     if (!reachableKeys.has(key)) return false;
-    if (!allowReserved && reservedKeys.has(key)) return false;
+    if (reservedKeys.has(key)) return false;
     chosen.push(cloneCell(cell));
     chosenKeys.add(key);
     return true;
@@ -1251,7 +1252,7 @@ export function resolveFamilyHomeCells(
     adjacentCandidates.push({ col: col + dc, row: row - 1 });
   }
   for (const candidate of adjacentCandidates) {
-    tryAdd(candidate, false);
+    tryAdd(candidate);
   }
 
   // 2. Fall back to nearest distinct reachable free cells by Manhattan distance to house center
@@ -1277,37 +1278,13 @@ export function resolveFamilyHomeCells(
       return a.cell.col - b.cell.col;
     });
     for (const item of fallbackCandidates) {
-      tryAdd(item.cell, false);
+      tryAdd(item.cell);
       if (chosen.length >= count) break;
     }
   }
 
-  // 3. Final resort (extremely crowded map): allow any distinct reachable cell
   if (chosen.length < count) {
-    const centerCol = col + (cols - 1) / 2;
-    const centerRow = row + (rows - 1) / 2;
-    const lastResort: Array<{ readonly cell: GridCell; readonly dist: number }> = [];
-    for (const mapCell of effectiveMap.cells) {
-      const key = cellKey(mapCell);
-      if (!reachableKeys.has(key) || chosenKeys.has(key)) continue;
-      const dist =
-        Math.abs(mapCell.col - centerCol) + Math.abs(mapCell.row - centerRow);
-      lastResort.push({ cell: { col: mapCell.col, row: mapCell.row }, dist });
-    }
-    lastResort.sort((a, b) => {
-      if (a.dist !== b.dist) return a.dist - b.dist;
-      if (a.cell.row !== b.cell.row) return a.cell.row - b.cell.row;
-      return a.cell.col - b.cell.col;
-    });
-    for (const item of lastResort) {
-      tryAdd(item.cell, true);
-      if (chosen.length >= count) break;
-    }
-  }
-
-  // 4. Absolute safety fallback if fewer than `count` reachable cells exist in total
-  while (chosen.length < count) {
-    chosen.push(cloneCell(chosen[0] ?? state.wellWorkCells[0] ?? { col: 7, row: 7 }));
+    return null;
   }
 
   return chosen;
@@ -3790,63 +3767,65 @@ export function advanceVillageTick(
         nextHouse.footprint,
         FAMILY_SIZE,
       );
-      const firstIndex = nextVillagers.length + 1;
-      const secondIndex = nextVillagers.length + 2;
-      const id1 = `villager-${firstIndex}`;
-      const id2 = `villager-${secondIndex}`;
-      const ticksPerCell =
-        nextVillagers[0]?.villager.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
+      if (homeCells !== null) {
+        const firstIndex = nextVillagers.length + 1;
+        const secondIndex = nextVillagers.length + 2;
+        const id1 = `villager-${firstIndex}`;
+        const id2 = `villager-${secondIndex}`;
+        const ticksPerCell =
+          nextVillagers[0]?.villager.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
 
-      const newcomer1: VillageVillagerState = {
-        id: id1,
-        label: `Villager ${firstIndex}`,
-        homeCell: cloneCell(homeCells[0]),
-        villager: createVillagerState(effectiveMap, {
+        const newcomer1: VillageVillagerState = {
           id: id1,
-          route: [homeCells[0]],
-          ticksPerCell,
-          allowStationary: true,
-          initialFacing: 'south',
-        }),
-        activity: 'walking-route',
-        workSubTick: 0,
-        activeTask: null,
-        returnState: null,
-      };
-      const newcomer2: VillageVillagerState = {
-        id: id2,
-        label: `Villager ${secondIndex}`,
-        homeCell: cloneCell(homeCells[1]),
-        villager: createVillagerState(effectiveMap, {
+          label: `Villager ${firstIndex}`,
+          homeCell: cloneCell(homeCells[0]),
+          villager: createVillagerState(effectiveMap, {
+            id: id1,
+            route: [homeCells[0]],
+            ticksPerCell,
+            allowStationary: true,
+            initialFacing: 'south',
+          }),
+          activity: 'walking-route',
+          workSubTick: 0,
+          activeTask: null,
+          returnState: null,
+        };
+        const newcomer2: VillageVillagerState = {
           id: id2,
-          route: [homeCells[1]],
-          ticksPerCell,
-          allowStationary: true,
-          initialFacing: 'east',
-        }),
-        activity: 'walking-route',
-        workSubTick: 0,
-        activeTask: null,
-        returnState: null,
-      };
+          label: `Villager ${secondIndex}`,
+          homeCell: cloneCell(homeCells[1]),
+          villager: createVillagerState(effectiveMap, {
+            id: id2,
+            route: [homeCells[1]],
+            ticksPerCell,
+            allowStationary: true,
+            initialFacing: 'east',
+          }),
+          activity: 'walking-route',
+          workSubTick: 0,
+          activeTask: null,
+          returnState: null,
+        };
 
-      nextVillagers = [...nextVillagers, newcomer1, newcomer2];
-      nextArrivedFamilies = [
-        ...nextArrivedFamilies,
-        {
-          houseId: nextHouse.id,
-          villagerIds: [id1, id2],
-          arrivedOnDay: nextDayCycle.day,
-        },
-      ];
-      nextDayCycle = {
-        ...nextDayCycle,
-        lastUpkeep: {
-          ...nextDayCycle.lastUpkeep,
-          arrivedFamilyHouseId: nextHouse.id,
-          arrivedVillagerIds: [id1, id2],
-        },
-      };
+        nextVillagers = [...nextVillagers, newcomer1, newcomer2];
+        nextArrivedFamilies = [
+          ...nextArrivedFamilies,
+          {
+            houseId: nextHouse.id,
+            villagerIds: [id1, id2],
+            arrivedOnDay: nextDayCycle.day,
+          },
+        ];
+        nextDayCycle = {
+          ...nextDayCycle,
+          lastUpkeep: {
+            ...nextDayCycle.lastUpkeep,
+            arrivedFamilyHouseId: nextHouse.id,
+            arrivedVillagerIds: [id1, id2],
+          },
+        };
+      }
     }
   }
 
