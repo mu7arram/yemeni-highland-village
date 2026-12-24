@@ -24,6 +24,7 @@ export interface VillagerSnapshot {
     | 'tend-plot'
     | 'construct-building'
     | null;
+  readonly isWaitingForWater: boolean;
   readonly gatheringProgress: number;
   readonly assignedWorkCell: GridCell | null;
   readonly assignedBuildingId: string | null;
@@ -111,6 +112,11 @@ export interface MapSnapshot {
   readonly ticksPerDay: number;
   readonly dailyFoodRequired: number;
   readonly foodPerVillagerPerDay: number;
+  readonly dailyWaterRequired: number;
+  readonly waterPerVillagerPerDay: number;
+  readonly isWaterUpkeepActive: boolean;
+  readonly isTired: boolean;
+  readonly isPlotWaitingForWater: boolean;
   readonly lastDailyUpkeep: DailyFoodUpkeepReport | null;
   readonly buildingStoneCost: number;
   readonly unfinishedSiteCount: number;
@@ -142,6 +148,7 @@ export interface MapController {
   assignGatherStoneTask(villagerId?: string): TaskCommandResult;
   assignTendPlotTask(villagerId?: string): TaskCommandResult;
   stopTendPlotTask(villagerId?: string): TaskCommandResult;
+  stopWorkingTask(villagerId?: string): TaskCommandResult;
   assignConstructBuildingTask(
     villagerId?: string,
     buildingId?: string,

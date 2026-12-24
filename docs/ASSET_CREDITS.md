@@ -2,6 +2,10 @@
 
 First approved runtime village art set (**Candidate Set 01**, [issue #40](https://github.com/mu7arram/yemeni-highland-village/issues/40)) integrated as display-scaled RGBA WebP exports in `public/assets/village/`. Remaining map tiles, retaining walls, well, granary, trees, and boulders use geometric placeholders.
 
+## Audio
+
+All village sound effects (`water-collected`, `stone-collected`, `harvest`, `site-placed`, `house-finished`, `dawn-good`, and `dawn-short`) and ambient sound (daytime wind and nighttime crickets) are original project code synthesized at runtime with the browser's Web Audio API (`src/audio/villageAudioEngine.ts`). No outside audio files, AI-generated audio, or third-party audio libraries are used. All rights reserved by `mu7arram` per `LICENSE` and `D-007` / `D-011`.
+
 ## Rights policy
 
 Original artwork and audio created for this project by `mu7arram` are all rights reserved and are not licensed for reuse or sale. The root `LICENSE` file records this policy. Third-party assets and AI-generated outputs retain their own provider terms and attribution details in the table below. Under `D-009` (`docs/DECISIONS.md`) and the [Google Terms of Service](https://policies.google.com/terms?hl=en-US), Google does not claim ownership over original user-generated content, while the user remains responsible for Terms compliance and third-party rights; not claiming ownership does not independently establish exclusivity or settle commercial-distribution rights.

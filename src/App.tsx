@@ -1,10 +1,22 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createGame } from './game/createGame';
 import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBridge';
+import {
+  clampSoundVolume,
+  loadSoundPreferences,
+  saveSoundPreferences,
+  type SoundPreferences,
+} from './audio/soundPreferences';
+import {
+  createVillageAudioEngine,
+  type VillageAudioEngine,
+} from './audio/villageAudioEngine';
+import { detectVillageSoundEvents } from './audio/villageSoundEvents';
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   CONSTRUCTION_STONE_COST,
   DAILY_FOOD_PER_VILLAGER,
+  DAILY_WATER_PER_VILLAGER,
   DAY_PHASE_ORDER,
   DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_PLOT_CELL,
@@ -22,6 +34,7 @@ import {
 } from './world/sampleMap';
 import {
   deriveDayCycleUiState,
+  deriveUpcomingShortageWarning,
   describeDayCycleTransition,
   describeInitialDayCycleStatus,
   formatDayPhaseLabel,
@@ -68,6 +81,7 @@ const INITIAL_VILLAGERS: readonly VillagerSnapshot[] = DEFAULT_VILLAGER_SPECS.ma
     activity: 'walking-route',
     hasActiveTask: false,
     activeTaskKind: null,
+    isWaitingForWater: false,
     gatheringProgress: 0,
     assignedWorkCell: null,
     assignedBuildingId: null,
@@ -118,6 +132,11 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   ticksPerDay: DEFAULT_TICKS_PER_DAY,
   dailyFoodRequired: DEFAULT_VILLAGER_SPECS.length * DAILY_FOOD_PER_VILLAGER,
   foodPerVillagerPerDay: DAILY_FOOD_PER_VILLAGER,
+  dailyWaterRequired: DEFAULT_VILLAGER_SPECS.length * DAILY_WATER_PER_VILLAGER,
+  waterPerVillagerPerDay: DAILY_WATER_PER_VILLAGER,
+  isWaterUpkeepActive: false,
+  isTired: false,
+  isPlotWaitingForWater: false,
   lastDailyUpkeep: null,
   buildingStoneCost: CONSTRUCTION_STONE_COST,
   unfinishedSiteCount: 0,
@@ -141,9 +160,13 @@ export default function App() {
   const gameContainer = useRef<HTMLDivElement>(null);
   const chapterBannerRef = useRef<HTMLElement>(null);
   const controllerRef = useRef<MapController | null>(null);
+  const audioEngineRef = useRef<VillageAudioEngine | null>(null);
   const saveBusyRef = useRef(false);
   const chapterFailureSeqRef = useRef(0);
   const [previewError, setPreviewError] = useState<string | null>(null);
+  const [soundPrefs, setSoundPrefs] = useState<SoundPreferences>(() =>
+    loadSoundPreferences(),
+  );
   const [snapshot, setSnapshot] = useState<MapSnapshot>(INITIAL_SNAPSHOT);
   const [chapterFailure, setChapterFailure] = useState<ChapterActionFailure | null>(null);
   const [chapterFeedback, setChapterFeedback] = useState<{
@@ -166,6 +189,7 @@ export default function App() {
     createInitialSaveUiState(),
   );
   const prevSnapshotRef = useRef<MapSnapshot>(INITIAL_SNAPSHOT);
+  const lastAnnouncedWarningDayRef = useRef<number | null>(null);
 
   useEffect(() => {
     const container = gameContainer.current;
@@ -190,6 +214,42 @@ export default function App() {
   }, [sampleMap]);
 
   useEffect(() => {
+    const engine = createVillageAudioEngine({
+      initialPreferences: loadSoundPreferences(),
+      initialDayPhase: INITIAL_SNAPSHOT.dayPhase,
+    });
+    audioEngineRef.current = engine;
+
+    const unlockOnGesture = () => {
+      engine.unlock();
+    };
+    const handleVisibilityChange = () => {
+      engine.setPaused(document.hidden);
+    };
+
+    window.addEventListener('pointerdown', unlockOnGesture, { passive: true });
+    window.addEventListener('keydown', unlockOnGesture, { passive: true });
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    handleVisibilityChange();
+
+    return () => {
+      window.removeEventListener('pointerdown', unlockOnGesture);
+      window.removeEventListener('keydown', unlockOnGesture);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      engine.destroy();
+      audioEngineRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    audioEngineRef.current?.setPreferences(soundPrefs);
+  }, [soundPrefs]);
+
+  useEffect(() => {
+    audioEngineRef.current?.setDayPhase(snapshot.dayPhase);
+  }, [snapshot.dayPhase]);
+
+  useEffect(() => {
     let cancelled = false;
     void inspectStoredVillageSave(saveStore, sampleMap).then((nextState) => {
       if (!cancelled) {
@@ -205,6 +265,11 @@ export default function App() {
     const prev = prevSnapshotRef.current;
     prevSnapshotRef.current = snapshot;
 
+    const soundEvents = detectVillageSoundEvents(prev, snapshot);
+    if (soundEvents.length > 0) {
+      audioEngineRef.current?.playEvents(soundEvents);
+    }
+
     if (snapshot.sessionRevision !== prev.sessionRevision) {
       setChapterFailure(null);
       setChapterFeedback({
@@ -213,6 +278,8 @@ export default function App() {
       });
       setTaskStatusMessage(INITIAL_TASK_STATUS_MESSAGE);
       setDayCycleStatusMessage(describeInitialDayCycleStatus(snapshot));
+      lastAnnouncedWarningDayRef.current =
+        deriveUpcomingShortageWarning(snapshot) !== null ? snapshot.day : null;
       setPlacementStatusMessage(PLACEMENT_IDLE_MESSAGE);
       return;
     }
@@ -253,7 +320,16 @@ export default function App() {
 
     const nextDayCycleMessage = describeDayCycleTransition(prev, snapshot);
     if (nextDayCycleMessage) {
-      setDayCycleStatusMessage(nextDayCycleMessage);
+      const isDawnWarning = snapshot.day === prev.day;
+      if (isDawnWarning) {
+        if (lastAnnouncedWarningDayRef.current !== snapshot.day) {
+          lastAnnouncedWarningDayRef.current = snapshot.day;
+          setDayCycleStatusMessage(nextDayCycleMessage);
+        }
+      } else {
+        lastAnnouncedWarningDayRef.current = null;
+        setDayCycleStatusMessage(nextDayCycleMessage);
+      }
     }
 
     if (nextFeedbackSeq > prevFeedbackSeq && snapshot.lastPlacementFeedback) {
@@ -354,25 +430,13 @@ export default function App() {
     [snapshot.villagers],
   );
 
-  const canAssignGather =
-    selectedVillager !== null &&
-    (!selectedVillager.hasActiveTask ||
-      selectedVillager.activeTaskKind === 'construct-building' ||
-      selectedVillager.activeTaskKind === 'tend-plot');
+  const canAssignGather = selectedVillager !== null;
 
-  const canAssignTendPlot =
-    selectedVillager !== null &&
-    (!selectedVillager.hasActiveTask ||
-      selectedVillager.activeTaskKind === 'construct-building');
+  const canAssignTendPlot = selectedVillager !== null;
 
-  const canAssignBuild =
-    selectedVillager !== null &&
-    (!selectedVillager.hasActiveTask ||
-      selectedVillager.activeTaskKind === 'tend-plot' ||
-      (selectedVillager.activeTaskKind === 'construct-building' &&
-        snapshot.unfinishedSiteCount > 1));
+  const canAssignBuild = selectedVillager !== null;
 
-  const isSelectedTendingPlot = selectedVillager?.activeTaskKind === 'tend-plot';
+  const hasSelectedActiveTask = selectedVillager?.hasActiveTask ?? false;
 
   const openConstructionSitesCount = useMemo(
     () =>
@@ -397,6 +461,28 @@ export default function App() {
     setChapterFailure({
       sequence: chapterFailureSeqRef.current,
       message,
+    });
+  };
+
+  const handleToggleSound = () => {
+    setSoundPrefs((prev) => {
+      const next: SoundPreferences = { ...prev, enabled: !prev.enabled };
+      saveSoundPreferences(next);
+      audioEngineRef.current?.setPreferences(next);
+      if (next.enabled) {
+        audioEngineRef.current?.unlock();
+      }
+      return next;
+    });
+  };
+
+  const handleVolumeChange = (nextPercent: number) => {
+    const nextVolume = clampSoundVolume(nextPercent / 100);
+    setSoundPrefs((prev) => {
+      const next: SoundPreferences = { ...prev, volume: nextVolume };
+      saveSoundPreferences(next);
+      audioEngineRef.current?.setPreferences(next);
+      return next;
     });
   };
 
@@ -457,10 +543,10 @@ export default function App() {
     }
   };
 
-  const handleStopTendPlot = () => {
+  const handleStopWorking = () => {
     const controller = controllerRef.current;
     if (!controller) return;
-    const result = controller.stopTendPlotTask();
+    const result = controller.stopWorkingTask();
     setTaskStatusMessage(result.message);
     if (result.ok) {
       setChapterFailure(null);
@@ -756,8 +842,18 @@ export default function App() {
                 <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
               </div>
               <div
-                className="resource-counter"
-                aria-label={`Village water count: ${snapshot.waterCount}`}
+                className={
+                  dayCycleUi.hasActiveShortage &&
+                  snapshot.isWaterUpkeepActive &&
+                  snapshot.waterCount < snapshot.dailyWaterRequired
+                    ? 'resource-counter resource-counter-shortage'
+                    : 'resource-counter'
+                }
+                aria-label={
+                  dayCycleUi.waterDaysRemaining !== null
+                    ? `Village water count: ${snapshot.waterCount}, lasts ${dayCycleUi.waterDaysRemaining} ${dayCycleUi.waterDaysRemaining === 1 ? 'day' : 'days'}`
+                    : `Village water count: ${snapshot.waterCount}`
+                }
               >
                 <svg
                   className="resource-icon"
@@ -773,6 +869,18 @@ export default function App() {
                 </svg>
                 <span>Water:</span>
                 <strong className="resource-value">{snapshot.waterCount}</strong>
+                {dayCycleUi.waterDaysRemaining !== null ? (
+                  <span className="resource-days">
+                    ({dayCycleUi.waterDaysRemaining}d)
+                  </span>
+                ) : null}
+                {dayCycleUi.hasActiveShortage &&
+                snapshot.isWaterUpkeepActive &&
+                snapshot.waterCount < snapshot.dailyWaterRequired ? (
+                  <span className="resource-alert" aria-hidden="true">
+                    !
+                  </span>
+                ) : null}
               </div>
               <div
                 className="resource-counter resource-counter-stone"
@@ -800,12 +908,12 @@ export default function App() {
                     ? 'resource-counter resource-counter-food resource-counter-shortage'
                     : 'resource-counter resource-counter-food'
                 }
-                aria-label={
+                aria-label={`Village food count: ${snapshot.foodCount}, lasts ${dayCycleUi.foodDaysRemaining} ${dayCycleUi.foodDaysRemaining === 1 ? 'day' : 'days'}${
                   dayCycleUi.hasActiveShortage &&
                   snapshot.foodCount < snapshot.dailyFoodRequired
-                    ? `Village food count: ${snapshot.foodCount} (food shortage)`
-                    : `Village food count: ${snapshot.foodCount}`
-                }
+                    ? ' (food shortage)'
+                    : ''
+                }`}
               >
                 <svg
                   className="resource-icon resource-icon-food"
@@ -839,6 +947,7 @@ export default function App() {
                 </svg>
                 <span>Food:</span>
                 <strong className="resource-value">{snapshot.foodCount}</strong>
+                <span className="resource-days">({dayCycleUi.foodDaysRemaining}d)</span>
                 {dayCycleUi.hasActiveShortage &&
                 snapshot.foodCount < snapshot.dailyFoodRequired ? (
                   <span className="resource-alert" aria-hidden="true">
@@ -933,28 +1042,77 @@ export default function App() {
                 event.currentTarget.focus({ preventScroll: true });
               }}
             />
-            {chapterUi.mode === 'active' &&
-            chapterUi.activeStep &&
-            chapterUi.calloutText &&
-            !previewError ? (
-              <p
-                className={
-                  chapterUi.calloutTone === 'failure'
-                    ? 'chapter-callout map-callout-overlay chapter-callout-failure'
-                    : chapterUi.calloutTone === 'blocked'
-                      ? 'chapter-callout map-callout-overlay chapter-callout-blocked'
-                      : 'chapter-callout map-callout-overlay chapter-callout-in-progress'
-                }
-              >
-                <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
-                <span>{chapterUi.calloutText}</span>
-              </p>
-            ) : null}
-            {previewError ? (
-              <p className="game-fallback" role="status">
-                {previewError}
-              </p>
-            ) : null}
+            {(() => {
+              if (previewError) {
+                return (
+                  <p className="game-fallback" role="status">
+                    {previewError}
+                  </p>
+                );
+              }
+              const hasChapterCallout =
+                chapterUi.mode === 'active' &&
+                chapterUi.activeStep !== null &&
+                chapterUi.calloutText !== null;
+              const dawnWarning = dayCycleUi.upcomingShortageWarning;
+              if (dawnWarning && (!hasChapterCallout || chapterUi.isShortageCallout)) {
+                return (
+                  <p className="dawn-warning-overlay">
+                    <span aria-hidden="true">!</span> <span>{dawnWarning}</span>
+                  </p>
+                );
+              }
+              if (hasChapterCallout && chapterUi.calloutText) {
+                return (
+                  <p
+                    className={
+                      chapterUi.calloutTone === 'failure'
+                        ? 'chapter-callout map-callout-overlay chapter-callout-failure'
+                        : chapterUi.calloutTone === 'blocked'
+                          ? 'chapter-callout map-callout-overlay chapter-callout-blocked'
+                          : 'chapter-callout map-callout-overlay chapter-callout-in-progress'
+                    }
+                  >
+                    <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
+                    <span>{chapterUi.calloutText}</span>
+                  </p>
+                );
+              }
+              return null;
+            })()}
+          </div>
+
+          <div className="sound-bar" role="group" aria-label="Village sound controls">
+            <button
+              type="button"
+              className={
+                soundPrefs.enabled
+                  ? 'control-button sound-toggle sound-toggle-on'
+                  : 'control-button sound-toggle'
+              }
+              aria-pressed={soundPrefs.enabled}
+              onClick={handleToggleSound}
+            >
+              <span aria-hidden="true">{soundPrefs.enabled ? '♪' : '✕'}</span>
+              <span>{soundPrefs.enabled ? 'Sound on' : 'Sound off'}</span>
+            </button>
+            <label className="sound-volume-label" htmlFor="village-volume-slider">
+              <span>Volume</span>
+              <input
+                id="village-volume-slider"
+                className="sound-volume-slider"
+                type="range"
+                min={0}
+                max={100}
+                step={5}
+                value={Math.round(soundPrefs.volume * 100)}
+                aria-label="Village sound volume"
+                onChange={(event) => handleVolumeChange(Number(event.target.value))}
+              />
+              <span className="sound-volume-readout">
+                {Math.round(soundPrefs.volume * 100)}%
+              </span>
+            </label>
           </div>
 
           <div className="map-hud">
@@ -1104,9 +1262,22 @@ export default function App() {
                     <span aria-hidden="true">{dayCycleUi.upkeepBadgeIcon}</span>
                     <span>{dayCycleUi.upkeepBadgeText}</span>
                   </span>
+                  {dayCycleUi.isTired ? (
+                    <span className="status-badge status-badge-warning">
+                      <span aria-hidden="true">!</span>
+                      <span>Tired · 2× slower work</span>
+                    </span>
+                  ) : null}
                 </div>
                 <span className="rhythm-rule">{dayCycleUi.upkeepRuleLabel}</span>
               </div>
+
+              {dayCycleUi.upcomingShortageWarning ? (
+                <p className="dawn-warning-banner">
+                  <span aria-hidden="true">!</span>{' '}
+                  <span>{dayCycleUi.upcomingShortageWarning}</span>
+                </p>
+              ) : null}
 
               <div className="task-progress-row">
                 <span className="task-progress-owner">Day progress</span>
@@ -1203,17 +1374,24 @@ export default function App() {
                   </span>
                   <span
                     className={
-                      snapshot.availableFoodWorkPositions > 0
-                        ? 'status-badge status-badge-walkable'
-                        : 'status-badge status-badge-blocked'
+                      snapshot.isPlotWaitingForWater
+                        ? 'status-badge status-badge-warning'
+                        : snapshot.availableFoodWorkPositions > 0
+                          ? 'status-badge status-badge-walkable'
+                          : 'status-badge status-badge-blocked'
                     }
                   >
                     <span aria-hidden="true">
-                      {snapshot.availableFoodWorkPositions > 0 ? '●' : '✕'}
+                      {snapshot.isPlotWaitingForWater
+                        ? '!'
+                        : snapshot.availableFoodWorkPositions > 0
+                          ? '●'
+                          : '✕'}
                     </span>
                     <span>
-                      Plot spot: {snapshot.availableFoodWorkPositions} /{' '}
-                      {snapshot.totalFoodWorkPositions} open
+                      {snapshot.isPlotWaitingForWater
+                        ? 'Plot: Waiting for water'
+                        : `Plot spot: ${snapshot.availableFoodWorkPositions} / ${snapshot.totalFoodWorkPositions} open`}
                     </span>
                   </span>
                   {snapshot.unfinishedSiteCount > 0 ? (
@@ -1373,14 +1551,14 @@ export default function App() {
                 >
                   Build site
                 </button>
-                {isSelectedTendingPlot ? (
+                {hasSelectedActiveTask ? (
                   <button
                     type="button"
                     className="control-button"
                     aria-describedby="villager-task-hint"
-                    onClick={handleStopTendPlot}
+                    onClick={handleStopWorking}
                   >
-                    Stop tending
+                    Stop working
                   </button>
                 ) : null}
                 <button

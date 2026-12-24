@@ -71,6 +71,23 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Reason:** Given the zero-setup fit of the existing Google AI Pro plan for early concept exploration, manual app-based text prompting is a low-friction option for candidate studies while keeping generation isolated from runtime code.
 - **Consequences:** Keep candidates in ignored `art-workbench/`, outside runtime code. Use text-only prompts, use only research references with clear rights without uploading third-party images, review privacy and data-retention settings under the [Gemini Apps Privacy Hub](https://support.google.com/gemini/answer/13594961?hl=en) before sharing project material, and record model/version, date, prompt, reference rights, and review outcome in `docs/ASSET_GENERATION_PROMPTS.md`. Under the [Google Terms of Service](https://policies.google.com/terms?hl=en-US), Google does not claim ownership over original user-generated content, while the user remains responsible for Terms compliance and third-party rights; not claiming ownership **does not establish exclusivity or settle commercial-distribution rights**. As decided by the project owner on 2026-12-24, generated pictures are recorded as owned by `mu7arram`, and commercial-distribution terms need checking only if commercial release is planned (see `docs/ASSET_CREDITS.md`). Production assets still require separate human visual, cultural, and rights review.
 
+## D-010 — Daily food and water shortage rule
+
+- **Status:** Approved
+- **Date:** 2026-12-24
+- **Decision:** Keep shortages cozy and recoverable without illness, villagers leaving, death, or lost buildings. Each growing round consumes `1` water when it starts (not refunded if the villager leaves) and waits at the plot if water is `0`. Once goals 1 to 6 of the `First village chapter` have all been met (including when the guide is skipped; completed chapters always count as active), each dawn consumes `1` food and `1` water per villager (`3` of each), never going below zero. If food or water is short at dawn, villagers become tired until the next dawn with enough of both: gathering, growing, and building take twice as long (`2×`), while walking speed stays unchanged.
+- **Reason:** Gives players a meaningful reason to balance water carrying and farming while keeping mistakes gentle and always recoverable even from `0` food and `0` water.
+- **Consequence:** Store `isTired` in the versioned village save (updated only at dawn) so mid-day chapter milestones never trigger tiredness immediately. Protect new players from drinking/tiredness until goals 1–6 are met, keep Goal 7 food-only, and show days remaining plus evening/night pre-dawn shortage warnings.
+
+## D-011 — Synthesized village sound via Web Audio
+
+- **Status:** Approved
+- **Date:** 2026-12-24
+- **Decision:** Generate all village sound effects and quiet ambient sound (daytime wind and nighttime crickets, crossfading by day phase) in project TypeScript code using the browser's Web Audio API. Do not download audio files, generate audio with an AI service, or add an audio library. Music and recorded voices remain out of scope for now.
+- **Reason:** Zero external files, zero licensing complexity, tiny bundle impact, and clean separation of pure sound-event detection from audio playback.
+- **Consequence:** Sound defaults on at a modest volume (`35%`), unlocks on the first click, tap, or key press, pauses when the tab is hidden, persists mute/volume separately in `localStorage` (falling back safely if unavailable), and keeps every sound paired with a visible equivalent. Music is deferred until a dedicated decision covers source, rights, and cultural fit.
+
 ## Open decisions
 
 - Future production-art automation or provider workflow (revisit when production volume needs and provider terms warrant it).
+- Music source, rights, and cultural fit (left out until separately decided).

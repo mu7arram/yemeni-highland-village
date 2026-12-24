@@ -57,16 +57,10 @@ describe('firstChapter simulation progression, skipping, and derivation', () => 
     expect(progress.activeStepId).toBe('gather-stone');
     expect(progress.completedCount).toBe(2);
 
-    // 3. Gather 3 stone
-    for (let cycle = 0; cycle < 3; cycle += 1) {
-      while (state.villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route') {
-        state = advanceVillageTicks(state, 1);
-      }
-      state = assignGatherStoneTask(map, state, 'villager-2').state;
-      const targetStone = cycle + 1;
-      for (let i = 0; i < 80 && state.resources.stone < targetStone; i += 1) {
-        state = advanceVillageTicks(state, 1);
-      }
+    // 3. Gather 3 stone with a single repeating order
+    state = assignGatherStoneTask(map, state, 'villager-2').state;
+    for (let i = 0; i < 120 && state.resources.stone < 3; i += 1) {
+      state = advanceVillageTicks(state, 1);
     }
     expect(state.resources.stone).toBe(3);
     progress = deriveFirstChapterProgress(state);
@@ -86,20 +80,16 @@ describe('firstChapter simulation progression, skipping, and derivation', () => 
     expect(progress.activeStepId).toBe('place-building');
     expect(progress.completedCount).toBe(4);
 
-    // 5. Place a 2x2 building site (stone drops 3 -> 0; gather-stone stays complete)
+    // 5. Place a 2x2 building site (stone drops to 0+; gather-stone stays complete)
     const placed = placeVillageBuildingAt(map, state, { col: 10, row: 8 });
     expect(placed.ok).toBe(true);
     state = placed.state;
-    expect(state.resources.stone).toBe(0);
     progress = deriveFirstChapterProgress(state);
     expect(progress.steps.find((s) => s.id === 'gather-stone')?.completed).toBe(true);
     expect(progress.activeStepId).toBe('complete-building');
     expect(progress.completedCount).toBe(5);
 
-    // 6. Construct the placed building
-    while (state.villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route') {
-      state = advanceVillageTicks(state, 1);
-    }
+    // 6. Switch villager-2 directly from gathering stone to constructing the placed building
     state = assignConstructBuildingTask(
       map,
       state,
@@ -278,21 +268,15 @@ describe('firstChapter simulation progression, skipping, and derivation', () => 
     };
     let state = createVillageSimulation(map, options);
 
-    // 1. Select villager, gather water, gather 3 stone, harvest >= 4 food
+    // 1. Select villager, gather water, gather 3 stone (one repeating order), harvest >= 4 food
     state = recordFirstChapterVillagerSelection(state, 'villager-1');
     state = assignGatherWaterTask(map, state, 'villager-1').state;
     for (let i = 0; i < 60 && state.completedWaterTasks < 1; i += 1) {
       state = advanceVillageTicks(state, 1);
     }
-    for (let cycle = 0; cycle < 3; cycle += 1) {
-      while (state.villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route') {
-        state = advanceVillageTicks(state, 1);
-      }
-      state = assignGatherStoneTask(map, state, 'villager-2').state;
-      const targetStone = cycle + 1;
-      for (let i = 0; i < 80 && state.resources.stone < targetStone; i += 1) {
-        state = advanceVillageTicks(state, 1);
-      }
+    state = assignGatherStoneTask(map, state, 'villager-2').state;
+    for (let i = 0; i < 120 && state.resources.stone < 3; i += 1) {
+      state = advanceVillageTicks(state, 1);
     }
     state = assignTendPlotTask(map, state, 'villager-3').state;
     for (let i = 0; i < 100 && state.resources.food < 4; i += 1) {
@@ -311,9 +295,6 @@ describe('firstChapter simulation progression, skipping, and derivation', () => 
 
     // Place and finish the house on Day 2 (after Day 2 upkeep already settled)
     state = placeVillageBuildingAt(map, state, { col: 10, row: 8 }).state;
-    while (state.villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route') {
-      state = advanceVillageTicks(state, 1);
-    }
     state = assignConstructBuildingTask(
       map,
       state,
@@ -436,6 +417,7 @@ describe('firstChapter simulation progression, skipping, and derivation', () => 
       ticksPerDay: 140,
       initialStone: 3,
       initialFood: 3,
+      initialWater: 1,
     };
     let state = createVillageSimulation(map, options);
 

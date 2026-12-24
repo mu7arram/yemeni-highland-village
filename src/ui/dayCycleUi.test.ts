@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { MapSnapshot } from '../game/mapBridge';
 import {
   DAILY_FOOD_PER_VILLAGER,
+  DAILY_WATER_PER_VILLAGER,
   DEFAULT_FOOD_HARVEST_YIELD,
   DEFAULT_FOOD_PLOT_CELL,
   DEFAULT_FOOD_WORK_CELL,
@@ -12,10 +13,13 @@ import { MAX_ZOOM, MIN_ZOOM } from '../world/iso';
 import { DEFAULT_SELECTED_CELL } from '../world/sampleMap';
 import {
   deriveDayCycleUiState,
+  deriveUpcomingShortageWarning,
   describeDayCycleTransition,
   describeInitialDayCycleStatus,
   formatDayPhaseLabel,
   getDayPhaseDescription,
+  getFoodDaysRemaining,
+  getWaterDaysRemaining,
 } from './dayCycleUi';
 
 function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
@@ -47,6 +51,11 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
     ticksPerDay: DEFAULT_TICKS_PER_DAY,
     dailyFoodRequired: 3,
     foodPerVillagerPerDay: DAILY_FOOD_PER_VILLAGER,
+    dailyWaterRequired: 3,
+    waterPerVillagerPerDay: DAILY_WATER_PER_VILLAGER,
+    isWaterUpkeepActive: false,
+    isTired: false,
+    isPlotWaitingForWater: false,
     lastDailyUpkeep: null,
     buildingStoneCost: 3,
     unfinishedSiteCount: 0,
@@ -81,7 +90,7 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
 }
 
 describe('dayCycleUi helpers', () => {
-  it('formats phase labels, descriptions, and derives pending, met, and shortage UI states', () => {
+  it('formats phase labels, days remaining, pre-dawn warnings, and pending/met/shortage/tired UI states', () => {
     expect(formatDayPhaseLabel('morning')).toBe('Morning');
     expect(formatDayPhaseLabel('midday')).toBe('Midday');
     expect(formatDayPhaseLabel('evening')).toBe('Evening');
@@ -97,51 +106,106 @@ describe('dayCycleUi helpers', () => {
     expect(day1Ui.upkeepBadgeTone).toBe('inactive');
     expect(day1Ui.upkeepBadgeIcon).toBe('○');
     expect(day1Ui.upkeepBadgeText).toBe('Upkeep pending');
-    expect(day1Ui.upkeepRuleLabel).toBe('3 food / day (1 per villager)');
+    expect(day1Ui.upcomingShortageWarning).toMatch(/short by 3 food/i);
+    expect(getFoodDaysRemaining(day1)).toBe(0);
+    expect(getWaterDaysRemaining(day1)).toBeNull();
     expect(describeInitialDayCycleStatus(day1)).toMatch(/Day 1 \(Evening\)/);
+
+    // No pre-dawn warning during morning or midday
+    expect(
+      deriveUpcomingShortageWarning(
+        makeSnapshot({ day: 2, dayPhase: 'morning', isWaterUpkeepActive: true }),
+      ),
+    ).toBeNull();
+    expect(
+      deriveUpcomingShortageWarning(
+        makeSnapshot({ day: 2, dayPhase: 'midday', isWaterUpkeepActive: true }),
+      ),
+    ).toBeNull();
+
+    // Evening warning for food, water, and both when drinking is active
+    expect(
+      deriveUpcomingShortageWarning(
+        makeSnapshot({
+          day: 2,
+          dayPhase: 'evening',
+          foodCount: 3,
+          waterCount: 1,
+          isWaterUpkeepActive: true,
+        }),
+      ),
+    ).toMatch(/short by 2 water/i);
+    expect(
+      deriveUpcomingShortageWarning(
+        makeSnapshot({
+          day: 2,
+          dayPhase: 'night',
+          foodCount: 1,
+          waterCount: 2,
+          isWaterUpkeepActive: true,
+        }),
+      ),
+    ).toMatch(/short by 2 food and 1 water/i);
 
     const met = makeSnapshot({
       day: 2,
       dayPhase: 'morning',
-      foodCount: 2,
+      foodCount: 6,
+      waterCount: 9,
+      isWaterUpkeepActive: true,
       lastDailyUpkeep: {
         day: 2,
         required: 3,
         consumed: 3,
         shortage: 0,
-        remainingFood: 2,
+        remainingFood: 6,
+        waterRequired: 3,
+        waterConsumed: 3,
+        waterShortage: 0,
+        remainingWater: 9,
       },
     });
     const metUi = deriveDayCycleUiState(met);
     expect(metUi.hasActiveShortage).toBe(false);
+    expect(metUi.foodDaysRemaining).toBe(2);
+    expect(metUi.waterDaysRemaining).toBe(3);
     expect(metUi.upkeepBadgeTone).toBe('walkable');
     expect(metUi.upkeepBadgeIcon).toBe('✓');
     expect(metUi.upkeepBadgeText).toBe('Upkeep met');
-    expect(metUi.summaryText).toContain('consumed 3 of 3 food');
+    expect(metUi.summaryText).toContain('consumed 3 food and 3 water');
     expect(describeInitialDayCycleStatus(met)).toMatch(/Day 2 upkeep met/i);
 
     const shortage = makeSnapshot({
       day: 3,
       dayPhase: 'night',
       foodCount: 0,
+      waterCount: 1,
+      isWaterUpkeepActive: true,
+      isTired: true,
       lastDailyUpkeep: {
         day: 3,
         required: 3,
         consumed: 1,
         shortage: 2,
         remainingFood: 0,
+        waterRequired: 3,
+        waterConsumed: 1,
+        waterShortage: 2,
+        remainingWater: 0,
       },
     });
     const shortageUi = deriveDayCycleUiState(shortage);
     expect(shortageUi.hasActiveShortage).toBe(true);
+    expect(shortageUi.isTired).toBe(true);
     expect(shortageUi.upkeepBadgeTone).toBe('warning');
     expect(shortageUi.upkeepBadgeIcon).toBe('!');
-    expect(shortageUi.upkeepBadgeText).toBe('Food shortage');
-    expect(shortageUi.summaryText).toContain('short by 2 food');
-    expect(describeInitialDayCycleStatus(shortage)).toMatch(/Food shortage on Day 3/i);
+    expect(shortageUi.upkeepBadgeText).toBe('Food & water shortage');
+    expect(shortageUi.summaryText).toMatch(/short by 2 food and 2 water/i);
+    expect(shortageUi.summaryText).toMatch(/tired/i);
+    expect(describeInitialDayCycleStatus(shortage)).toMatch(/short by 2 food and 2 water/i);
   });
 
-  it('announces day boundaries clearly and suppresses announcements across sessionRevision changes or intra-day phase shifts', () => {
+  it('announces day boundaries clearly once and suppresses announcements across sessionRevision changes or intra-day phase shifts', () => {
     const morning = makeSnapshot({ day: 1, dayPhase: 'morning', foodCount: 4 });
     const midday = makeSnapshot({ day: 1, dayPhase: 'midday', foodCount: 4 });
     expect(describeDayCycleTransition(morning, midday)).toBeNull();
@@ -150,32 +214,68 @@ describe('dayCycleUi helpers', () => {
       day: 2,
       dayPhase: 'morning',
       foodCount: 1,
+      waterCount: 4,
+      isWaterUpkeepActive: true,
       lastDailyUpkeep: {
         day: 2,
         required: 3,
         consumed: 3,
         shortage: 0,
         remainingFood: 1,
+        waterRequired: 0,
+        waterConsumed: 0,
+        waterShortage: 0,
+        remainingWater: 4,
       },
     });
     expect(describeDayCycleTransition(midday, day2Met)).toBe(
-      'Day 2 started (Morning). Consumed 3 food for village upkeep (1 food remaining).',
+      'Day 2 started (Morning). Consumed 3 food (1 food, 4 water remaining).',
     );
 
     const day3Shortage = makeSnapshot({
       day: 3,
       dayPhase: 'morning',
       foodCount: 0,
+      waterCount: 1,
+      isWaterUpkeepActive: true,
+      isTired: true,
       lastDailyUpkeep: {
         day: 3,
         required: 3,
         consumed: 1,
         shortage: 2,
         remainingFood: 0,
+        waterRequired: 3,
+        waterConsumed: 1,
+        waterShortage: 2,
+        remainingWater: 0,
       },
     });
-    expect(describeDayCycleTransition(day2Met, day3Shortage)).toBe(
-      'Day 3 started (Morning). Food shortage: needed 3 food, consumed 1 (short by 2); food stock stays at 0. Assign Tend plot (F) to grow more food.',
+    expect(describeDayCycleTransition(day2Met, day3Shortage)).toMatch(
+      /Day 3 started \(Morning\). Short by 2 food and 2 water\. Villagers are tired/i,
+    );
+
+    const day4Recovery = makeSnapshot({
+      day: 4,
+      dayPhase: 'morning',
+      foodCount: 2,
+      waterCount: 2,
+      isWaterUpkeepActive: true,
+      isTired: false,
+      lastDailyUpkeep: {
+        day: 4,
+        required: 3,
+        consumed: 3,
+        shortage: 0,
+        remainingFood: 2,
+        waterRequired: 3,
+        waterConsumed: 3,
+        waterShortage: 0,
+        remainingWater: 2,
+      },
+    });
+    expect(describeDayCycleTransition(day3Shortage, day4Recovery)).toMatch(
+      /Villagers are rested again/i,
     );
 
     const loaded = makeSnapshot({
@@ -189,8 +289,23 @@ describe('dayCycleUi helpers', () => {
         consumed: 0,
         shortage: 3,
         remainingFood: 0,
+        waterRequired: 3,
+        waterConsumed: 0,
+        waterShortage: 3,
+        remainingWater: 0,
       },
     });
     expect(describeDayCycleTransition(day3Shortage, loaded)).toBeNull();
+
+    // Evening pre-dawn warning is announced once when it first appears, not again when amounts change
+    const middayLow = makeSnapshot({ day: 5, dayPhase: 'midday', foodCount: 0 });
+    const eveningShort3 = makeSnapshot({ day: 5, dayPhase: 'evening', foodCount: 0 });
+    const eveningShort1 = makeSnapshot({ day: 5, dayPhase: 'evening', foodCount: 2 });
+    const nightShort1 = makeSnapshot({ day: 5, dayPhase: 'night', foodCount: 2 });
+    expect(describeDayCycleTransition(middayLow, eveningShort3)).toMatch(
+      /Dawn warning: Day 6 will be short by 3 food/i,
+    );
+    expect(describeDayCycleTransition(eveningShort3, eveningShort1)).toBeNull();
+    expect(describeDayCycleTransition(eveningShort1, nightShort1)).toBeNull();
   });
 });

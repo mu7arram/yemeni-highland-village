@@ -8,7 +8,7 @@
 
 ## Cycle handoff
 
-1. Claude proposes a focused task with its goal, in-scope and out-of-scope work, acceptance criteria, and relevant checks.
+1. Claude proposes one task built around a single player-facing outcome, with its goal, in-scope and out-of-scope work, acceptance criteria, and relevant checks. A task may combine several related parts when they share that outcome. List the parts in build order, each with its own acceptance criteria.
 2. Every Antigravity handoff must recommend a model or mode suited to the task and briefly explain why. Use the model guidance in `GEMINI.md`; check the IDE's model selector because available models and pairings can vary.
 3. Wait for the user's selection or approval before implementation begins. Add or update a GitHub board task when requested.
 4. Give the approved brief to Antigravity. Antigravity works only within that brief and reports its diff and verification results.

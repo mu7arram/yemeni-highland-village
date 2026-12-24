@@ -73,6 +73,10 @@ class MockImage {
     return this;
   }
 
+  setVisible(): this {
+    return this;
+  }
+
   setFlipX(value: boolean): this {
     this.flipX = value;
     return this;
@@ -109,6 +113,10 @@ class MockGraphics {
 
   setDepth(depth: number): this {
     this.depth = depth;
+    return this;
+  }
+
+  setVisible(): this {
     return this;
   }
 
@@ -572,13 +580,25 @@ describe('IsometricMapScene multi-villager and concurrent water-gathering integr
     expect(visual1.calls.some((call) => call.method === 'strokeRect')).toBe(true);
     expect(visual2.calls.some((call) => call.method === 'strokeRect')).toBe(true);
 
-    // Complete gathering -> waterCount increments to 2, spots open back up, both return to routes
+    // Complete round 1 -> waterCount increments to 2, spots stay reserved while repeating
     for (let tick = 0; tick < DEFAULT_WATER_GATHER_TICKS / 2; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
     latest = snapshots[snapshots.length - 1];
     expect(latest.waterCount).toBe(2);
     expect(latest.completedWaterTasks).toBe(2);
+    expect(latest.availableWellWorkPositions).toBe(0);
+    expect(latest.villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
+      'gathering-water',
+    );
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'gathering-water',
+    );
+
+    // Stop both -> spots reopen immediately and both return to routes
+    expect(scene.stopWorkingTask('villager-1').ok).toBe(true);
+    expect(scene.stopWorkingTask('villager-2').ok).toBe(true);
+    latest = snapshots[snapshots.length - 1];
     expect(latest.availableWellWorkPositions).toBe(2);
     expect(latest.villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
       'returning-to-route',
@@ -855,7 +875,7 @@ describe('IsometricMapScene deterministic stone-gathering integration', () => {
     expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
       'gathering-stone',
     );
-    expect(latest.waterCount).toBe(1);
+    expect(latest.waterCount).toBeGreaterThanOrEqual(1);
     expect(latest.stoneCount).toBe(0);
 
     // Advance halfway through stone gathering -> ~50% progress & warm stone progress bar fill
@@ -872,7 +892,7 @@ describe('IsometricMapScene deterministic stone-gathering integration', () => {
       ),
     ).toBe(true);
 
-    // Complete stone gathering -> stoneCount increments to 1, Villager 2 returns, stone spot stays reserved
+    // Complete round 1 -> stoneCount increments to 1, Villager 2 repeats gathering, spot stays reserved
     for (let tick = 0; tick < DEFAULT_STONE_GATHER_TICKS / 2; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
@@ -881,16 +901,18 @@ describe('IsometricMapScene deterministic stone-gathering integration', () => {
     expect(latest.completedStoneTasks).toBe(1);
     expect(latest.availableStoneWorkPositions).toBe(0);
     expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'gathering-stone',
+    );
+
+    // Stopping stone frees the stone spot immediately
+    expect(scene.stopWorkingTask('villager-2').ok).toBe(true);
+    latest = snapshots[snapshots.length - 1];
+    expect(latest.availableStoneWorkPositions).toBe(1);
+    expect(latest.villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
       'returning-to-route',
     );
 
-    // Second villager cannot take stone while Villager 2 is returning
-    scene.selectVillager('villager-1');
-    const stoneRejectedReturning = scene.assignGatherStoneTask();
-    expect(stoneRejectedReturning.ok).toBe(false);
-    expect(stoneRejectedReturning.message).toMatch(/occupied/i);
-
-    // Finish 9 return cells (9 * 35 = 315 ticks) -> Villager 2 resumes its idle route and stone spot reopens
+    // Finish 9 return cells (9 * 35 = 315 ticks) -> Villager 2 resumes its idle route
     for (let tick = 0; tick < 9 * DEFAULT_TICKS_PER_CELL; tick += 1) {
       scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
@@ -928,17 +950,15 @@ describe('IsometricMapScene villager-driven construction loop integration', () =
     expect(latest().stoneCount).toBe(0);
     scene.exitPlacementMode();
 
-    // Gather 3 stone with Villager 2
-    for (let round = 1; round <= 3; round += 1) {
-      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
-      for (let tick = 0; tick < 80; tick += 1) {
-        scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
-      }
-      expect(latest().stoneCount).toBe(round);
-      expect(latest().villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
-        'walking-route',
-      );
+    // Gather 3 stone with Villager 2 in a single repeating order
+    expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+    for (let tick = 0; tick < 120 && latest().stoneCount < 3; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
     }
+    expect(latest().stoneCount).toBe(3);
+    expect(latest().villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'gathering-stone',
+    );
 
     // Confirm valid site at (10, 8) -> deducts 3 stone and creates 1 unfinished site
     scene.enterPlacementMode({ col: 10, row: 8 });
@@ -1006,8 +1026,8 @@ describe('IsometricMapScene villager-driven construction loop integration', () =
     expect(latest().unfinishedSiteCount).toBe(0);
     expect(latest().constructionSites[0].status).toBe('completed');
     expect(latest().constructionSites[0].progress).toBe(1);
-    expect(latest().waterCount).toBe(1);
-    expect(latest().stoneCount).toBe(1);
+    expect(latest().waterCount).toBeGreaterThanOrEqual(1);
+    expect(latest().stoneCount).toBeGreaterThanOrEqual(1);
 
     // Completed building graphics were redrawn with the neutral placeholder structure top fill (0xd3d7da)
     const lastClearIdx = siteGraphics.calls
@@ -1096,13 +1116,14 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 5,
+      schemaVersion: 6,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
       food: sourceSnap.foodCount,
       day: sourceSnap.day,
       dayPhase: sourceSnap.dayPhase,
+      isTired: false,
       chapterMode: 'active',
       unfinishedSiteCount: 1,
       completedBuildingCount: 1,
@@ -1177,6 +1198,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
       ticksPerCell: 2,
       foodWorkTicksRequired: 10,
+      initialWater: 5,
     });
     scene.create();
 
@@ -1268,7 +1290,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       nextBuildingNumber: 1,
       placedBuildings: [],
       villagers: v2Clean.villagers.map((v) => ({
-        ...v,
+        id: v.id,
+        routeIndex: v.routeIndex,
+        segmentTick: v.segmentTick,
+        tickCount: v.tickCount,
         activity: 'walking-route',
         activeTask: null,
         returnState: null,
@@ -1311,6 +1336,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
       ticksPerCell: 2,
       foodWorkTicksRequired: 6,
+      initialWater: 5,
     });
     scene.create();
 
@@ -1470,6 +1496,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       consumed: 3,
       shortage: 0,
       remainingFood: 1,
+      waterRequired: 0,
+      waterConsumed: 0,
+      waterShortage: 0,
+      remainingWater: 0,
     });
 
     // Cross Day 2 -> Day 3 boundary with 1 food -> partial shortage (1 -> 0, short 2)
@@ -1484,6 +1514,10 @@ describe('IsometricMapScene local save export and load integration', () => {
       consumed: 1,
       shortage: 2,
       remainingFood: 0,
+      waterRequired: 0,
+      waterConsumed: 0,
+      waterShortage: 0,
+      remainingWater: 0,
     });
 
     // Loading the saved Night state immediately restores Night lighting, Day 1, and 4 food
@@ -1502,6 +1536,10 @@ describe('IsometricMapScene local save export and load integration', () => {
     const v2Save: Record<string, unknown> = {
       ...nightSave,
       schemaVersion: 2,
+      villagers: nightSave.villagers.map(({ workSubTick: _sub, ...rest }) => {
+        void _sub;
+        return rest;
+      }),
     };
     delete v2Save.dayCycle;
     delete v2Save.firstChapter;
@@ -1557,20 +1595,12 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(loadedSkipped.message).toMatch(/Guide: Skipped/);
     expect(latest().firstChapter.mode).toBe('skipped');
 
-    // Resume and play through all 7 goals
+    // Resume and play through all 7 goals (one stone order repeats to 3 stone)
     scene.resumeFirstChapter();
     expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
-    for (let cycle = 0; cycle < 3; cycle += 1) {
-      while (
-        latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
-      ) {
-        scene.update(0, SIMULATION_TICK_MS);
-      }
-      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
-      const targetStone = cycle + 1;
-      for (let i = 0; i < 80 && latest().stoneCount < targetStone; i += 1) {
-        scene.update(0, SIMULATION_TICK_MS);
-      }
+    expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+    for (let i = 0; i < 120 && latest().stoneCount < 3; i += 1) {
+      scene.update(0, SIMULATION_TICK_MS);
     }
     expect(scene.assignTendPlotTask('villager-3').ok).toBe(true);
     for (let i = 0; i < 100 && latest().foodCount < 4; i += 1) {
@@ -1580,11 +1610,6 @@ describe('IsometricMapScene local save export and load integration', () => {
 
     scene.enterPlacementMode({ col: 10, row: 8 });
     expect(scene.confirmPlacement().ok).toBe(true);
-    while (
-      latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
-    ) {
-      scene.update(0, SIMULATION_TICK_MS);
-    }
     expect(
       scene.assignConstructBuildingTask('villager-2', 'placeholder-building-1').ok,
     ).toBe(true);
@@ -1610,12 +1635,36 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(latest().placedBuildings[0].kind).toBe('placeholder-structure');
     expect(latest().placedBuildings[0].id).toBe('placeholder-building-1');
 
-    const completedV5Save = JSON.parse(
+    const completedV6Save = JSON.parse(
       JSON.stringify(scene.exportSave('2026-12-15T01:20:00.000Z')),
     ) as Record<string, unknown>;
+    const legacyVillagers = (completedV6Save.villagers as Array<Record<string, unknown>>).map(
+      ({ workSubTick: _sub, ...rest }) => {
+        void _sub;
+        return rest;
+      },
+    );
+    const rawDayCycle = completedV6Save.dayCycle as Record<string, unknown>;
+    const rawUpkeep = rawDayCycle.lastUpkeep as Record<string, unknown> | null;
+    const legacyDayCycle: Record<string, unknown> = {
+      day: rawDayCycle.day,
+      tickInDay: rawDayCycle.tickInDay,
+      ticksPerDay: rawDayCycle.ticksPerDay,
+      lastUpkeep: rawUpkeep
+        ? {
+            day: rawUpkeep.day,
+            required: rawUpkeep.required,
+            consumed: rawUpkeep.consumed,
+            shortage: rawUpkeep.shortage,
+            remainingFood: rawUpkeep.remainingFood,
+          }
+        : null,
+    };
     const legacyV3Save: Record<string, unknown> = {
-      ...completedV5Save,
+      ...completedV6Save,
       schemaVersion: 3,
+      dayCycle: legacyDayCycle,
+      villagers: legacyVillagers,
     };
     delete legacyV3Save.firstChapter;
 
@@ -1626,8 +1675,10 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(latest().firstChapter.mode).toBe('completed');
 
     const legacyV4Save: Record<string, unknown> = {
-      ...completedV5Save,
+      ...completedV6Save,
       schemaVersion: 4,
+      dayCycle: legacyDayCycle,
+      villagers: legacyVillagers,
       firstChapter: {
         mode: 'completed',
         villagerSelected: true,
@@ -1640,9 +1691,20 @@ describe('IsometricMapScene local save export and load integration', () => {
     expect(loadedV4.message).toMatch(/migrated from save v4/i);
     expect(latest().firstChapter.completedOnDay).toBe(2);
 
-    const loadedV5 = scene.loadSave(completedV5Save);
+    const legacyV5Save: Record<string, unknown> = {
+      ...completedV6Save,
+      schemaVersion: 5,
+      dayCycle: legacyDayCycle,
+      villagers: legacyVillagers,
+    };
+    const loadedV5 = scene.loadSave(legacyV5Save);
     expect(loadedV5.ok).toBe(true);
-    expect(loadedV5.message).toMatch(/Guide: Complete/);
+    expect(loadedV5.message).toMatch(/migrated from save v5/i);
+    expect(latest().firstChapter.completedOnDay).toBe(2);
+
+    const loadedV6 = scene.loadSave(completedV6Save);
+    expect(loadedV6.ok).toBe(true);
+    expect(loadedV6.message).toMatch(/Guide: Complete/);
     expect(latest().firstChapter.completedOnDay).toBe(2);
   });
 
@@ -1738,17 +1800,9 @@ describe('IsometricMapScene local save export and load integration', () => {
     scene.create();
 
     const latest = () => snapshots[snapshots.length - 1];
-    for (let cycle = 0; cycle < 3; cycle += 1) {
-      while (
-        latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
-      ) {
-        scene.update(0, SIMULATION_TICK_MS);
-      }
-      expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
-      const targetStone = cycle + 1;
-      for (let i = 0; i < 80 && latest().stoneCount < targetStone; i += 1) {
-        scene.update(0, SIMULATION_TICK_MS);
-      }
+    expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+    for (let i = 0; i < 120 && latest().stoneCount < 3; i += 1) {
+      scene.update(0, SIMULATION_TICK_MS);
     }
 
     scene.enterPlacementMode({ col: 10, row: 8 });
@@ -1766,11 +1820,6 @@ describe('IsometricMapScene local save export and load integration', () => {
       siteGraphics.calls.some((c) => c.method === 'strokeRect' && c.args[2] === 52),
     ).toBe(true);
 
-    while (
-      latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'walking-route'
-    ) {
-      scene.update(0, SIMULATION_TICK_MS);
-    }
     expect(
       scene.assignConstructBuildingTask('villager-2', 'placeholder-building-1').ok,
     ).toBe(true);

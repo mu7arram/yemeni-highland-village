@@ -65,13 +65,16 @@ import {
   getConstructionSiteBuilder,
   getConstructionSiteById,
   getDailyFoodRequirement,
+  getDailyWaterRequirement,
   getDayProgress,
   getTaskProgress,
   getVillagerById,
+  isFullUpkeepActiveNow,
   recordFirstChapterVillagerSelection,
   resumeFirstChapter,
   skipFirstChapter,
   stopTendPlotTask,
+  stopVillagerTask,
   type CreateVillageSimulationOptions,
   type DayPhase,
   type FirstChapterMode,
@@ -215,6 +218,8 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly propSprites: Phaser.GameObjects.Image[] = [];
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
   private foodPlotSprite: Phaser.GameObjects.Image | null = null;
+  private waitingWaterLabel: Phaser.GameObjects.Text | null = null;
+  private waitingWaterBackdrop: Phaser.GameObjects.Graphics | null = null;
   private renderedFoodPlotKey: string | null = null;
   private placementFeedbackSeq = 0;
   private lastPlacementFeedback: PlacementFeedbackSnapshot | null = null;
@@ -266,6 +271,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.propSprites.length = 0;
     this.foodPlotGraphics = null;
     this.foodPlotSprite = null;
+    this.waitingWaterLabel = null;
+    this.waitingWaterBackdrop = null;
     this.renderedFoodPlotKey = null;
     this.daylightOverlayGraphics = null;
     this.renderedDayPhase = null;
@@ -279,6 +286,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.drawTerraceWalls();
     this.drawPlaceholderProps();
     this.syncFoodPlotVisual();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.createVillagerVisuals();
 
@@ -312,6 +320,7 @@ export class IsometricMapScene extends Phaser.Scene {
     if (step.ticksAdvanced > 0) {
       this.simulation = step.state;
       this.syncVillagerVisuals();
+      this.syncWaitingWaterIndicator();
       this.syncPlacedBuildingVisuals();
       this.syncDaylightVisual();
 
@@ -489,9 +498,7 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const currentTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
-    const wasBuilding = currentTaskKind === 'construct-building';
-    const wasTending = currentTaskKind === 'tend-plot';
+    const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
     const result = assignGatherWaterTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
@@ -506,6 +513,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.selectedCell = updatedVillager.villager.currentCell;
     }
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -516,11 +524,14 @@ export class IsometricMapScene extends Phaser.Scene {
 
     const workCell = updatedVillager.activeTask?.workCell;
     const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
-    const switchSuffix = wasBuilding
-      ? ' (construction progress preserved)'
-      : wasTending
-        ? ' (stopped tending plot)'
-        : '';
+    const switchSuffix =
+      previousTaskKind === 'construct-building'
+        ? ' (construction progress preserved)'
+        : previousTaskKind === 'gather-stone'
+          ? ' (stopped gathering stone)'
+          : previousTaskKind === 'tend-plot'
+            ? ' (stopped tending plot)'
+            : '';
     return {
       ok: true,
       message:
@@ -539,9 +550,7 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const currentTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
-    const wasBuilding = currentTaskKind === 'construct-building';
-    const wasTending = currentTaskKind === 'tend-plot';
+    const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
     const result = assignGatherStoneTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
@@ -556,6 +565,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.selectedCell = updatedVillager.villager.currentCell;
     }
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -566,11 +576,14 @@ export class IsometricMapScene extends Phaser.Scene {
 
     const workCell = updatedVillager.activeTask?.workCell;
     const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
-    const switchSuffix = wasBuilding
-      ? ' (construction progress preserved)'
-      : wasTending
-        ? ' (stopped tending plot)'
-        : '';
+    const switchSuffix =
+      previousTaskKind === 'construct-building'
+        ? ' (construction progress preserved)'
+        : previousTaskKind === 'gather-water'
+          ? ' (stopped gathering water)'
+          : previousTaskKind === 'tend-plot'
+            ? ' (stopped tending plot)'
+            : '';
     return {
       ok: true,
       message:
@@ -589,9 +602,7 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const wasBuilding =
-      getVillagerById(this.simulation, targetId)?.activeTask?.kind ===
-      'construct-building';
+    const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
     const result = assignTendPlotTask(this.map, this.simulation, targetId);
     if (!result.ok) {
       return {
@@ -606,6 +617,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.selectedCell = updatedVillager.villager.currentCell;
     }
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -616,13 +628,66 @@ export class IsometricMapScene extends Phaser.Scene {
 
     const workCell = updatedVillager.activeTask?.workCell;
     const spotLabel = workCell ? ` (Col ${workCell.col}, Row ${workCell.row})` : '';
-    const switchSuffix = wasBuilding ? ' (construction progress preserved)' : '';
+    const switchSuffix =
+      previousTaskKind === 'construct-building'
+        ? ' (construction progress preserved)'
+        : previousTaskKind === 'gather-water'
+          ? ' (stopped gathering water)'
+          : previousTaskKind === 'gather-stone'
+            ? ' (stopped gathering stone)'
+            : '';
     return {
       ok: true,
       message:
         updatedVillager.activity === 'tending-plot'
           ? `${updatedVillager.label} is tending the growing plot${spotLabel}${switchSuffix}.`
           : `${updatedVillager.label} is walking to the growing plot${spotLabel} to tend it${switchSuffix}.`,
+    };
+  }
+
+  stopWorkingTask(villagerId?: string): TaskCommandResult {
+    const targetId = villagerId ?? this.selectedVillagerId;
+    if (!targetId) {
+      return {
+        ok: false,
+        message: 'Select a villager before stopping work.',
+      };
+    }
+
+    const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
+    const result = stopVillagerTask(this.simulation, targetId);
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.message,
+      };
+    }
+
+    this.simulation = result.state;
+    const updatedVillager = getVillagerById(this.simulation, targetId);
+    if (updatedVillager && this.selectedVillagerId === targetId) {
+      this.selectedCell = updatedVillager.villager.currentCell;
+    }
+    this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
+    this.syncPlacedBuildingVisuals();
+    this.redrawOverlay();
+    this.emitSnapshot();
+
+    if (!updatedVillager) {
+      return {
+        ok: true,
+        message: 'Stopped working.',
+      };
+    }
+
+    const progressNote =
+      previousTaskKind === 'construct-building'
+        ? ' Construction progress is preserved.'
+        : '';
+    return {
+      ok: true,
+      message: `${updatedVillager.label} stopped working and is returning to the village route.${progressNote}`,
     };
   }
 
@@ -649,6 +714,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.selectedCell = updatedVillager.villager.currentCell;
     }
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -678,8 +744,7 @@ export class IsometricMapScene extends Phaser.Scene {
       };
     }
 
-    const wasTending =
-      getVillagerById(this.simulation, targetId)?.activeTask?.kind === 'tend-plot';
+    const previousTaskKind = getVillagerById(this.simulation, targetId)?.activeTask?.kind;
     const result = assignConstructBuildingTask(
       this.map,
       this.simulation,
@@ -699,6 +764,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.selectedCell = updatedVillager.villager.currentCell;
     }
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.redrawOverlay();
     this.emitSnapshot();
@@ -716,7 +782,16 @@ export class IsometricMapScene extends Phaser.Scene {
       : '';
     const workCell = updatedVillager.activeTask.workCell;
     const spotLabel = ` (work spot Col ${workCell.col}, Row ${workCell.row})`;
-    const switchSuffix = wasTending ? ' (stopped tending plot)' : '';
+    const switchSuffix =
+      previousTaskKind === 'tend-plot'
+        ? ' (stopped tending plot)'
+        : previousTaskKind === 'gather-water'
+          ? ' (stopped gathering water)'
+          : previousTaskKind === 'gather-stone'
+            ? ' (stopped gathering stone)'
+            : previousTaskKind === 'construct-building'
+              ? ' (switched construction sites)'
+              : '';
 
     return {
       ok: true,
@@ -875,6 +950,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.renderedFoodPlotKey = null;
     this.syncFoodPlotVisual();
+    this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
 
     const activeVillagerIds = new Set(this.simulation.villagers.map((entry) => entry.id));
@@ -900,6 +976,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.renderedVillagerKeys.clear();
     this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
     this.renderedDayPhase = null;
     this.syncDaylightVisual();
 
@@ -944,6 +1021,14 @@ export class IsometricMapScene extends Phaser.Scene {
     if (this.foodPlotSprite) {
       this.foodPlotSprite.destroy();
       this.foodPlotSprite = null;
+    }
+    if (this.waitingWaterLabel) {
+      this.waitingWaterLabel.destroy();
+      this.waitingWaterLabel = null;
+    }
+    if (this.waitingWaterBackdrop) {
+      this.waitingWaterBackdrop.destroy();
+      this.waitingWaterBackdrop = null;
     }
     this.renderedFoodPlotKey = null;
     this.daylightOverlayGraphics = null;
@@ -1067,6 +1152,14 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.lineStyle(1.2, 0x5c5344, 0.95);
       graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
       graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
+    } else if (activity === 'waiting-for-water') {
+      graphics.fillStyle(0xf7ecda, 1);
+      graphics.lineStyle(1.4, 0x8c5a2b, 0.95);
+      graphics.fillCircle(0, barY + 2, 7);
+      graphics.strokeCircle(0, barY + 2, 7);
+      graphics.fillStyle(0x5b330d, 1);
+      graphics.fillRect(-1, barY - 2, 2, 5);
+      graphics.fillRect(-1, barY + 4.5, 2, 2);
     } else if (activity === 'tending-plot') {
       graphics.fillStyle(0x5c7a3b, 1);
       graphics.lineStyle(1.2, 0x3d5c2e, 0.95);
@@ -1329,11 +1422,11 @@ export class IsometricMapScene extends Phaser.Scene {
     const { dayCycle } = this.simulation;
     const dayProgressBucket = Math.floor(getDayProgress(dayCycle) * 20);
     const upkeepKey = dayCycle.lastUpkeep
-      ? `${dayCycle.lastUpkeep.day},${dayCycle.lastUpkeep.consumed},${dayCycle.lastUpkeep.shortage}`
+      ? `${dayCycle.lastUpkeep.day},${dayCycle.lastUpkeep.consumed},${dayCycle.lastUpkeep.shortage},${dayCycle.lastUpkeep.waterConsumed},${dayCycle.lastUpkeep.waterShortage}`
       : 'none';
     const { firstChapter } = this.simulation;
-    const chapterKey = `${firstChapter.mode}:${firstChapter.villagerSelected}:${firstChapter.completedOnDay ?? 'none'}`;
-    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedWaterTasks},${this.simulation.completedStoneTasks},${this.simulation.completedFoodTasks},${this.simulation.completedBuildings}|${dayCycle.day}:${dayCycle.phase}:${dayProgressBucket}:${upkeepKey}|${chapterKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
+    const chapterKey = `${firstChapter.mode}:${firstChapter.villagerSelected}:${firstChapter.completedOnDay ?? 'none'}:${firstChapter.prerequisitesMetOnDay ?? 'none'}`;
+    return `${this.sessionRevision}|${villagerKey}|${this.simulation.resources.water},${this.simulation.resources.stone},${this.simulation.resources.food}|${this.simulation.completedWaterTasks},${this.simulation.completedStoneTasks},${this.simulation.completedFoodTasks},${this.simulation.completedBuildings}|${dayCycle.day}:${dayCycle.phase}:${dayCycle.isTired}:${dayProgressBucket}:${upkeepKey}|${chapterKey}|${this.selectedVillagerId ?? 'none'}|${availableWellCount},${availableStoneCount},${availableFoodCount}|${mode.active}:${candidateKey}:${placedBuildings.length}:${feedbackKey}|${buildingKey}`;
   }
 
   private buildPlacementPreviewSnapshot(): PlacementPreviewSnapshot | null {
@@ -1385,6 +1478,7 @@ export class IsometricMapScene extends Phaser.Scene {
       activity: entry.activity,
       hasActiveTask: entry.activeTask !== null,
       activeTaskKind: entry.activeTask?.kind ?? null,
+      isWaitingForWater: entry.activity === 'waiting-for-water',
       gatheringProgress: getTaskProgress(entry.activeTask, placedBuildings),
       assignedWorkCell: entry.activeTask ? entry.activeTask.workCell : null,
       assignedBuildingId:
@@ -1454,6 +1548,19 @@ export class IsometricMapScene extends Phaser.Scene {
         this.simulation.dayCycle.foodPerVillagerPerDay,
       ),
       foodPerVillagerPerDay: this.simulation.dayCycle.foodPerVillagerPerDay,
+      dailyWaterRequired: getDailyWaterRequirement(
+        this.simulation.villagers.length,
+        this.simulation.dayCycle.waterPerVillagerPerDay,
+      ),
+      waterPerVillagerPerDay: this.simulation.dayCycle.waterPerVillagerPerDay,
+      isWaterUpkeepActive: isFullUpkeepActiveNow(
+        this.simulation.firstChapter,
+        this.simulation.dayCycle.day,
+      ),
+      isTired: this.simulation.dayCycle.isTired,
+      isPlotWaitingForWater: this.simulation.villagers.some(
+        (entry) => entry.activity === 'waiting-for-water',
+      ),
       lastDailyUpkeep: this.simulation.dayCycle.lastUpkeep,
       buildingStoneCost: CONSTRUCTION_STONE_COST,
       unfinishedSiteCount,
@@ -1921,6 +2028,54 @@ export class IsometricMapScene extends Phaser.Scene {
       );
     }
     this.renderedDayPhase = phase;
+  }
+
+  private syncWaitingWaterIndicator(): void {
+    const waitingVillager = this.simulation.villagers.find(
+      (entry) => entry.activity === 'waiting-for-water',
+    );
+    if (!waitingVillager) {
+      this.waitingWaterLabel?.setVisible(false);
+      this.waitingWaterBackdrop?.setVisible(false);
+      return;
+    }
+
+    const plotWorld = gridToWorld(this.simulation.foodPlotCell);
+    const labelX = plotWorld.x;
+    const labelY = plotWorld.y - 68;
+    const depth = 2900;
+
+    if (typeof this.add?.graphics === 'function') {
+      if (!this.waitingWaterBackdrop) {
+        this.waitingWaterBackdrop = this.add.graphics();
+        this.waitingWaterBackdrop.setName('waiting-for-water-backdrop');
+      }
+      this.waitingWaterBackdrop.clear();
+      this.waitingWaterBackdrop.setPosition(labelX, labelY);
+      this.waitingWaterBackdrop.setDepth(depth);
+      this.waitingWaterBackdrop.fillStyle(0xf7ecda, 0.96);
+      this.waitingWaterBackdrop.lineStyle(1.5, 0x8c5a2b, 0.95);
+      this.waitingWaterBackdrop.fillRect(-66, -12, 132, 24);
+      this.waitingWaterBackdrop.strokeRect(-66, -12, 132, 24);
+      this.waitingWaterBackdrop.setVisible(true);
+    }
+
+    if (typeof this.add?.text === 'function') {
+      if (!this.waitingWaterLabel) {
+        this.waitingWaterLabel = this.add.text(labelX, labelY, '! Waiting for water', {
+          fontFamily: 'Inter, system-ui, sans-serif',
+          fontSize: '11px',
+          fontStyle: 'bold',
+          color: '#5b330d',
+        });
+        this.waitingWaterLabel.setName('waiting-for-water-label');
+        this.waitingWaterLabel.setOrigin(0.5, 0.5);
+      } else {
+        this.waitingWaterLabel.setPosition(labelX, labelY);
+      }
+      this.waitingWaterLabel.setDepth(depth + 1);
+      this.waitingWaterLabel.setVisible(true);
+    }
   }
 
   private syncFoodPlotVisual(): void {

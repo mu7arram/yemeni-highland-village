@@ -34,8 +34,11 @@ export const FOOD_PLOT_MIGRATION_CANDIDATES: readonly FoodPlotPlacementCandidate
   { plotCell: { col: 15, row: 0 }, workCell: { col: 15, row: 1 } },
 ];
 
-/** Fixed simulation ticks spent tending the growing plot per harvest cycle (140 * 20 ms = 2.8 s). */
-export const DEFAULT_FOOD_TEND_TICKS = 140;
+/** Fixed simulation ticks spent tending the growing plot per harvest cycle (300 * 20 ms = 6.0 s). */
+export const DEFAULT_FOOD_TEND_TICKS = 300;
+
+/** Shared village water consumed when each growing-plot round begins (not refunded if stopped). */
+export const FOOD_ROUND_WATER_COST = 1;
 
 /** Fixed food yield added to shared village stock once per completed tending cycle. */
 export const DEFAULT_FOOD_HARVEST_YIELD = 2;

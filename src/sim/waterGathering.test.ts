@@ -14,7 +14,10 @@ import {
   advanceVillageSimulationElapsed,
   advanceVillageTick,
   advanceVillageTicks,
+  assignConstructBuildingTask,
+  assignGatherStoneTask,
   assignGatherWaterTask,
+  assignTendPlotTask,
   buildValidatedRouteToWorkCell,
   createVillageSimulation,
   findWellProp,
@@ -23,6 +26,9 @@ import {
   getOccupiedWellWorkCells,
   getVillagerById,
   isWellAdjacentWorkCell,
+  placeVillageBuildingAt,
+  stopVillagerTask,
+  type VillageSimulationState,
 } from './waterGathering';
 
 describe('multi-villager water-gathering simulation', () => {
@@ -151,19 +157,26 @@ describe('multi-villager water-gathering simulation', () => {
     expect(getVillagerById(sim, 'villager-2')).toEqual(getVillagerById(base, 'villager-2'));
     expect(getVillagerById(sim, 'villager-3')).toEqual(getVillagerById(base, 'villager-3'));
 
-    // Finish remaining 5 gathering ticks -> water +1 and return along connector [(6,7), (5,7)]
+    // Finish remaining 5 gathering ticks -> water +1 and repeats gathering at 0%
     sim = advanceVillageTicks(sim, 5);
-    base = advanceVillageTicks(base, 5);
-    const returning1 = getVillagerById(sim, 'villager-1')!;
+    const repeating1 = getVillagerById(sim, 'villager-1')!;
     expect(sim.resources.water).toBe(1);
     expect(sim.completedWaterTasks).toBe(1);
-    expect(returning1.activity).toBe('returning-to-route');
-    expect(returning1.activeTask).toBeNull();
-    expect(returning1.villager.currentCell).toEqual({ col: 6, row: 7 });
+    expect(repeating1.activity).toBe('gathering-water');
+    expect(getGatherWaterProgress(repeating1.activeTask)).toBe(0);
+    expect(repeating1.villager.currentCell).toEqual({ col: 6, row: 7 });
+
+    // Stopping returns cleanly along connector [(6,7), (5,7)] to Villager 1's own loop
+    const stopped1 = stopVillagerTask(sim, 'villager-1');
+    expect(stopped1.ok).toBe(true);
+    if (!stopped1.ok) return;
+    sim = stopped1.state;
+    expect(getVillagerById(sim, 'villager-1')?.activity).toBe('returning-to-route');
+    expect(getVillagerById(sim, 'villager-1')?.activeTask).toBeNull();
 
     // Step 1 return segment (4 ticks) -> resumes Villager 1's own loop at (5,7)
     sim = advanceVillageTicks(sim, 4);
-    base = advanceVillageTicks(base, 4);
+    base = advanceVillageTicks(baseline, 30);
     const resumed1 = getVillagerById(sim, 'villager-1')!;
     expect(resumed1.activity).toBe('walking-route');
     expect(resumed1.returnState).toBeNull();
@@ -213,17 +226,27 @@ describe('multi-villager water-gathering simulation', () => {
     const almostDone = advanceVillageTicks(bothAtWell, workTicksRequired - 1);
     expect(almostDone.resources.water).toBe(0);
 
-    // Exact same completion tick increments shared water stock by +2
+    // Exact same completion tick increments shared water stock by +2 and repeats gathering
     const justCompleted = advanceVillageTick(almostDone);
     expect(justCompleted.resources.water).toBe(2);
     expect(justCompleted.completedWaterTasks).toBe(2);
-    expect(getOccupiedWellWorkCells(justCompleted)).toEqual([]);
-    expect(getAvailableWellWorkCells(map, justCompleted)).toEqual(DEFAULT_WELL_WORK_CELLS);
-    expect(getVillagerById(justCompleted, 'villager-1')?.activity).toBe('returning-to-route');
-    expect(getVillagerById(justCompleted, 'villager-2')?.activity).toBe('returning-to-route');
+    expect(getOccupiedWellWorkCells(justCompleted)).toHaveLength(2);
+    expect(getAvailableWellWorkCells(map, justCompleted)).toEqual([]);
+    expect(getVillagerById(justCompleted, 'villager-1')?.activity).toBe('gathering-water');
+    expect(getVillagerById(justCompleted, 'villager-2')?.activity).toBe('gathering-water');
+
+    // Stopping both immediately frees the well spots and starts returning to routes
+    const stopped1 = stopVillagerTask(justCompleted, 'villager-1');
+    const stopped2 = stopVillagerTask(stopped1.state, 'villager-2');
+    expect(stopped1.ok).toBe(true);
+    expect(stopped2.ok).toBe(true);
+    expect(getOccupiedWellWorkCells(stopped2.state)).toEqual([]);
+    expect(getAvailableWellWorkCells(map, stopped2.state)).toEqual(DEFAULT_WELL_WORK_CELLS);
+    expect(getVillagerById(stopped2.state, 'villager-1')?.activity).toBe('returning-to-route');
+    expect(getVillagerById(stopped2.state, 'villager-2')?.activity).toBe('returning-to-route');
 
     // Return segments complete back to each villager's own loop
-    const bothReturned = advanceVillageTicks(justCompleted, ticksPerCell);
+    const bothReturned = advanceVillageTicks(stopped2.state, ticksPerCell);
     expect(getVillagerById(bothReturned, 'villager-1')?.activity).toBe('walking-route');
     expect(getVillagerById(bothReturned, 'villager-1')?.villager.currentCell).toEqual({
       col: 5,
@@ -281,10 +304,14 @@ describe('multi-villager water-gathering simulation', () => {
       expect(thirdRejectedGathering.state).toBe(gatheringBoth);
     }
 
-    // Complete tasks -> frees spots -> Villager 3 can now gather water
+    // Complete round 1 -> still holds well spots until stopped
     const afterCompletion = advanceVillageTicks(gatheringBoth, 4);
     expect(afterCompletion.resources.water).toBe(2);
-    const thirdAccepted = assignGatherWaterTask(map, afterCompletion, 'villager-3');
+    const stopped1 = stopVillagerTask(afterCompletion, 'villager-1');
+    expect(stopped1.ok).toBe(true);
+    if (!stopped1.ok) return;
+    // Stopping villager-1 frees its well spot immediately even while returning
+    const thirdAccepted = assignGatherWaterTask(map, stopped1.state, 'villager-3');
     expect(thirdAccepted.ok).toBe(true);
     if (!thirdAccepted.ok) return;
     expect(getVillagerById(thirdAccepted.state, 'villager-3')?.activeTask?.workCell).toEqual({
@@ -292,12 +319,19 @@ describe('multi-villager water-gathering simulation', () => {
       row: 7,
     });
 
+    // Can switch directly from gather-water to gather-stone without returning first
+    const switchedToStone = assignGatherStoneTask(map, thirdAccepted.state, 'villager-3');
+    expect(switchedToStone.ok).toBe(true);
+    expect(getVillagerById(switchedToStone.state, 'villager-3')?.activity).toBe(
+      'moving-to-stone',
+    );
+
     // Missing well or blocked work cells on map fail cleanly without mutating water stock
     const mapWithoutWell = {
       ...map,
       props: map.props.filter((prop) => prop.id !== WELL_PROP_ID),
     };
-    const missingWell = assignGatherWaterTask(mapWithoutWell, afterCompletion, 'villager-1');
+    const missingWell = assignGatherWaterTask(mapWithoutWell, afterCompletion, 'villager-3');
     expect(missingWell.ok).toBe(false);
     if (!missingWell.ok) {
       expect(missingWell.reason).toBe('well-not-found');
@@ -315,7 +349,7 @@ describe('multi-villager water-gathering simulation', () => {
     const blockedWork = assignGatherWaterTask(
       mapBlockedWorkCells,
       afterCompletion,
-      'villager-1',
+      'villager-3',
     );
     expect(blockedWork.ok).toBe(false);
     if (!blockedWork.ok) {
@@ -331,9 +365,12 @@ describe('multi-villager water-gathering simulation', () => {
     expect(assigned.ok).toBe(true);
     if (!assigned.ok) return;
 
-    // 16 ticks to well + 4 ticks gathering = 20 ticks -> enters returning-to-route at (6,7)
-    const startedReturn = advanceVillageTicks(assigned.state, 20);
-    const midReturn = advanceVillageTick(startedReturn);
+    // 16 ticks to well + 4 ticks gathering = 20 ticks -> completes 1 water, stays gathering until stopped
+    const completedRound = advanceVillageTicks(assigned.state, 20);
+    const stoppedReturn = stopVillagerTask(completedRound, 'villager-1');
+    expect(stoppedReturn.ok).toBe(true);
+    if (!stoppedReturn.ok) return;
+    const midReturn = advanceVillageTick(stoppedReturn.state);
     const v1Mid = getVillagerById(midReturn, 'villager-1')!;
     expect(v1Mid.activity).toBe('returning-to-route');
     expect(v1Mid.villager.position).toEqual({ col: 5.75, row: 7 });
@@ -389,5 +426,129 @@ describe('multi-villager water-gathering simulation', () => {
 
     const clamped = advanceVillageSimulationElapsed(0, 5000, defaultAssigned2.state);
     expect(clamped.ticksAdvanced).toBe(Math.floor(MAX_FRAME_DELTA_MS / SIMULATION_TICK_MS));
+  });
+
+  it('switches cleanly between every pair of the four jobs while walking, working, and returning with no jumps or blocked cells', () => {
+    const map = createSampleMap();
+    const baseOptions = {
+      ticksPerCell: 4,
+      workTicksRequired: 8,
+      stoneWorkTicksRequired: 8,
+      foodWorkTicksRequired: 8,
+      constructionWorkTicksRequired: 20,
+      initialStone: 3,
+    };
+
+    type JobKind = 'gather-water' | 'gather-stone' | 'tend-plot' | 'construct-building';
+    const jobs: readonly JobKind[] = [
+      'gather-water',
+      'gather-stone',
+      'tend-plot',
+      'construct-building',
+    ];
+    const assignJob = (
+      state: VillageSimulationState,
+      job: JobKind,
+    ) => {
+      switch (job) {
+        case 'gather-water':
+          return assignGatherWaterTask(map, state, 'villager-2');
+        case 'gather-stone':
+          return assignGatherStoneTask(map, state, 'villager-2');
+        case 'tend-plot':
+          return assignTendPlotTask(map, state, 'villager-2');
+        case 'construct-building':
+          return assignConstructBuildingTask(
+            map,
+            state,
+            'villager-2',
+            'placeholder-building-1',
+          );
+      }
+    };
+
+    for (const fromJob of jobs) {
+      for (const toJob of jobs) {
+        for (const phase of ['walking', 'working', 'returning'] as const) {
+          let sim = createVillageSimulation(map, baseOptions);
+          const placed = placeVillageBuildingAt(map, sim, { col: 10, row: 8 });
+          expect(placed.ok).toBe(true);
+          sim = placed.state;
+
+          const startRes = assignJob(sim, fromJob);
+          expect(startRes.ok, `${fromJob}->${toJob} (${phase}) start`).toBe(true);
+          sim = startRes.state;
+
+          if (phase === 'walking') {
+            sim = advanceVillageTicks(sim, 2);
+          } else {
+            let guard = 0;
+            while (guard < 120) {
+              const v = getVillagerById(sim, 'villager-2')!;
+              if (
+                v.activity === 'gathering-water' ||
+                v.activity === 'gathering-stone' ||
+                v.activity === 'tending-plot' ||
+                v.activity === 'constructing'
+              ) {
+                break;
+              }
+              sim = advanceVillageTick(sim);
+              guard += 1;
+            }
+            sim = advanceVillageTicks(sim, 2);
+            if (phase === 'returning') {
+              const stopped = stopVillagerTask(sim, 'villager-2');
+              expect(stopped.ok, `${fromJob}->${toJob} (${phase}) stop`).toBe(true);
+              sim = advanceVillageTicks(stopped.state, 2);
+            }
+          }
+
+          const before = getVillagerById(sim, 'villager-2')!;
+          const result = assignJob(sim, toJob);
+
+          if (fromJob === toJob && phase !== 'returning') {
+            expect(result.ok, `${fromJob}->${toJob} (${phase}) same`).toBe(false);
+            if (!result.ok) {
+              expect(result.reason).toBe('task-already-active');
+              expect(result.state).toBe(sim);
+            }
+            continue;
+          }
+
+          expect(result.ok, `${fromJob}->${toJob} (${phase}) switch`).toBe(true);
+          if (!result.ok) continue;
+
+          const after = getVillagerById(result.state, 'villager-2')!;
+          // No position jump at switch instant
+          expect(
+            Math.abs(after.villager.position.col - before.villager.position.col) +
+              Math.abs(after.villager.position.row - before.villager.position.row),
+            `${fromJob}->${toJob} (${phase}) switch jump`,
+          ).toBeLessThanOrEqual(0.0001);
+
+          // Route is validated walkable and avoids placed building footprint
+          expect(after.activeTask?.kind).toBe(toJob);
+          expect(validateWalkablePath(map, after.activeTask!.route)).toEqual({
+            valid: true,
+          });
+          // Every step stays on walkable ground and moves smoothly
+          let stepSim = result.state;
+          let prevPos = after.villager.position;
+          for (let t = 0; t < 10; t += 1) {
+            stepSim = advanceVillageTick(stepSim);
+            const v = getVillagerById(stepSim, 'villager-2')!;
+            const dist =
+              Math.abs(v.villager.position.col - prevPos.col) +
+              Math.abs(v.villager.position.row - prevPos.row);
+            expect(dist, `${fromJob}->${toJob} (${phase}) tick ${t}`).toBeLessThanOrEqual(
+              0.3,
+            );
+            expect(getCellAt(map, v.villager.currentCell)?.walkable).toBe(true);
+            prevPos = v.villager.position;
+          }
+        }
+      }
+    }
   });
 });
