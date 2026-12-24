@@ -1348,13 +1348,13 @@ export default function App() {
                             : 'chapter-step'
                       }
                     >
-                      <div className="chapter-step-row">
-                        <span className="chapter-step-title">
-                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                      <span className="chapter-step-name">
+                        <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                        <span>
                           {step.stepNumber}. {step.title}
                         </span>
-                        <span className="chapter-step-count">{step.progressLabel}</span>
-                      </div>
+                      </span>
+                      <span className="chapter-step-progress">{step.progressLabel}</span>
                     </li>
                   ))}
                 </ol>

@@ -117,10 +117,14 @@ import {
   VILLAGE_ASSET_BY_KEY,
   VILLAGE_ASSET_SPECS,
   getBuildingAssetSpec,
+  getPropPicture,
   getVillagerAssetKey,
+  getWallPieceFrame,
+  isVillagerBehindTree,
   resolveVillageAssetUrl,
   shouldFlipVillagerSprite,
   type VillageAssetKey,
+  type VillageAssetSpec,
 } from './villageAssets';
 
 export const DAY_PHASE_LIGHTING: Record<
@@ -132,6 +136,12 @@ export const DAY_PHASE_LIGHTING: Record<
   evening: { color: 0xd97b38, alpha: 0.16 },
   night: { color: 0x1c2b4a, alpha: 0.26 },
 };
+
+/** Strength of a tree picture while a villager is behind it. */
+const TREE_FADED_ALPHA = 0.5;
+
+/** Time a tree takes to fade fully between clear and faded. */
+const TREE_FADE_MS = 200;
 
 const DAY_PHASE_LABELS: Record<DayPhase, string> = {
   morning: 'Morning',
@@ -211,6 +221,13 @@ function getVillagerPalette(villagerId: string): VillagerVisualPalette {
   return VILLAGER_PALETTES[(num - 1) % VILLAGER_PALETTES.length] ?? DEFAULT_PALETTE;
 }
 
+interface TreeVisual {
+  readonly sprite: Phaser.GameObjects.Image;
+  readonly assetKey: VillageAssetKey;
+  readonly displayWidth: number;
+  readonly anchorWorld: WorldPoint;
+}
+
 function cellsEqual(a: GridCell | null, b: GridCell | null): boolean {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -240,6 +257,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly placedBuildingSprites = new Map<string, Phaser.GameObjects.Image>();
   private readonly renderedBuildingKeys = new Map<string, string>();
   private readonly propSprites: Phaser.GameObjects.Image[] = [];
+  private readonly treeVisuals: TreeVisual[] = [];
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
   private foodPlotSprite: Phaser.GameObjects.Image | null = null;
   private waitingWaterLabel: Phaser.GameObjects.Text | null = null;
@@ -277,7 +295,15 @@ export class IsometricMapScene extends Phaser.Scene {
       return;
     }
     for (const spec of VILLAGE_ASSET_SPECS) {
-      this.load.image(spec.key, resolveVillageAssetUrl(spec.path));
+      const url = resolveVillageAssetUrl(spec.path);
+      if (spec.frameSize !== undefined) {
+        this.load.spritesheet(spec.key, url, {
+          frameWidth: spec.frameSize,
+          frameHeight: spec.frameSize,
+        });
+      } else {
+        this.load.image(spec.key, url);
+      }
     }
   }
 
@@ -293,6 +319,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.placedBuildingSprites.clear();
     this.renderedBuildingKeys.clear();
     this.propSprites.length = 0;
+    this.treeVisuals.length = 0;
     this.foodPlotGraphics = null;
     this.foodPlotSprite = null;
     this.waitingWaterLabel = null;
@@ -313,6 +340,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.syncWaitingWaterIndicator();
     this.syncPlacedBuildingVisuals();
     this.createVillagerVisuals();
+    this.updateTreeFade(TREE_FADE_MS);
 
     this.daylightOverlayGraphics = this.add.graphics();
     this.daylightOverlayGraphics.setName('day-cycle-lighting');
@@ -360,6 +388,7 @@ export class IsometricMapScene extends Phaser.Scene {
         this.emitSnapshot();
       }
     }
+    this.updateTreeFade(delta);
   }
 
   panDirection(direction: PanDirection): void {
@@ -1080,6 +1109,7 @@ export class IsometricMapScene extends Phaser.Scene {
       sprite.destroy();
     }
     this.propSprites.length = 0;
+    this.treeVisuals.length = 0;
     this.foodPlotGraphics = null;
     if (this.foodPlotSprite) {
       this.foodPlotSprite.destroy();
@@ -1106,6 +1136,51 @@ export class IsometricMapScene extends Phaser.Scene {
 
   private hasLoadedTexture(key: VillageAssetKey): boolean {
     return typeof this.textures?.exists === 'function' && this.textures.exists(key);
+  }
+
+  /** Adds a picture at its ground anchor, or returns null so the caller can draw its fallback. */
+  private addPicture(
+    spec: VillageAssetSpec,
+    anchor: WorldPoint,
+    depth: number,
+    name: string,
+    displayWidth = spec.displayWidth,
+    frame?: number,
+  ): Phaser.GameObjects.Image | null {
+    if (!this.hasLoadedTexture(spec.key) || typeof this.add?.image !== 'function') {
+      return null;
+    }
+    const sprite = this.add.image(anchor.x, anchor.y, spec.key, frame);
+    sprite.setName(name);
+    sprite.setOrigin(spec.originX, spec.originY);
+    sprite.setDisplaySize(
+      displayWidth,
+      (displayWidth * spec.displayHeight) / spec.displayWidth,
+    );
+    sprite.setDepth(depth);
+    this.propSprites.push(sprite);
+    return sprite;
+  }
+
+  /** Eases each tree toward half strength while it covers a villager, and back afterwards. */
+  private updateTreeFade(deltaMs: number): void {
+    if (this.treeVisuals.length === 0) return;
+    const villagerPoints = this.simulation.villagers.map((entry) =>
+      gridToWorld(entry.villager.position),
+    );
+    const maxStep = ((1 - TREE_FADED_ALPHA) * deltaMs) / TREE_FADE_MS;
+    for (const { sprite, assetKey, displayWidth, anchorWorld } of this.treeVisuals) {
+      const covers = villagerPoints.some((point) =>
+        isVillagerBehindTree(assetKey, displayWidth, anchorWorld, point),
+      );
+      const target = covers ? TREE_FADED_ALPHA : 1;
+      if (sprite.alpha === target) continue;
+      sprite.setAlpha(
+        target < sprite.alpha
+          ? Math.max(target, sprite.alpha - maxStep)
+          : Math.min(target, sprite.alpha + maxStep),
+      );
+    }
   }
 
   private ensureVillagerSprite(villagerId: string): Phaser.GameObjects.Image | null {
@@ -1949,6 +2024,14 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   private drawGroundLayer(): void {
+    const groundPicture = this.addPicture(
+      VILLAGE_ASSET_BY_KEY['village-ground'],
+      { x: this.mapBounds.centerX, y: this.mapBounds.centerY },
+      10,
+      'village-ground-sprite',
+    );
+    if (groundPicture) return;
+
     const graphics = this.add.graphics();
     graphics.setDepth(10);
 
@@ -2022,9 +2105,20 @@ export class IsometricMapScene extends Phaser.Scene {
       if (cell.terrain !== 'terrace-wall') continue;
 
       const anchor = gridToWorld(cell);
+      const depth = getDepthKey(anchor, 0);
+      const wallPicture = this.addPicture(
+        VILLAGE_ASSET_BY_KEY['terrace-walls'],
+        anchor,
+        depth,
+        `terrace-wall-${cell.col}-${cell.row}`,
+        undefined,
+        getWallPieceFrame(this.map, cell),
+      );
+      if (wallPicture) continue;
+
       const [top, right, bottom, left] = getTileDiamond(cell);
       const graphics = this.add.graphics();
-      graphics.setDepth(getDepthKey(anchor, 0));
+      graphics.setDepth(depth);
 
       // South-west face
       graphics.fillStyle(0x9a8d75, 1);
@@ -2077,7 +2171,6 @@ export class IsometricMapScene extends Phaser.Scene {
   }
 
   private drawPlaceholderProps(): void {
-    const hasDwellingTexture = this.hasLoadedTexture('dwelling-completed');
     for (const prop of this.map.props) {
       if (prop.kind === 'growing-plot') {
         continue;
@@ -2085,14 +2178,20 @@ export class IsometricMapScene extends Phaser.Scene {
       const anchorWorld = getFootprintAnchorWorld(prop.footprint);
       const depth = getDepthKey(anchorWorld, 1);
 
-      if (prop.kind === 'stone-house' && hasDwellingTexture && typeof this.add?.image === 'function') {
-        const spec = VILLAGE_ASSET_BY_KEY['dwelling-completed'];
-        const sprite = this.add.image(anchorWorld.x, anchorWorld.y, spec.key);
-        sprite.setName(`prop-sprite-${prop.id}`);
-        sprite.setOrigin(spec.originX, spec.originY);
-        sprite.setDisplaySize(spec.displayWidth, spec.displayHeight);
-        sprite.setDepth(depth);
-        this.propSprites.push(sprite);
+      const picture = getPropPicture(prop);
+      const sprite =
+        picture &&
+        this.addPicture(
+          VILLAGE_ASSET_BY_KEY[picture.assetKey],
+          anchorWorld,
+          depth,
+          `prop-sprite-${prop.id}`,
+          picture.displayWidth,
+        );
+      if (sprite) {
+        if (prop.kind === 'terrace-tree') {
+          this.treeVisuals.push({ sprite, ...picture, anchorWorld });
+        }
         continue;
       }
 
@@ -2553,7 +2652,9 @@ export class IsometricMapScene extends Phaser.Scene {
           ? getBuildingAssetSpec(building.status)
           : building.kind === GROWING_FIELD_KIND && building.status === 'completed'
             ? VILLAGE_ASSET_BY_KEY['cultivated-plot']
-            : null;
+            : building.kind === RAIN_CISTERN_KIND && building.status === 'completed'
+              ? VILLAGE_ASSET_BY_KEY['rain-cistern']
+              : null;
       const hasBuildingTexture =
         buildingSpec !== null &&
         this.hasLoadedTexture(buildingSpec.key) &&
@@ -2609,7 +2710,7 @@ export class IsometricMapScene extends Phaser.Scene {
           );
         }
       } else if (building.kind === RAIN_CISTERN_KIND && building.status === 'completed') {
-        // Simple drawn stone rain cistern matching the village well style (no unapproved picture).
+        // Simple drawn stone rain cistern used when the picture is missing.
         graphics.fillStyle(0xa89f8d, 1);
         graphics.lineStyle(2, 0x6f6656, 1);
         graphics.fillEllipse(0, 0, 56, 28);

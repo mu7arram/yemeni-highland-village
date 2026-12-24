@@ -13,7 +13,7 @@ function applyCanvasAttributes(canvas: HTMLCanvasElement): void {
   canvas.setAttribute('role', 'img');
   canvas.setAttribute(
     'aria-label',
-    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with illustrated villagers, highland dwellings, construction sites, and cultivated plot alongside remaining geometric landmark placeholders. Use the map, villager task controls, placement controls, or keyboard navigation below.',
+    'Interactive 16 by 16 isometric map of the Yemeni Highland Village with hand-painted ground, terrace walls, trees, landmarks, dwellings, and villagers. Use the map, villager task controls, placement controls, or keyboard navigation below.',
   );
 }
 

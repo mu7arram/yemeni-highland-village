@@ -385,3 +385,123 @@ All 6 untouched originals (`2048×2048` RGBA PNGs) remain preserved bitwise in i
 - **User approval (`2026-12-15`):** Mu7arram reviewed the combined gameplay-scale and original-vs-cleaned comparison sheets (`review-combined-scene.png`, `review-original-vs-cleaned.png`, `review.html`) and explicitly approved all 6 candidates as-is, confirmed `Nano Banana 3` / Gemini app provenance for all 6 (including `villager-1`), and approved WebP export into `public/assets/village/`.
 - **Rights note (`D-009`):** Under the [Google Terms of Service](https://policies.google.com/terms?hl=en-US), Google does not claim ownership over original user-generated content, while the user remains responsible for Terms compliance and third-party rights; not claiming ownership does not independently establish exclusivity or settle commercial-distribution rights.
 - **Promotion:** Runtime WebP exports (`public/assets/village/*.webp`, `257,710 B` total) are cataloged in `docs/ASSET_MANIFEST.md` and `docs/ASSET_CREDITS.md` and wired into `src/game/villageAssets.ts` and `src/game/isometricMapScene.ts`. Master `2048×2048` originals and cleaned intermediates remain isolated inside ignored `art-workbench/set-01-guided-village/`.
+
+## Set 02 — Village surroundings ([issue #48](https://github.com/mu7arram/yemeni-highland-village/issues/48))
+
+Text-only prompts used by `mu7arram` in the Gemini app. Each result is saved as an original in ignored `art-workbench/set-02-village-surroundings/`, in the folder named below. The well reuses the shallow well chosen in Study 04.
+
+### Set 02 #1. Highland earth — `ground-earth/`
+
+```text
+Generate one square 1:1 hand-painted ground texture for a 2D storybook game set in a fictional rural village inspired by Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show dry, pale highland earth seen from directly above, as a flat surface: warm light beige soil close to hex color #D8CCB0, with fine cracks, tiny scattered pebbles and a few very small tufts of dry grass. Spread the details evenly at a small, similar size across the whole image so every area looks equally calm, and let the pattern continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm brush marks, low contrast, muted earth tones and even, flat, shadow-free daylight.
+```
+
+### Set 02 #2. Village clearing — `ground-clearing/`
+
+```text
+Generate one square 1:1 hand-painted ground texture for a 2D storybook game set in a fictional rural village inspired by Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show smooth, packed village earth seen from directly above, as a flat surface worn soft by daily footsteps: pale warm cream soil close to hex color #E3D9C0, with faint scuff marks, fine dust and a few tiny flat stones pressed into the ground. Spread the details evenly at a small, similar size across the whole image so every area looks equally calm, and let the pattern continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm brush marks, very low contrast, muted earth tones and even, flat, shadow-free daylight.
+```
+
+### Set 02 #3. Terraced farmland — `ground-farmland/`
+
+```text
+Generate one square 1:1 hand-painted ground texture for a 2D storybook game set in a fictional rural village inspired by Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show resting terrace farmland seen from directly above, as a flat surface: warm olive-beige soil close to hex color #C8BD98, with soft, shallow, evenly spaced straight furrows running horizontally from the left edge to the right edge, short dry stubble and a few small muted green shoots. Spread the details evenly at a small, similar size across the whole image so every area looks equally calm, and let the furrows continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm brush marks, low contrast, muted earth and dusty green tones and even, flat, shadow-free daylight.
+```
+
+### Set 02 #4. Stone footpath — `ground-path/`
+
+```text
+Generate one square 1:1 hand-painted ground texture for a 2D storybook game set in a fictional rural village inspired by Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show a simple rural stone footpath surface seen from directly above, as a flat surface: irregular flat mountain stones of similar modest size, about ten stones across the image, worn smooth and set closely in packed earth, in warm grey-beige close to hex color #C9C0AC with slightly darker sandy joints. Spread the stones evenly across the whole image so every area looks equally calm, and let the stones continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm ink outlines around the stones, low contrast, muted stone tones and even, flat, shadow-free daylight.
+```
+
+### Set 02 #5. Terrace wall, front — `wall-face/`
+
+```text
+Generate one square 1:1 hand-painted wall texture for a 2D storybook game set in a fictional rural village inspired by the farming terraces of Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show the face of a traditional dry-stone terrace retaining wall viewed straight on and perfectly flat: rough mountain stones of varied natural shapes fitted tightly together by hand, about eight uneven rows from top to bottom, with small wedge stones in the gaps and thin dark joints. Use warm sandstone and grey-beige stones close to hex color #9A8D75. Spread the stones evenly so every area looks equally calm, and let the stonework continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm ink outlines, gentle contrast, muted stone tones and even, flat daylight.
+```
+
+### Set 02 #6. Terrace wall, top — `wall-top/`
+
+```text
+Generate one square 1:1 hand-painted stone texture for a 2D storybook game set in a fictional rural village inspired by the farming terraces of Yemen's western highlands. Deliver a 2048x2048 PNG, fully opaque, with the texture filling the entire image from edge to edge.
+
+Show the top of a wide dry-stone terrace wall seen from directly above, as a flat surface: broad, rough, flat capping stones, about five stones across the image, fitted closely with small stones and a little pale soil in the gaps. Use sunlit warm sandstone close to hex color #BCB096. Spread the stones evenly so every area looks equally calm, and let the stonework continue naturally past all four edges.
+
+Use soft hand-painted storybook watercolor with delicate warm ink outlines, gentle contrast, muted stone tones and even, flat daylight.
+```
+
+### Set 02 #7. Grain store — `grain-store/`
+
+```text
+Generate one isolated 2D isometric game sprite of a small village grain store for a fictional rural village inspired by Yemen's western highlands, sized to fit inside a single 1x1 game tile on a strict 2:1 isometric diamond. The delivered image must be a 2048x2048 PNG with a truly transparent background and true alpha transparency outside the sprite (if transparent PNG is unavailable, use a completely blank solid cream background for later cleanup).
+
+Center the object in the canvas with generous empty margin on all four sides. Show an underground grain pit as it appears above the ground: a low round ring of rough warm sandstone around the narrow opening, a heavy round stone cover resting partly to one side with clay around the rim, golden sorghum grain visible just inside the opening, and one plain woven basket of grain standing close beside it. Keep everything low, compact and grouped tightly inside the diamond, touching the ground directly, with bold simple shapes that stay clear when scaled down to 100 pixels wide.
+
+Use a strict 2:1 isometric game-asset camera angle (orthographic feel), soft hand-painted storybook watercolor illustration with delicate warm ink outlines, muted sandstone and earth tones, calm warm daylight from the upper left, crisp outer contours, and only a short soft contact shadow tucked directly beneath the object. Show only this single grain store.
+```
+
+### Set 02 #8. Wild olive tree — `tree-olive/`
+
+```text
+Generate one isolated 2D isometric game sprite of a single mature wild olive tree for a fictional rural village inspired by Yemen's western highlands, standing on a single 1x1 game tile. The delivered image must be a 2048x2048 PNG with a truly transparent background and true alpha transparency outside the sprite (if transparent PNG is unavailable, use a completely blank solid cream background for later cleanup).
+
+Center the tree in the canvas with generous empty margin on all four sides, with the base of the trunk at the center of its ground position. Show a short, sturdy, gently twisted grey-brown trunk and a compact, rounded, slightly uneven crown of small dusty olive-green leaves grouped into a few large soft clumps. Make the crown about as wide as the tree is tall, with a solid, clean outer edge that stays clear when scaled down to 110 pixels tall. The bare roots meet the transparent background directly.
+
+Use a strict 2:1 isometric game-asset camera angle (orthographic feel), soft hand-painted storybook watercolor illustration with delicate warm ink outlines, muted highland greens and earth tones, calm warm daylight from the upper left, crisp outer contours, and only a short soft contact shadow tucked directly beneath the trunk. Show only this single tree.
+```
+
+### Set 02 #9. Juniper tree — `tree-juniper/`
+
+```text
+Generate one isolated 2D isometric game sprite of a single mature mountain juniper tree for a fictional rural village inspired by Yemen's western highlands, standing on a single 1x1 game tile. The delivered image must be a 2048x2048 PNG with a truly transparent background and true alpha transparency outside the sprite (if transparent PNG is unavailable, use a completely blank solid cream background for later cleanup).
+
+Center the tree in the canvas with generous empty margin on all four sides, with the base of the trunk at the center of its ground position. Show a rugged reddish-brown trunk with a slight lean from the mountain wind, and an uneven, broadly tapering crown of dense deep grey-green foliage arranged in a few layered soft clumps with small gaps between them. Make the tree a little taller than it is wide, with a solid, clean outer edge that stays clear when scaled down to 120 pixels tall. The bare roots meet the transparent background directly.
+
+Use a strict 2:1 isometric game-asset camera angle (orthographic feel), soft hand-painted storybook watercolor illustration with delicate warm ink outlines, muted highland greens and earth tones, calm warm daylight from the upper left, crisp outer contours, and only a short soft contact shadow tucked directly beneath the trunk. Show only this single tree.
+```
+
+### Set 02 #10. Limestone boulder — `boulder/`
+
+```text
+Generate one isolated 2D isometric game sprite of a limestone boulder used by villagers as a source of building stone, for a fictional rural village inspired by Yemen's western highlands, sized to fit inside a single 1x1 game tile on a strict 2:1 isometric diamond. The delivered image must be a 2048x2048 PNG with a truly transparent background and true alpha transparency outside the sprite (if transparent PNG is unavailable, use a completely blank solid cream background for later cleanup).
+
+Center the object in the canvas with generous empty margin on all four sides. Show one large, low, weathered pale limestone boulder with broad angular faces and a few natural cracks, one freshly split lighter face at the front, and three small broken building stones resting close against its base. Keep everything compact inside the diamond, touching the ground directly, with bold simple shapes that stay clear when scaled down to 100 pixels wide.
+
+Use a strict 2:1 isometric game-asset camera angle (orthographic feel), soft hand-painted storybook watercolor illustration with delicate warm ink outlines, pale warm grey and sandstone tones, calm warm daylight from the upper left, crisp outer contours, and only a short soft contact shadow tucked directly beneath the stones. Show only this single boulder group.
+```
+
+### Set 02 #11. Rain cistern — `rain-cistern/`
+
+```text
+Generate one isolated 2D isometric game sprite of a small village rainwater cistern for a fictional rural village inspired by Yemen's western highlands, sized to fit inside a single 1x1 game tile on a strict 2:1 isometric diamond. The delivered image must be a 2048x2048 PNG with a truly transparent background and true alpha transparency outside the sprite (if transparent PNG is unavailable, use a completely blank solid cream background for later cleanup).
+
+Center the object in the canvas with generous empty margin on all four sides. Show a low, square, open basin of rough warm sandstone with a smooth pale plaster lining, calm blue-green rainwater filling most of it, two small stone steps leading down to the water inside the basin, and one short stone channel cut into the back rim where rainwater enters. Keep everything low and compact inside the diamond, with the outer stone edges meeting the ground directly, and bold simple shapes that stay clear when scaled down to 100 pixels wide.
+
+Use a strict 2:1 isometric game-asset camera angle (orthographic feel), soft hand-painted storybook watercolor illustration with delicate warm ink outlines, muted sandstone tones, calm warm daylight from the upper left, crisp outer contours, and only a short soft contact shadow tucked directly beneath the bottom stone edge. Show only this single cistern.
+```
+
+### Approval and preparation (2026-12-24)
+
+- **Approval:** `mu7arram` approved all pictures, including both junipers and the Study 04 well, for look and cultural fit.
+- **Preparation:** the haze and loose marks around each object were removed; the objects and their ground shadows were kept. The ground was laid out flat, blended and tilted, and the walls were cut into one piece per cell.
+- **Exports:** nine WebP files, `940,794 B` in total, listed in `docs/ASSET_MANIFEST.md`.

@@ -17,4 +17,4 @@ Before a set is approved, align camera projection, scale, light direction, palet
 
 ## Current status
 
-The first reviewed village art set (`public/assets/village/*.webp`, Set 01) renders the three villagers, highland dwellings, unfinished construction stages, and cultivated plot in the Phaser scene. Ground tiles, terrace retaining walls, the village well, granary, trees, and boulders remain geometric placeholders pending later art sets.
+The first reviewed village art set (`public/assets/village/*.webp`, Set 01) renders the three villagers, highland dwellings, unfinished construction stages, and cultivated plot in the Phaser scene. Set 02 renders the ground, terrace walls, trees, boulders, grain store, well, and finished rain cistern in the same style. Wall fronts are slightly darker than wall tops, ground types blend softly, and the footpath keeps the clearest edge. Unfinished `1×1` sites are still drawn in code.

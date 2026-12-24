@@ -31,11 +31,14 @@ class MockImage {
   displayWidth = 0;
   displayHeight = 0;
   depth = 0;
+  alpha = 1;
+  frame: number | undefined;
   flipX = false;
   destroyed = false;
   texture: { key: string };
 
-  constructor(x: number, y: number, key: string) {
+  constructor(x: number, y: number, key: string, frame?: number) {
+    this.frame = frame;
     this.x = x;
     this.y = y;
     this.texture = { key };
@@ -74,6 +77,11 @@ class MockImage {
   }
 
   setVisible(): this {
+    return this;
+  }
+
+  setAlpha(value: number): this {
+    this.alpha = value;
     return this;
   }
 
@@ -242,6 +250,9 @@ vi.mock('phaser', () => {
       image: (key: string, url: string) => {
         this.loadedImages.push({ key, url });
       },
+      spritesheet: (key: string, url: string) => {
+        this.loadedImages.push({ key, url });
+      },
     };
     readonly textures = {
       exists: (key: string) => this.loadedTextureKeys.has(key),
@@ -252,8 +263,8 @@ vi.mock('phaser', () => {
         this.createdGraphics.push(g);
         return g;
       },
-      image: (x: number, y: number, key: string) => {
-        const img = new MockImage(x, y, key);
+      image: (x: number, y: number, key: string, frame?: number) => {
+        const img = new MockImage(x, y, key, frame);
         this.createdImages.push(img);
         return img;
       },
@@ -1744,7 +1755,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     scene.preload();
 
     const queued = getLoadedImages(scene);
-    expect(queued).toHaveLength(6);
+    expect(queued).toHaveLength(15);
     expect(queued.map((entry) => entry.key)).toEqual([
       'villager-1',
       'villager-2',
@@ -1752,6 +1763,15 @@ describe('IsometricMapScene local save export and load integration', () => {
       'dwelling-completed',
       'dwelling-construction',
       'cultivated-plot',
+      'village-ground',
+      'terrace-walls',
+      'tree-juniper-a',
+      'tree-juniper-b',
+      'tree-olive',
+      'boulder',
+      'grain-store',
+      'village-well',
+      'rain-cistern',
     ]);
     for (const entry of queued) {
       expect(entry.url).toMatch(/assets\/village\/[a-z0-9-]+\.webp$/);
@@ -1886,5 +1906,150 @@ describe('IsometricMapScene local save export and load integration', () => {
 
     (scene.events as unknown as { emit: (ev: string) => void }).emit('shutdown');
     expect(getCreatedImages(scene).every((img) => img.destroyed)).toBe(true);
+  });
+
+  it('renders the painted ground, every wall piece, and each landmark at its approved size', () => {
+    const scene = new IsometricMapScene(createSampleMap(), () => {});
+    enableLoadedVillageTextures(scene);
+    scene.create();
+
+    const images = getCreatedImages(scene);
+    const byName = (name: string) => images.find((img) => img.name === name);
+
+    const ground = byName('village-ground-sprite');
+    expect([ground?.x, ground?.y]).toEqual([0, 480]);
+    expect([ground?.displayWidth, ground?.displayHeight]).toEqual([2048, 1024]);
+
+    const walls = images.filter((img) => img.name.startsWith('terrace-wall-'));
+    expect(walls).toHaveLength(24);
+    for (const wall of walls) {
+      expect(wall.depth).toBe(getDepthKey({ x: wall.x, y: wall.y }, 0));
+    }
+    expect(byName('terrace-wall-6-4')?.frame).toBe(10);
+    expect(byName('terrace-wall-1-11')?.frame).toBe(5);
+
+    const shown = Object.fromEntries(
+      images
+        .filter((img) => img.name.startsWith('prop-sprite-'))
+        .map((img) => [img.name.slice(12), [img.texture.key, img.displayWidth]]),
+    );
+    expect(shown).toEqual({
+      'house-north-west': ['dwelling-completed', 376],
+      'house-north-east': ['dwelling-completed', 376],
+      'granary-south-west': ['grain-store', 145],
+      'village-well': ['village-well', 150],
+      'tree-upper-west': ['tree-juniper-a', 205],
+      'tree-upper-east': ['tree-olive', 200],
+      'tree-lower-west': ['tree-olive', 200],
+      'tree-lower-east': ['tree-juniper-b', 200],
+      'boulder-upper': ['boulder', 150],
+      'boulder-lower': ['boulder', 130],
+    });
+  });
+
+  it.each(VILLAGE_ASSET_SPECS.map((spec) => spec.key))(
+    'uses only the drawn fallback for %s when that picture is missing',
+    (missingKey) => {
+      const create = (missing: string | null) => {
+        const scene = new IsometricMapScene(createSampleMap(), () => {});
+        enableLoadedVillageTextures(scene);
+        if (missing) {
+          (
+            scene as unknown as { loadedTextureKeys: Set<string> }
+          ).loadedTextureKeys.delete(missing);
+        }
+        scene.create();
+        scene.update(0, SIMULATION_TICK_MS);
+        return getCreatedImages(scene).map((img) => `${img.name}:${img.texture.key}`);
+      };
+
+      const complete = create(null);
+      expect(create(missingKey)).toEqual(
+        complete.filter((entry) => !entry.endsWith(`:${missingKey}`)),
+      );
+    },
+  );
+
+  it('fades a tree to half strength only while a villager is behind it', () => {
+    const scene = new IsometricMapScene(createSampleMap(), () => {});
+    enableLoadedVillageTextures(scene);
+    scene.create();
+    const tree = getCreatedImages(scene).find(
+      (img) => img.name === 'prop-sprite-tree-upper-east',
+    );
+    const internals = scene as unknown as {
+      simulation: ReturnType<typeof createVillageSimulation>;
+      updateTreeFade: (deltaMs: number) => void;
+    };
+    const standAt = (col: number, row: number) => {
+      const [first, ...others] = internals.simulation.villagers;
+      internals.simulation = {
+        ...internals.simulation,
+        villagers: [
+          { ...first, villager: { ...first.villager, position: { col, row } } },
+          ...others,
+        ],
+      };
+    };
+
+    standAt(11, 1);
+    internals.updateTreeFade(100);
+    expect(tree?.alpha).toBeCloseTo(0.75);
+    internals.updateTreeFade(1000);
+    expect(tree?.alpha).toBe(0.5);
+
+    standAt(13, 3);
+    internals.updateTreeFade(1000);
+    expect(tree?.alpha).toBe(1);
+  });
+
+  it('shows the finished rain cistern as a picture, or drawn when that picture is missing', () => {
+    const createWithCistern = (hasPicture: boolean) => {
+      const scene = new IsometricMapScene(createSampleMap(), () => {});
+      enableLoadedVillageTextures(scene);
+      if (!hasPicture) {
+        (
+          scene as unknown as { loadedTextureKeys: Set<string> }
+        ).loadedTextureKeys.delete('rain-cistern');
+      }
+      scene.create();
+      const internals = scene as unknown as {
+        simulation: ReturnType<typeof createVillageSimulation>;
+        syncPlacedBuildingVisuals: () => void;
+      };
+      internals.simulation = {
+        ...internals.simulation,
+        resources: { ...internals.simulation.resources, stone: 4 },
+      };
+      scene.enterPlacementMode({ col: 10, row: 10 }, 'rain-cistern');
+      expect(scene.confirmPlacement().ok).toBe(true);
+      const { buildingPlacement } = internals.simulation;
+      const [site] = buildingPlacement.placedBuildings;
+      const findSprite = () =>
+        getCreatedImages(scene).find(
+          (img) => img.name === `placed-building-sprite-${site.id}`,
+        );
+      expect(findSprite()).toBeUndefined();
+
+      internals.simulation = {
+        ...internals.simulation,
+        buildingPlacement: {
+          ...buildingPlacement,
+          placedBuildings: [{ ...site, status: 'completed' }],
+        },
+      };
+      internals.syncPlacedBuildingVisuals();
+      return { sprite: findSprite(), graphics: getPlacedBuildingGraphics(scene, site.id) };
+    };
+
+    const painted = createWithCistern(true);
+    expect(painted.sprite?.texture.key).toBe('rain-cistern');
+    expect(painted.sprite?.displayWidth).toBe(118);
+
+    const drawn = createWithCistern(false);
+    expect(drawn.sprite).toBeUndefined();
+    expect(
+      drawn.graphics.calls.some((c) => c.method === 'fillEllipse' && c.args[2] === 42),
+    ).toBe(true);
   });
 });
