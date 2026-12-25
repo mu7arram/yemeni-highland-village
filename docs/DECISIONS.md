@@ -103,6 +103,14 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Reason:** Supports variable population (`3` to `9`), oldest-finished-house family arrivals without double-spawning, independent multi-field progress, Rain Cistern dawn water bonuses, and second-chapter tracking while keeping older saves playable.
 - **Consequence:** Loader checks villager count against `3 + arrivedFamilies.length * 2` and checks `lastUpkeep` against `villagersFed` (allowing `remainingWater` to rise by `cisternWaterAdded`). Shut-in completed houses from older saves load cleanly, count as homes, and place arriving family members on the nearest reachable distinct free cells.
 
+## D-014 — Full-window map with controls on top
+
+- **Status:** In review
+- **Date:** 2026-12-24
+- **Decision:** The map fills the browser window and the page never scrolls. Controls sit on top of the map, with one panel open at a time. A separate button uses the browser's own full-screen mode where it exists.
+- **Reason:** The map was a small box in a long page, so players had to scroll between the village and its controls.
+- **Consequence:** New features need a place in an existing panel or the bar above the menu, not a new page section. Land outside the `16×16` map is scenery only. A larger playable map is a separate decision, because it affects routes and saves.
+
 ## Open decisions
 
 - Future production-art automation or provider workflow (revisit when production volume needs and provider terms warrant it).

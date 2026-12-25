@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { createGame } from './game/createGame';
 import type { MapController, MapSnapshot, VillagerSnapshot } from './game/mapBridge';
 import {
@@ -70,6 +70,7 @@ import {
   performSaveVillage,
   type SaveUiState,
 } from './ui/saveUi';
+import { HudIcon } from './ui/HudIcon';
 import {
   INITIAL_TASK_STATUS_MESSAGE,
   deriveVillagerTaskHint,
@@ -198,11 +199,49 @@ const INITIAL_SNAPSHOT: MapSnapshot = {
   viewportHeight: 540,
 };
 
+type HudPanelId = 'goals' | 'villagers' | 'build' | 'day' | 'menu';
+
+const HUD_PANELS: readonly { readonly id: HudPanelId; readonly label: string }[] = [
+  { id: 'goals', label: 'Goals' },
+  { id: 'villagers', label: 'Villagers' },
+  { id: 'build', label: 'Build' },
+  { id: 'day', label: 'Day' },
+  { id: 'menu', label: 'Menu' },
+];
+
+const TOAST_MS = 6000;
+
+/** Resting messages that need no pop-up on the map. */
+const QUIET_MESSAGES: ReadonlySet<string> = new Set([
+  INITIAL_TASK_STATUS_MESSAGE,
+  PLACEMENT_IDLE_MESSAGE,
+  PLACEMENT_EXIT_MESSAGE,
+  'Villager deselected.',
+]);
+
+const KEY_HELP: readonly (readonly [string, string])[] = [
+  ['1–9', 'Select a villager'],
+  ['V', 'Next villager'],
+  ['G', 'Gather water'],
+  ['T', 'Gather stone'],
+  ['F', 'Tend plot'],
+  ['C', 'Build site'],
+  ['B', 'Place a Highland House'],
+  ['Arrows', 'Move the selected tile'],
+  ['WASD or Shift+Arrows', 'Move the map'],
+  ['+ and −', 'Zoom'],
+  ['0', 'Reset the view'],
+  ['Enter', 'Place the building, or center the map'],
+  ['Escape', 'Cancel or deselect'],
+];
+
 export default function App() {
   const sampleMap = useMemo(() => createSampleMap(), []);
   const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
-  const chapterBannerRef = useRef<HTMLElement>(null);
+  const dockButtonRefs = useRef<Map<HudPanelId, HTMLButtonElement>>(new Map());
+  const toastSeqRef = useRef(0);
+  const shownMessagesRef = useRef<readonly string[] | null>(null);
   const villagerRosterRef = useRef<HTMLDivElement>(null);
   const villagerCardRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const controllerRef = useRef<MapController | null>(null);
@@ -235,6 +274,16 @@ export default function App() {
   const [saveUiState, setSaveUiState] = useState<SaveUiState>(() =>
     createInitialSaveUiState(),
   );
+  const [openPanel, setOpenPanel] = useState<HudPanelId | null>(null);
+  const [goalExpanded, setGoalExpanded] = useState(
+    () => window.innerWidth >= 760 && window.innerHeight >= 600,
+  );
+  const [toast, setToast] = useState<{
+    readonly sequence: number;
+    readonly message: string;
+  } | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const canUseFullscreen = document.fullscreenEnabled === true;
   const prevSnapshotRef = useRef<MapSnapshot>(INITIAL_SNAPSHOT);
   const lastAnnouncedWarningDayRef = useRef<number | null>(null);
 
@@ -318,6 +367,8 @@ export default function App() {
     }
 
     if (snapshot.sessionRevision !== prev.sessionRevision) {
+      // A loaded village resets every message; none of them is news.
+      shownMessagesRef.current = null;
       setChapterFailure(null);
       setChapterFeedback({
         tone: snapshot.firstChapter.mode === 'completed' ? 'completed' : 'neutral',
@@ -385,6 +436,9 @@ export default function App() {
     }
 
     if (snapshot.placementActive && !prev.placementActive) {
+      // Clear the view and hand the keyboard to the map, so arrow keys move the building.
+      setOpenPanel(null);
+      gameContainer.current?.focus({ preventScroll: true });
       const previewMsg = snapshot.placementPreview?.message;
       setPlacementStatusMessage(
         previewMsg ? `Placement mode active. ${previewMsg}` : 'Placement mode active.',
@@ -408,6 +462,51 @@ export default function App() {
       setPlacementStatusMessage(snapshot.placementPreview.message);
     }
   }, [snapshot]);
+
+  const showToast = (message: string) => {
+    toastSeqRef.current += 1;
+    setToast({ sequence: toastSeqRef.current, message });
+  };
+
+  useEffect(() => {
+    const messages = [
+      placementStatusMessage,
+      dayCycleStatusMessage,
+      chapterFeedback.message,
+      taskStatusMessage,
+    ];
+    const shown = shownMessagesRef.current;
+    shownMessagesRef.current = messages;
+    if (!shown) return;
+    const changed = messages.find(
+      (message, index) =>
+        message !== shown[index] &&
+        !QUIET_MESSAGES.has(message) &&
+        // The placement bar already shows these messages.
+        !(index === 0 && snapshot.placementActive),
+    );
+    if (changed) {
+      showToast(changed);
+    }
+  }, [
+    placementStatusMessage,
+    dayCycleStatusMessage,
+    chapterFeedback.message,
+    taskStatusMessage,
+    snapshot.placementActive,
+  ]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = window.setTimeout(() => setToast(null), TOAST_MS);
+    return () => window.clearTimeout(timer);
+  }, [toast]);
+
+  useEffect(() => {
+    const syncFullscreen = () => setIsFullscreen(document.fullscreenElement !== null);
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    return () => document.removeEventListener('fullscreenchange', syncFullscreen);
+  }, []);
 
   const selectedInspection = useMemo(
     () =>
@@ -442,28 +541,6 @@ export default function App() {
     [snapshot],
   );
 
-  useLayoutEffect(() => {
-    controllerRef.current?.refreshBounds();
-  }, [
-    chapterUi.mode,
-    chapterUi.activeStep?.id,
-    chapterUi.summaryText,
-    secondChapterUi.mode,
-    secondChapterUi.activeStep?.id,
-    secondChapterUi.summaryText,
-  ]);
-
-  useEffect(() => {
-    const banner = chapterBannerRef.current;
-    if (!banner || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      controllerRef.current?.refreshBounds();
-    });
-    observer.observe(banner);
-    return () => {
-      observer.disconnect();
-    };
-  }, []);
   useEffect(() => {
     const container = villagerRosterRef.current;
     if (!container) return;
@@ -477,7 +554,7 @@ export default function App() {
     return () => {
       observer.disconnect();
     };
-  }, [snapshot.villagers.length]);
+  }, [snapshot.villagers.length, openPanel]);
 
   useEffect(() => {
     const selectedId = snapshot.selectedVillagerId;
@@ -494,7 +571,7 @@ export default function App() {
     } else if (cardBottom > containerBottom) {
       container.scrollTop = cardBottom - container.clientHeight;
     }
-  }, [snapshot.selectedVillagerId]);
+  }, [snapshot.selectedVillagerId, openPanel]);
 
   const dayCycleUi = useMemo(() => deriveDayCycleUiState(snapshot), [snapshot]);
   const placementUi = useMemo(() => derivePlacementUiState(snapshot), [snapshot]);
@@ -525,12 +602,6 @@ export default function App() {
     [snapshot.villagers],
   );
 
-  const canAssignGather = selectedVillager !== null;
-
-  const canAssignTendPlot = selectedVillager !== null;
-
-  const canAssignBuild = selectedVillager !== null;
-
   const hasSelectedActiveTask = selectedVillager?.hasActiveTask ?? false;
 
   const openConstructionSitesCount = useMemo(
@@ -557,6 +628,19 @@ export default function App() {
       sequence: chapterFailureSeqRef.current,
       message,
     });
+  };
+
+  const handleClosePanel = () => {
+    const button = openPanel ? dockButtonRefs.current.get(openPanel) : null;
+    setOpenPanel(null);
+    button?.focus();
+  };
+
+  const handleToggleFullscreen = () => {
+    const change = document.fullscreenElement
+      ? document.exitFullscreen()
+      : document.documentElement.requestFullscreen();
+    change.catch(() => showToast('This browser did not allow full screen.'));
   };
 
   const handleToggleSound = () => {
@@ -607,6 +691,11 @@ export default function App() {
       controller.deselectVillager();
     } else {
       controller.selectVillager(villagerId);
+      if (window.matchMedia('(max-width: 760px)').matches) {
+        // On a phone the list covers the map, so show the villager and their jobs instead.
+        setOpenPanel(null);
+        gameContainer.current?.focus({ preventScroll: true });
+      }
     }
   };
 
@@ -718,6 +807,7 @@ export default function App() {
     try {
       const nextState = await performSaveVillage(saveStore, controller, snapshotState);
       setSaveUiState(nextState);
+      if (nextState.statusMessage) showToast(nextState.statusMessage);
     } finally {
       saveBusyRef.current = false;
     }
@@ -736,6 +826,7 @@ export default function App() {
     try {
       const nextState = await performLoadVillage(saveStore, controller);
       setSaveUiState(nextState);
+      if (nextState.statusMessage) showToast(nextState.statusMessage);
     } finally {
       saveBusyRef.current = false;
     }
@@ -904,896 +995,1445 @@ export default function App() {
     }
   };
 
-  return (
-    <div className="app-shell">
-      <header className="site-header">
-        <a className="wordmark" href="#home" aria-label="Yemeni Highland Village home">
-          <span className="wordmark-mark" aria-hidden="true">Y</span>
-          <span>Yemeni Highland Village</span>
-        </a>
-        <span className="phase-badge">{chapterUi.sitePhaseBadgeText}</span>
-      </header>
+  const goalCard = secondChapterUi.visible
+    ? {
+        badgeClass:
+          secondChapterUi.mode === 'completed'
+            ? 'status-badge-walkable'
+            : secondChapterUi.mode === 'skipped'
+              ? 'status-badge-inactive'
+              : 'status-badge-warning',
+        badgeIcon:
+          secondChapterUi.mode === 'completed'
+            ? '✓'
+            : secondChapterUi.mode === 'skipped'
+              ? '○'
+              : '▸',
+        badgeText: secondChapterUi.headerBadgeText,
+        mode: secondChapterUi.mode,
+        activeStep: secondChapterUi.mode === 'active' ? secondChapterUi.activeStep : null,
+        chapterTitle: 'A growing village',
+        summary: secondChapterUi.summaryText,
+        onSkip: handleSkipSecondChapter,
+        onResume: handleResumeSecondChapter,
+      }
+    : {
+        badgeClass: `status-badge-${chapterUi.headerBadgeTone}`,
+        badgeIcon: chapterUi.headerBadgeIcon,
+        badgeText: chapterUi.headerBadgeText,
+        mode: chapterUi.mode,
+        activeStep: chapterUi.mode === 'active' ? chapterUi.activeStep : null,
+        chapterTitle: 'First village chapter',
+        summary: chapterUi.summaryText,
+        onSkip: handleSkipFirstChapter,
+        onResume: handleResumeFirstChapter,
+      };
 
-      <main id="home" className="page-content">
-        <section className="intro" aria-labelledby="page-title">
-          <p className="eyebrow">A small world in the making</p>
-          <h1 id="page-title">A village takes shape, one gentle task at a time.</h1>
-          <p className="intro-copy">
-            A cozy isometric village-building game inspired by Yemen’s western highlands.
-          </p>
-        </section>
+  const selectedTileAnnouncement = selectedInspection
+    ? [
+        `Selected: Col ${snapshot.selectedCell.col}, Row ${snapshot.selectedCell.row}`,
+        selectedInspection.walkable ? 'Walkable' : 'Blocked',
+        selectedInspection.terrainLabel,
+        selectedInspection.terraceBandLabel,
+        selectedInspection.placedBuilding?.label ?? selectedInspection.prop?.label,
+      ]
+        .filter(Boolean)
+        .join(' · ')
+    : '';
 
-        <section className="world-panel" aria-labelledby="world-heading">
-          <div className="world-panel-heading">
-            <div>
-              <p className="eyebrow">First playable task loop</p>
-              <h2 id="world-heading">The highland village</h2>
-            </div>
-            <div className="panel-badges">
-              <div
-                className="resource-counter day-counter"
-                aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
-              >
-                <svg
-                  className="resource-icon day-counter-icon"
-                  viewBox="0 0 16 16"
-                  width="16"
-                  height="16"
-                  aria-hidden="true"
-                >
-                  {snapshot.dayPhase === 'night' ? (
-                    <path
-                      d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
-                      fill="currentColor"
-                    />
-                  ) : (
-                    <>
-                      <circle cx="8" cy="8" r="3.4" fill="currentColor" />
-                      <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
-                      <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
-                      <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                      <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                    </>
-                  )}
-                </svg>
-                <span>{dayCycleUi.dayLabel} ·</span>
-                <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
-              </div>
-              <div
-                className={
-                  dayCycleUi.hasActiveShortage &&
-                  snapshot.isWaterUpkeepActive &&
-                  snapshot.waterCount < snapshot.dailyWaterRequired
-                    ? 'resource-counter resource-counter-shortage'
-                    : 'resource-counter'
-                }
-                aria-label={
-                  dayCycleUi.waterDaysRemaining !== null
-                    ? `Village water count: ${snapshot.waterCount}, lasts ${dayCycleUi.waterDaysRemaining} ${dayCycleUi.waterDaysRemaining === 1 ? 'day' : 'days'}`
-                    : `Village water count: ${snapshot.waterCount}`
-                }
-              >
-                <svg
-                  className="resource-icon"
-                  viewBox="0 0 16 16"
-                  width="16"
-                  height="16"
-                  aria-hidden="true"
-                >
-                  <path
-                    d="M8 1.5C8 1.5 3.2 7 3.2 10.2a4.8 4.8 0 0 0 9.6 0C12.8 7 8 1.5 8 1.5Z"
-                    fill="currentColor"
-                  />
-                </svg>
-                <span>Water:</span>
-                <strong className="resource-value">{snapshot.waterCount}</strong>
-                {dayCycleUi.waterDaysRemaining !== null ? (
-                  <span className="resource-days">
-                    ({dayCycleUi.waterDaysRemaining}d)
-                  </span>
-                ) : null}
-                {dayCycleUi.hasActiveShortage &&
-                snapshot.isWaterUpkeepActive &&
-                snapshot.waterCount < snapshot.dailyWaterRequired ? (
-                  <span className="resource-alert" aria-hidden="true">
-                    !
-                  </span>
-                ) : null}
-              </div>
-              <div
-                className="resource-counter resource-counter-stone"
-                aria-label={`Village stone count: ${snapshot.stoneCount}`}
-              >
-                <svg
-                  className="resource-icon resource-icon-stone"
-                  viewBox="0 0 16 16"
-                  width="16"
-                  height="16"
-                  aria-hidden="true"
-                >
-                  <polygon
-                    points="3,11.5 4.5,5.5 9,3.5 13.5,6.5 12,12.5 6.5,13.5"
-                    fill="currentColor"
-                  />
-                </svg>
-                <span>Stone:</span>
-                <strong className="resource-value">{snapshot.stoneCount}</strong>
-              </div>
-              <div
-                className={
-                  dayCycleUi.hasActiveShortage &&
-                  snapshot.foodCount < snapshot.dailyFoodRequired
-                    ? 'resource-counter resource-counter-food resource-counter-shortage'
-                    : 'resource-counter resource-counter-food'
-                }
-                aria-label={`Village food count: ${snapshot.foodCount}, lasts ${dayCycleUi.foodDaysRemaining} ${dayCycleUi.foodDaysRemaining === 1 ? 'day' : 'days'}${
-                  dayCycleUi.hasActiveShortage &&
-                  snapshot.foodCount < snapshot.dailyFoodRequired
-                    ? ' (food shortage)'
-                    : ''
-                }`}
-              >
-                <svg
-                  className="resource-icon resource-icon-food"
-                  viewBox="0 0 16 16"
-                  width="16"
-                  height="16"
-                  aria-hidden="true"
-                >
-                  <polygon
-                    points="8,2 14,8 8,14 2,8"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.6"
-                  />
-                  <line
-                    x1="5"
-                    y1="7"
-                    x2="11"
-                    y2="7"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                  <line
-                    x1="5"
-                    y1="9.5"
-                    x2="11"
-                    y2="9.5"
-                    stroke="currentColor"
-                    strokeWidth="1.4"
-                  />
-                </svg>
-                <span>Food:</span>
-                <strong className="resource-value">{snapshot.foodCount}</strong>
-                <span className="resource-days">({dayCycleUi.foodDaysRemaining}d)</span>
-                {dayCycleUi.hasActiveShortage &&
-                snapshot.foodCount < snapshot.dailyFoodRequired ? (
-                  <span className="resource-alert" aria-hidden="true">
-                    !
-                  </span>
-                ) : null}
-              </div>
-              <span className="preview-label">16×16 isometric map</span>
-            </div>
-          </div>
+  const renderMapCallout = () => {
+    if (previewError) return null;
+        const hasChapterCallout =
+          chapterUi.mode === 'active' &&
+          chapterUi.activeStep !== null &&
+          chapterUi.calloutText !== null;
+        const dawnWarning = dayCycleUi.upcomingShortageWarning;
+        if (dawnWarning && (!hasChapterCallout || chapterUi.isShortageCallout)) {
+          return (
+            <p className="dawn-warning-overlay">
+              <span aria-hidden="true">!</span> <span>{dawnWarning}</span>
+            </p>
+          );
+        }
+        if (hasChapterCallout && chapterUi.calloutText) {
+          return (
+            <p
+              className={
+                chapterUi.calloutTone === 'failure'
+                  ? 'chapter-callout map-callout-overlay chapter-callout-failure'
+                  : chapterUi.calloutTone === 'blocked'
+                    ? 'chapter-callout map-callout-overlay chapter-callout-blocked'
+                    : 'chapter-callout map-callout-overlay chapter-callout-in-progress'
+              }
+            >
+              <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
+              <span>{chapterUi.calloutText}</span>
+            </p>
+          );
+        }
+        return null;
+  };
 
-          <section
-            ref={chapterBannerRef}
-            className="chapter-banner"
-            aria-labelledby="chapter-banner-heading"
-          >
-            {secondChapterUi.visible ? (
-              <>
-                <div className="chapter-banner-header">
-                  <div className="chapter-banner-identity">
-                    <span
-                      className={
-                        secondChapterUi.mode === 'completed'
-                          ? 'status-badge status-badge-walkable'
-                          : secondChapterUi.mode === 'skipped'
-                            ? 'status-badge status-badge-inactive'
-                            : 'status-badge status-badge-warning'
-                      }
-                    >
-                      <span aria-hidden="true">
-                        {secondChapterUi.mode === 'completed'
-                          ? '✓'
-                          : secondChapterUi.mode === 'skipped'
-                            ? '○'
-                            : '▸'}
-                      </span>
-                      <span>{secondChapterUi.headerBadgeText}</span>
-                    </span>
-                    {secondChapterUi.mode === 'active' && secondChapterUi.activeStep ? (
-                      <>
-                        <h3 id="chapter-banner-heading" className="chapter-banner-title">
-                          Goal {secondChapterUi.activeStep.stepNumber}:{' '}
-                          {secondChapterUi.activeStep.title}
+  const renderPanel = (panel: HudPanelId) => {
+    switch (panel) {
+      case 'goals':
+        return (
+          <>
+                {secondChapterUi.visible ? (
+                  <section
+                    className="chapter-panel second-chapter-panel"
+                    aria-labelledby="second-chapter-heading"
+                  >
+                    <div className="chapter-header">
+                      <div className="chapter-identity">
+                        <h3 id="second-chapter-heading" className="villager-name">
+                          A growing village
                         </h3>
-                        <span className="chapter-active-progress">
-                          {secondChapterUi.activeStep.progressLabel}
+                        <span
+                          className={
+                            secondChapterUi.mode === 'completed'
+                              ? 'status-badge status-badge-walkable'
+                              : secondChapterUi.mode === 'skipped'
+                                ? 'status-badge status-badge-inactive'
+                                : 'status-badge status-badge-warning'
+                          }
+                        >
+                          <span aria-hidden="true">
+                            {secondChapterUi.mode === 'completed'
+                              ? '✓'
+                              : secondChapterUi.mode === 'skipped'
+                                ? '○'
+                                : '▸'}
+                          </span>
+                          <span>
+                            {secondChapterUi.completedCount} / {secondChapterUi.totalCount}
+                          </span>
                         </span>
-                      </>
-                    ) : (
-                      <h3 id="chapter-banner-heading" className="chapter-banner-title">
-                        A growing village
-                      </h3>
-                    )}
-                  </div>
-
-                  {secondChapterUi.mode === 'active' ? (
-                    <button
-                      type="button"
-                      className="control-button"
-                      onClick={handleSkipSecondChapter}
-                    >
-                      Skip guide
-                    </button>
-                  ) : secondChapterUi.mode === 'skipped' ? (
-                    <button
-                      type="button"
-                      className="control-button control-button-primary"
-                      onClick={handleResumeSecondChapter}
-                    >
-                      Resume guide
-                    </button>
-                  ) : null}
-                </div>
-
-                {secondChapterUi.mode === 'active' && secondChapterUi.activeStep ? (
-                  <p className="chapter-instruction">
-                    {secondChapterUi.activeStep.instruction}
-                  </p>
-                ) : (
-                  <p className="chapter-summary">{secondChapterUi.summaryText}</p>
-                )}
-              </>
-            ) : (
-              <>
-                <div className="chapter-banner-header">
-                  <div className="chapter-banner-identity">
-                    <span
-                      className={
-                        chapterUi.headerBadgeTone === 'walkable'
-                          ? 'status-badge status-badge-walkable'
-                          : chapterUi.headerBadgeTone === 'warning'
-                            ? 'status-badge status-badge-warning'
-                            : chapterUi.headerBadgeTone === 'blocked'
-                              ? 'status-badge status-badge-blocked'
-                              : 'status-badge status-badge-inactive'
-                      }
-                    >
-                      <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
-                      <span>{chapterUi.headerBadgeText}</span>
-                    </span>
-                    {chapterUi.mode === 'active' && chapterUi.activeStep ? (
-                      <>
-                        <h3 id="chapter-banner-heading" className="chapter-banner-title">
-                          Goal {chapterUi.activeStep.stepNumber}: {chapterUi.activeStep.title}
-                        </h3>
-                        <span className="chapter-active-progress">
-                          {chapterUi.activeStep.progressLabel}
-                        </span>
-                      </>
-                    ) : (
-                      <h3 id="chapter-banner-heading" className="chapter-banner-title">
+                      </div>
+                    </div>
+                    <ol className="chapter-steps" aria-label="A growing village goals">
+                      {secondChapterUi.steps.map((step) => (
+                        <li
+                          key={step.id}
+                          className={
+                            step.status === 'completed'
+                              ? 'chapter-step chapter-step-completed'
+                              : step.status === 'active'
+                                ? 'chapter-step chapter-step-active'
+                                : 'chapter-step'
+                          }
+                        >
+                          <span className="chapter-step-name">
+                            <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                            <span>
+                              {step.stepNumber}. {step.title}
+                            </span>
+                          </span>
+                          <span className="chapter-step-progress">{step.progressLabel}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </section>
+                ) : null}
+                <section
+                  className="chapter-panel"
+                  aria-labelledby="chapter-panel-heading"
+                >
+                  <div className="chapter-header">
+                    <div className="chapter-identity">
+                      <h3 id="chapter-panel-heading" className="villager-name">
                         First village chapter
                       </h3>
-                    )}
+                      <span
+                        className={
+                          chapterUi.headerBadgeTone === 'walkable'
+                            ? 'status-badge status-badge-walkable'
+                            : chapterUi.headerBadgeTone === 'warning'
+                              ? 'status-badge status-badge-warning'
+                              : chapterUi.headerBadgeTone === 'blocked'
+                                ? 'status-badge status-badge-blocked'
+                                : 'status-badge status-badge-inactive'
+                        }
+                      >
+                        <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
+                        <span>{chapterUi.headerBadgeText}</span>
+                      </span>
+                    </div>
                   </div>
 
                   {chapterUi.mode === 'active' ? (
-                    <button
-                      type="button"
-                      className="control-button"
-                      onClick={handleSkipFirstChapter}
-                    >
-                      Skip guide
-                    </button>
-                  ) : chapterUi.mode === 'skipped' ? (
-                    <button
-                      type="button"
-                      className="control-button control-button-primary"
-                      onClick={handleResumeFirstChapter}
-                    >
-                      Resume guide
-                    </button>
-                  ) : null}
-                </div>
-
-                {chapterUi.mode === 'active' && chapterUi.activeStep ? (
-                  <p className="chapter-instruction">
-                    {chapterUi.activeStep.instruction}
-                  </p>
-                ) : (
-                  <p className="chapter-summary">{chapterUi.summaryText}</p>
-                )}
-              </>
-            )}
-          </section>
-
-          <div className="game-frame">
-            <div
-              ref={gameContainer}
-              className={
-                snapshot.placementActive
-                  ? 'game-canvas game-canvas-placing'
-                  : 'game-canvas'
-              }
-              hidden={Boolean(previewError)}
-              tabIndex={previewError ? undefined : 0}
-              role="region"
-              aria-label="Interactive 16 by 16 isometric village map"
-              aria-describedby="map-controls-help"
-              onKeyDown={handleCanvasKeyDown}
-              onPointerDown={(event) => {
-                event.currentTarget.focus({ preventScroll: true });
-              }}
-            />
-            {(() => {
-              if (previewError) {
-                return (
-                  <p className="game-fallback" role="status">
-                    {previewError}
-                  </p>
-                );
-              }
-              const hasChapterCallout =
-                chapterUi.mode === 'active' &&
-                chapterUi.activeStep !== null &&
-                chapterUi.calloutText !== null;
-              const dawnWarning = dayCycleUi.upcomingShortageWarning;
-              if (dawnWarning && (!hasChapterCallout || chapterUi.isShortageCallout)) {
-                return (
-                  <p className="dawn-warning-overlay">
-                    <span aria-hidden="true">!</span> <span>{dawnWarning}</span>
-                  </p>
-                );
-              }
-              if (hasChapterCallout && chapterUi.calloutText) {
-                return (
-                  <p
-                    className={
-                      chapterUi.calloutTone === 'failure'
-                        ? 'chapter-callout map-callout-overlay chapter-callout-failure'
-                        : chapterUi.calloutTone === 'blocked'
-                          ? 'chapter-callout map-callout-overlay chapter-callout-blocked'
-                          : 'chapter-callout map-callout-overlay chapter-callout-in-progress'
-                    }
-                  >
-                    <span aria-hidden="true">{chapterUi.calloutIcon}</span>{' '}
-                    <span>{chapterUi.calloutText}</span>
-                  </p>
-                );
-              }
-              return null;
-            })()}
-          </div>
-
-          <div className="sound-bar" role="group" aria-label="Village sound controls">
-            <button
-              type="button"
-              className={
-                soundPrefs.enabled
-                  ? 'control-button sound-toggle sound-toggle-on'
-                  : 'control-button sound-toggle'
-              }
-              aria-pressed={soundPrefs.enabled}
-              onClick={handleToggleSound}
-            >
-              <span aria-hidden="true">{soundPrefs.enabled ? '♪' : '✕'}</span>
-              <span>{soundPrefs.enabled ? 'Sound on' : 'Sound off'}</span>
-            </button>
-            <label className="sound-volume-label" htmlFor="village-volume-slider">
-              <span>Volume</span>
-              <input
-                id="village-volume-slider"
-                className="sound-volume-slider"
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={Math.round(soundPrefs.volume * 100)}
-                aria-label="Village sound volume"
-                onChange={(event) => handleVolumeChange(Number(event.target.value))}
-              />
-              <span className="sound-volume-readout">
-                {Math.round(soundPrefs.volume * 100)}%
-              </span>
-            </label>
-          </div>
-
-          <div className="map-hud">
-            {secondChapterUi.visible ? (
-              <section
-                className="chapter-panel second-chapter-panel"
-                aria-labelledby="second-chapter-heading"
-              >
-                <div className="chapter-header">
-                  <div className="chapter-identity">
-                    <h3 id="second-chapter-heading" className="villager-name">
-                      A growing village
-                    </h3>
-                    <span
-                      className={
-                        secondChapterUi.mode === 'completed'
-                          ? 'status-badge status-badge-walkable'
-                          : secondChapterUi.mode === 'skipped'
-                            ? 'status-badge status-badge-inactive'
-                            : 'status-badge status-badge-warning'
-                      }
-                    >
-                      <span aria-hidden="true">
-                        {secondChapterUi.mode === 'completed'
-                          ? '✓'
-                          : secondChapterUi.mode === 'skipped'
-                            ? '○'
-                            : '▸'}
-                      </span>
-                      <span>
-                        {secondChapterUi.completedCount} / {secondChapterUi.totalCount}
-                      </span>
-                    </span>
-                  </div>
-                </div>
-                <ol className="chapter-steps" aria-label="A growing village goals">
-                  {secondChapterUi.steps.map((step) => (
-                    <li
-                      key={step.id}
-                      className={
-                        step.status === 'completed'
-                          ? 'chapter-step chapter-step-completed'
-                          : step.status === 'active'
-                            ? 'chapter-step chapter-step-active'
-                            : 'chapter-step'
-                      }
-                    >
-                      <span className="chapter-step-name">
-                        <span aria-hidden="true">{step.statusIcon}</span>{' '}
-                        <span>
-                          {step.stepNumber}. {step.title}
-                        </span>
-                      </span>
-                      <span className="chapter-step-progress">{step.progressLabel}</span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ) : null}
-            <section
-              className="chapter-panel"
-              aria-labelledby="chapter-panel-heading"
-            >
-              <div className="chapter-header">
-                <div className="chapter-identity">
-                  <h3 id="chapter-panel-heading" className="villager-name">
-                    First village chapter
-                  </h3>
-                  <span
-                    className={
-                      chapterUi.headerBadgeTone === 'walkable'
-                        ? 'status-badge status-badge-walkable'
-                        : chapterUi.headerBadgeTone === 'warning'
-                          ? 'status-badge status-badge-warning'
-                          : chapterUi.headerBadgeTone === 'blocked'
-                            ? 'status-badge status-badge-blocked'
-                            : 'status-badge status-badge-inactive'
-                    }
-                  >
-                    <span aria-hidden="true">{chapterUi.headerBadgeIcon}</span>
-                    <span>{chapterUi.headerBadgeText}</span>
-                  </span>
-                </div>
-              </div>
-
-              {chapterUi.mode === 'active' ? (
-                <>
-                  <div className="task-progress-row">
-                    <span className="task-progress-owner">Chapter progress</span>
-                    <div
-                      className="task-progress-track"
-                      role="progressbar"
-                      aria-label="First village chapter progress"
-                      aria-valuemin={0}
-                      aria-valuemax={chapterUi.totalCount}
-                      aria-valuenow={chapterUi.completedCount}
-                    >
-                      <div
-                        className="task-progress-fill"
-                        style={{ width: `${chapterUi.progressPercent}%` }}
-                      />
-                    </div>
-                    <span className="task-progress-label">
-                      {chapterUi.completedCount} / {chapterUi.totalCount}
-                    </span>
-                  </div>
-
-                  <ol className="chapter-steps" aria-label="Chapter objectives">
-                    {chapterUi.steps.map((step) => (
-                      <li
-                        key={step.id}
-                        className={
-                          step.status === 'completed'
-                            ? 'chapter-step chapter-step-completed'
-                            : step.status === 'active'
-                              ? 'chapter-step chapter-step-active'
-                              : 'chapter-step chapter-step-upcoming'
-                        }
-                        aria-current={step.status === 'active' ? 'step' : undefined}
-                      >
-                        <span className="chapter-step-name">
-                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
-                          <span>
-                            {step.stepNumber}. {step.title}
-                          </span>
-                        </span>
-                        <span className="chapter-step-progress">{step.progressLabel}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </>
-              ) : (
-                <p className="chapter-summary">{chapterUi.summaryText}</p>
-              )}
-
-              {chapterUi.mode === 'completed' ? (
-                <details className="chapter-recap">
-                  <summary className="chapter-recap-summary">
-                    Completed chapter goals ({chapterUi.completedCount} /{' '}
-                    {chapterUi.totalCount})
-                  </summary>
-                  <ol className="chapter-steps" aria-label="Completed chapter objectives">
-                    {chapterUi.steps.map((step) => (
-                      <li
-                        key={step.id}
-                        className="chapter-step chapter-step-completed"
-                      >
-                        <span className="chapter-step-name">
-                          <span aria-hidden="true">{step.statusIcon}</span>{' '}
-                          <span>
-                            {step.stepNumber}. {step.title}
-                          </span>
-                        </span>
-                        <span className="chapter-step-progress">{step.progressLabel}</span>
-                      </li>
-                    ))}
-                  </ol>
-                </details>
-              ) : null}
-
-              <p
-                className={
-                  chapterFeedback.tone === 'failure'
-                    ? 'chapter-feedback chapter-feedback-failure'
-                    : chapterFeedback.tone === 'blocked'
-                      ? 'chapter-feedback chapter-feedback-blocked'
-                      : chapterFeedback.tone === 'completed'
-                        ? 'chapter-feedback chapter-feedback-completed'
-                        : 'chapter-feedback'
-                }
-                role="status"
-                aria-live="polite"
-              >
-                {chapterFeedback.message}
-              </p>
-            </section>
-
-            <section
-              className="rhythm-panel"
-              aria-labelledby="rhythm-panel-heading"
-            >
-              <div className="rhythm-header">
-                <div className="rhythm-identity">
-                  <h3 id="rhythm-panel-heading" className="villager-name">
-                    Daily rhythm &amp; upkeep
-                  </h3>
-                  <span className="status-badge status-badge-walkable">
-                    <span aria-hidden="true">◷</span>
-                    <span>
-                      {dayCycleUi.dayLabel} · {dayCycleUi.phaseLabel} (
-                      {dayCycleUi.phaseDescription})
-                    </span>
-                  </span>
-                  <span
-                    className={
-                      dayCycleUi.upkeepBadgeTone === 'warning'
-                        ? 'status-badge status-badge-warning'
-                        : dayCycleUi.upkeepBadgeTone === 'walkable'
-                          ? 'status-badge status-badge-walkable'
-                          : 'status-badge status-badge-inactive'
-                    }
-                  >
-                    <span aria-hidden="true">{dayCycleUi.upkeepBadgeIcon}</span>
-                    <span>{dayCycleUi.upkeepBadgeText}</span>
-                  </span>
-                  {dayCycleUi.isTired ? (
-                    <span className="status-badge status-badge-warning">
-                      <span aria-hidden="true">!</span>
-                      <span>Tired · 2× slower work</span>
-                    </span>
-                  ) : null}
-                </div>
-                <span className="rhythm-rule">{dayCycleUi.upkeepRuleLabel}</span>
-              </div>
-
-              {dayCycleUi.upcomingShortageWarning ? (
-                <p className="dawn-warning-banner">
-                  <span aria-hidden="true">!</span>{' '}
-                  <span>{dayCycleUi.upcomingShortageWarning}</span>
-                </p>
-              ) : null}
-
-              <div className="task-progress-row">
-                <span className="task-progress-owner">Day progress</span>
-                <div
-                  className="task-progress-track"
-                  role="progressbar"
-                  aria-label="Current day progress"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={dayCycleUi.dayProgressPercent}
-                >
-                  <div
-                    className="task-progress-fill day-progress-fill"
-                    style={{ width: `${dayCycleUi.dayProgressPercent}%` }}
-                  />
-                </div>
-                <span className="task-progress-label">
-                  {dayCycleUi.dayProgressPercent}%
-                </span>
-              </div>
-
-              <div className="day-phase-strip" aria-label="Time of day phases">
-                {DAY_PHASE_ORDER.map((phase) => {
-                  const isActive = snapshot.dayPhase === phase;
-                  return (
-                    <span
-                      key={phase}
-                      className={
-                        isActive
-                          ? 'day-phase-chip day-phase-chip-active'
-                          : 'day-phase-chip'
-                      }
-                    >
-                      <span aria-hidden="true">{isActive ? '●' : '○'}</span>
-                      <span>{formatDayPhaseLabel(phase)}</span>
-                    </span>
-                  );
-                })}
-              </div>
-
-              <p className="rhythm-summary">{dayCycleUi.summaryText}</p>
-              {snapshot.familyStatus.statusMessage ? (
-                <p className="rhythm-summary family-status-summary">
-                  {snapshot.familyStatus.statusMessage}
-                </p>
-              ) : null}
-
-              <p
-                className={
-                  dayCycleUi.hasActiveShortage
-                    ? 'rhythm-feedback rhythm-feedback-warning'
-                    : 'rhythm-feedback'
-                }
-                role="status"
-                aria-live="polite"
-              >
-                {dayCycleStatusMessage}
-              </p>
-            </section>
-
-            <section
-              className="villager-panel"
-              aria-labelledby="villager-panel-heading"
-            >
-              <div className="villager-header">
-                <div className="villager-identity">
-                  <h3 id="villager-panel-heading" className="villager-name">
-                    Villagers ({snapshot.villagers.length}), {idleVillagerCount} idle
-                  </h3>
-                  <span
-                    className={
-                      snapshot.availableWellWorkPositions > 0
-                        ? 'status-badge status-badge-walkable'
-                        : 'status-badge status-badge-blocked'
-                    }
-                  >
-                    <span aria-hidden="true">
-                      {snapshot.availableWellWorkPositions > 0 ? '●' : '✕'}
-                    </span>
-                    <span>
-                      Well spots: {snapshot.availableWellWorkPositions} /{' '}
-                      {snapshot.totalWellWorkPositions} open
-                    </span>
-                  </span>
-                  <span
-                    className={
-                      snapshot.availableStoneWorkPositions > 0
-                        ? 'status-badge status-badge-walkable'
-                        : 'status-badge status-badge-blocked'
-                    }
-                  >
-                    <span aria-hidden="true">
-                      {snapshot.availableStoneWorkPositions > 0 ? '●' : '✕'}
-                    </span>
-                    <span>
-                      Stone spot: {snapshot.availableStoneWorkPositions} /{' '}
-                      {snapshot.totalStoneWorkPositions} open
-                    </span>
-                  </span>
-                  <span
-                    className={
-                      snapshot.isPlotWaitingForWater
-                        ? 'status-badge status-badge-warning'
-                        : snapshot.availableFoodWorkPositions > 0
-                          ? 'status-badge status-badge-walkable'
-                          : 'status-badge status-badge-blocked'
-                    }
-                  >
-                    <span aria-hidden="true">
-                      {snapshot.isPlotWaitingForWater
-                        ? '!'
-                        : snapshot.availableFoodWorkPositions > 0
-                          ? '●'
-                          : '✕'}
-                    </span>
-                    <span>
-                      {snapshot.isPlotWaitingForWater
-                        ? 'Plot: Waiting for water'
-                        : `Plot spot: ${snapshot.availableFoodWorkPositions} / ${snapshot.totalFoodWorkPositions} open`}
-                    </span>
-                  </span>
-                  {snapshot.unfinishedSiteCount > 0 ? (
-                    <span
-                      className={
-                        openConstructionSitesCount > 0
-                          ? 'status-badge status-badge-walkable'
-                          : 'status-badge status-badge-blocked'
-                      }
-                    >
-                      <span aria-hidden="true">
-                        {openConstructionSitesCount > 0 ? '●' : '✕'}
-                      </span>
-                      <span>
-                        Build sites: {openConstructionSitesCount} /{' '}
-                        {snapshot.unfinishedSiteCount} open
-                      </span>
-                    </span>
-                  ) : null}
-                </div>
-                <p className="villager-activity">
-                  {selectedVillager
-                    ? `${selectedVillager.label}: ${formatActivityLabel(selectedVillager)}`
-                    : 'No villager selected'}
-                </p>
-              </div>
-
-              <div className="villager-roster-wrap">
-                <div
-                  ref={villagerRosterRef}
-                  className="villager-roster"
-                  role="group"
-                  aria-label="Select villager"
-                >
-                  {snapshot.villagers.map((villager) => {
-                    const isSelected = snapshot.selectedVillagerId === villager.id;
-                    const isIdle = !villager.hasActiveTask;
-                    const cycleMatch = /^villager-(\d+)$/.exec(villager.id);
-                    const swatchIndex = cycleMatch
-                      ? ((Number.parseInt(cycleMatch[1], 10) - 1) % 3) + 1
-                      : 1;
-                    return (
-                      <button
-                        key={villager.id}
-                        ref={(el) => {
-                          if (el) {
-                            villagerCardRefs.current.set(villager.id, el);
-                          } else {
-                            villagerCardRefs.current.delete(villager.id);
-                          }
-                        }}
-                        type="button"
-                        className={
-                          isSelected
-                            ? 'control-button villager-card villager-card-selected'
-                            : isIdle
-                              ? 'control-button villager-card villager-card-idle'
-                              : 'control-button villager-card'
-                        }
-                        aria-pressed={isSelected}
-                        onClick={() => handleSelectRosterVillager(villager.id)}
-                      >
-                        <span
-                          className={`villager-swatch villager-swatch-villager-${swatchIndex}`}
-                          aria-hidden="true"
-                        />
-                        <span className="villager-card-text">
-                          <span className="villager-card-title">
-                            <span aria-hidden="true">{isSelected ? '✓' : '○'}</span>{' '}
-                            {villager.label}
-                            {isIdle ? (
-                              <span className="villager-idle-badge">Idle</span>
-                            ) : null}
-                          </span>
-                          <span className="villager-card-status">
-                            {formatShortActivity(villager)}
-                          </span>
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-                {rosterCanScroll ? (
-                  <p className="villager-roster-scroll-hint">
-                    Scroll list to see all {snapshot.villagers.length} villagers
-                  </p>
-                ) : null}
-              </div>
-
-              {gatheringVillagers.length > 0 ? (
-                <div className="gathering-progress-list">
-                  {gatheringVillagers.map((villager) => {
-                    const percent = Math.round(villager.gatheringProgress * 100);
-                    const isStone = villager.activity === 'gathering-stone';
-                    const isFood = villager.activity === 'tending-plot';
-                    const isConstructing = villager.activity === 'constructing';
-                    const taskWord = isStone
-                      ? 'Stone'
-                      : isFood
-                        ? 'Food'
-                        : isConstructing
-                          ? 'Build'
-                          : 'Water';
-                    const ariaTaskLabel = isStone
-                      ? 'stone gathering'
-                      : isFood
-                        ? 'growing-plot tending'
-                        : isConstructing
-                          ? 'construction'
-                          : 'water gathering';
-                    return (
-                      <div key={villager.id} className="task-progress-row">
-                        <span className="task-progress-owner">
-                          {villager.label} · {taskWord}
-                        </span>
+                    <>
+                      <div className="task-progress-row">
+                        <span className="task-progress-owner">Chapter progress</span>
                         <div
                           className="task-progress-track"
                           role="progressbar"
-                          aria-label={`${villager.label} ${ariaTaskLabel} progress`}
+                          aria-label="First village chapter progress"
                           aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={percent}
+                          aria-valuemax={chapterUi.totalCount}
+                          aria-valuenow={chapterUi.completedCount}
                         >
                           <div
-                            className={
-                              isStone
-                                ? 'task-progress-fill task-progress-fill-stone'
-                                : isFood
-                                  ? 'task-progress-fill task-progress-fill-food'
-                                  : isConstructing
-                                    ? 'task-progress-fill task-progress-fill-build'
-                                    : 'task-progress-fill'
-                            }
-                            style={{ width: `${percent}%` }}
+                            className="task-progress-fill"
+                            style={{ width: `${chapterUi.progressPercent}%` }}
                           />
                         </div>
-                        <span className="task-progress-label">{percent}%</span>
+                        <span className="task-progress-label">
+                          {chapterUi.completedCount} / {chapterUi.totalCount}
+                        </span>
                       </div>
-                    );
-                  })}
-                </div>
-              ) : null}
 
-              <div
-                className="villager-actions"
-                role="group"
-                aria-label="Villager task controls"
+                      <ol className="chapter-steps" aria-label="Chapter objectives">
+                        {chapterUi.steps.map((step) => (
+                          <li
+                            key={step.id}
+                            className={
+                              step.status === 'completed'
+                                ? 'chapter-step chapter-step-completed'
+                                : step.status === 'active'
+                                  ? 'chapter-step chapter-step-active'
+                                  : 'chapter-step chapter-step-upcoming'
+                            }
+                            aria-current={step.status === 'active' ? 'step' : undefined}
+                          >
+                            <span className="chapter-step-name">
+                              <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                              <span>
+                                {step.stepNumber}. {step.title}
+                              </span>
+                            </span>
+                            <span className="chapter-step-progress">{step.progressLabel}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </>
+                  ) : (
+                    <p className="chapter-summary">{chapterUi.summaryText}</p>
+                  )}
+
+                  {chapterUi.mode === 'completed' ? (
+                    <details className="chapter-recap">
+                      <summary className="chapter-recap-summary">
+                        Completed chapter goals ({chapterUi.completedCount} /{' '}
+                        {chapterUi.totalCount})
+                      </summary>
+                      <ol className="chapter-steps" aria-label="Completed chapter objectives">
+                        {chapterUi.steps.map((step) => (
+                          <li
+                            key={step.id}
+                            className="chapter-step chapter-step-completed"
+                          >
+                            <span className="chapter-step-name">
+                              <span aria-hidden="true">{step.statusIcon}</span>{' '}
+                              <span>
+                                {step.stepNumber}. {step.title}
+                              </span>
+                            </span>
+                            <span className="chapter-step-progress">{step.progressLabel}</span>
+                          </li>
+                        ))}
+                      </ol>
+                    </details>
+                  ) : null}
+
+                  <p
+                    className={
+                      chapterFeedback.tone === 'failure'
+                        ? 'chapter-feedback chapter-feedback-failure'
+                        : chapterFeedback.tone === 'blocked'
+                          ? 'chapter-feedback chapter-feedback-blocked'
+                          : chapterFeedback.tone === 'completed'
+                            ? 'chapter-feedback chapter-feedback-completed'
+                            : 'chapter-feedback'
+                    }
+                  >
+                    {chapterFeedback.message}
+                  </p>
+                </section>
+          </>
+        );
+      case 'day':
+        return (
+                <section
+                  className="rhythm-panel"
+                  aria-labelledby="rhythm-panel-heading"
+                >
+                  <div className="rhythm-header">
+                    <div className="rhythm-identity">
+                      <h3 id="rhythm-panel-heading" className="villager-name">
+                        Daily rhythm &amp; upkeep
+                      </h3>
+                      <span className="status-badge status-badge-walkable">
+                        <span aria-hidden="true">◷</span>
+                        <span>
+                          {dayCycleUi.dayLabel} · {dayCycleUi.phaseLabel} (
+                          {dayCycleUi.phaseDescription})
+                        </span>
+                      </span>
+                      <span
+                        className={
+                          dayCycleUi.upkeepBadgeTone === 'warning'
+                            ? 'status-badge status-badge-warning'
+                            : dayCycleUi.upkeepBadgeTone === 'walkable'
+                              ? 'status-badge status-badge-walkable'
+                              : 'status-badge status-badge-inactive'
+                        }
+                      >
+                        <span aria-hidden="true">{dayCycleUi.upkeepBadgeIcon}</span>
+                        <span>{dayCycleUi.upkeepBadgeText}</span>
+                      </span>
+                      {dayCycleUi.isTired ? (
+                        <span className="status-badge status-badge-warning">
+                          <span aria-hidden="true">!</span>
+                          <span>Tired · 2× slower work</span>
+                        </span>
+                      ) : null}
+                    </div>
+                    <span className="rhythm-rule">{dayCycleUi.upkeepRuleLabel}</span>
+                  </div>
+
+                  {dayCycleUi.upcomingShortageWarning ? (
+                    <p className="dawn-warning-banner">
+                      <span aria-hidden="true">!</span>{' '}
+                      <span>{dayCycleUi.upcomingShortageWarning}</span>
+                    </p>
+                  ) : null}
+
+                  <div className="task-progress-row">
+                    <span className="task-progress-owner">Day progress</span>
+                    <div
+                      className="task-progress-track"
+                      role="progressbar"
+                      aria-label="Current day progress"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={dayCycleUi.dayProgressPercent}
+                    >
+                      <div
+                        className="task-progress-fill day-progress-fill"
+                        style={{ width: `${dayCycleUi.dayProgressPercent}%` }}
+                      />
+                    </div>
+                    <span className="task-progress-label">
+                      {dayCycleUi.dayProgressPercent}%
+                    </span>
+                  </div>
+
+                  <div className="day-phase-strip" aria-label="Time of day phases">
+                    {DAY_PHASE_ORDER.map((phase) => {
+                      const isActive = snapshot.dayPhase === phase;
+                      return (
+                        <span
+                          key={phase}
+                          className={
+                            isActive
+                              ? 'day-phase-chip day-phase-chip-active'
+                              : 'day-phase-chip'
+                          }
+                        >
+                          <span aria-hidden="true">{isActive ? '●' : '○'}</span>
+                          <span>{formatDayPhaseLabel(phase)}</span>
+                        </span>
+                      );
+                    })}
+                  </div>
+
+                  <p className="rhythm-summary">{dayCycleUi.summaryText}</p>
+                  {snapshot.familyStatus.statusMessage ? (
+                    <p className="rhythm-summary family-status-summary">
+                      {snapshot.familyStatus.statusMessage}
+                    </p>
+                  ) : null}
+
+                  <p
+                    className={
+                      dayCycleUi.hasActiveShortage
+                        ? 'rhythm-feedback rhythm-feedback-warning'
+                        : 'rhythm-feedback'
+                    }
+                  >
+                    {dayCycleStatusMessage}
+                  </p>
+                </section>
+        );
+      case 'villagers':
+        return (
+                <section
+                  className="villager-panel"
+                  aria-labelledby="villager-panel-heading"
+                >
+                  <div className="villager-header">
+                    <div className="villager-identity">
+                      <h3 id="villager-panel-heading" className="villager-name">
+                        Villagers ({snapshot.villagers.length}), {idleVillagerCount} idle
+                      </h3>
+                      <span
+                        className={
+                          snapshot.availableWellWorkPositions > 0
+                            ? 'status-badge status-badge-walkable'
+                            : 'status-badge status-badge-blocked'
+                        }
+                      >
+                        <span aria-hidden="true">
+                          {snapshot.availableWellWorkPositions > 0 ? '●' : '✕'}
+                        </span>
+                        <span>
+                          Well spots: {snapshot.availableWellWorkPositions} /{' '}
+                          {snapshot.totalWellWorkPositions} open
+                        </span>
+                      </span>
+                      <span
+                        className={
+                          snapshot.availableStoneWorkPositions > 0
+                            ? 'status-badge status-badge-walkable'
+                            : 'status-badge status-badge-blocked'
+                        }
+                      >
+                        <span aria-hidden="true">
+                          {snapshot.availableStoneWorkPositions > 0 ? '●' : '✕'}
+                        </span>
+                        <span>
+                          Stone spot: {snapshot.availableStoneWorkPositions} /{' '}
+                          {snapshot.totalStoneWorkPositions} open
+                        </span>
+                      </span>
+                      <span
+                        className={
+                          snapshot.isPlotWaitingForWater
+                            ? 'status-badge status-badge-warning'
+                            : snapshot.availableFoodWorkPositions > 0
+                              ? 'status-badge status-badge-walkable'
+                              : 'status-badge status-badge-blocked'
+                        }
+                      >
+                        <span aria-hidden="true">
+                          {snapshot.isPlotWaitingForWater
+                            ? '!'
+                            : snapshot.availableFoodWorkPositions > 0
+                              ? '●'
+                              : '✕'}
+                        </span>
+                        <span>
+                          {snapshot.isPlotWaitingForWater
+                            ? 'Plot: Waiting for water'
+                            : `Plot spot: ${snapshot.availableFoodWorkPositions} / ${snapshot.totalFoodWorkPositions} open`}
+                        </span>
+                      </span>
+                      {snapshot.unfinishedSiteCount > 0 ? (
+                        <span
+                          className={
+                            openConstructionSitesCount > 0
+                              ? 'status-badge status-badge-walkable'
+                              : 'status-badge status-badge-blocked'
+                          }
+                        >
+                          <span aria-hidden="true">
+                            {openConstructionSitesCount > 0 ? '●' : '✕'}
+                          </span>
+                          <span>
+                            Build sites: {openConstructionSitesCount} /{' '}
+                            {snapshot.unfinishedSiteCount} open
+                          </span>
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="villager-activity">
+                      {selectedVillager
+                        ? `${selectedVillager.label}: ${formatActivityLabel(selectedVillager)}`
+                        : 'No villager selected'}
+                    </p>
+                  </div>
+
+                  <div className="villager-roster-wrap">
+                    <div
+                      ref={villagerRosterRef}
+                      className="villager-roster"
+                      role="group"
+                      aria-label="Select villager"
+                    >
+                      {snapshot.villagers.map((villager) => {
+                        const isSelected = snapshot.selectedVillagerId === villager.id;
+                        const isIdle = !villager.hasActiveTask;
+                        const cycleMatch = /^villager-(\d+)$/.exec(villager.id);
+                        const swatchIndex = cycleMatch
+                          ? ((Number.parseInt(cycleMatch[1], 10) - 1) % 3) + 1
+                          : 1;
+                        return (
+                          <button
+                            key={villager.id}
+                            ref={(el) => {
+                              if (el) {
+                                villagerCardRefs.current.set(villager.id, el);
+                              } else {
+                                villagerCardRefs.current.delete(villager.id);
+                              }
+                            }}
+                            type="button"
+                            className={
+                              isSelected
+                                ? 'control-button villager-card villager-card-selected'
+                                : isIdle
+                                  ? 'control-button villager-card villager-card-idle'
+                                  : 'control-button villager-card'
+                            }
+                            aria-pressed={isSelected}
+                            onClick={() => handleSelectRosterVillager(villager.id)}
+                          >
+                            <span
+                              className={`villager-swatch villager-swatch-villager-${swatchIndex}`}
+                              aria-hidden="true"
+                            />
+                            <span className="villager-card-text">
+                              <span className="villager-card-title">
+                                <span aria-hidden="true">{isSelected ? '✓' : '○'}</span>{' '}
+                                {villager.label}
+                                {isIdle ? (
+                                  <span className="villager-idle-badge">Idle</span>
+                                ) : null}
+                              </span>
+                              <span className="villager-card-status">
+                                {formatShortActivity(villager)}
+                              </span>
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {rosterCanScroll ? (
+                      <p className="villager-roster-scroll-hint">
+                        Scroll list to see all {snapshot.villagers.length} villagers
+                      </p>
+                    ) : null}
+                  </div>
+
+                  {gatheringVillagers.length > 0 ? (
+                    <div className="gathering-progress-list">
+                      {gatheringVillagers.map((villager) => {
+                        const percent = Math.round(villager.gatheringProgress * 100);
+                        const isStone = villager.activity === 'gathering-stone';
+                        const isFood = villager.activity === 'tending-plot';
+                        const isConstructing = villager.activity === 'constructing';
+                        const taskWord = isStone
+                          ? 'Stone'
+                          : isFood
+                            ? 'Food'
+                            : isConstructing
+                              ? 'Build'
+                              : 'Water';
+                        const ariaTaskLabel = isStone
+                          ? 'stone gathering'
+                          : isFood
+                            ? 'growing-plot tending'
+                            : isConstructing
+                              ? 'construction'
+                              : 'water gathering';
+                        return (
+                          <div key={villager.id} className="task-progress-row">
+                            <span className="task-progress-owner">
+                              {villager.label} · {taskWord}
+                            </span>
+                            <div
+                              className="task-progress-track"
+                              role="progressbar"
+                              aria-label={`${villager.label} ${ariaTaskLabel} progress`}
+                              aria-valuemin={0}
+                              aria-valuemax={100}
+                              aria-valuenow={percent}
+                            >
+                              <div
+                                className={
+                                  isStone
+                                    ? 'task-progress-fill task-progress-fill-stone'
+                                    : isFood
+                                      ? 'task-progress-fill task-progress-fill-food'
+                                      : isConstructing
+                                        ? 'task-progress-fill task-progress-fill-build'
+                                        : 'task-progress-fill'
+                                }
+                                style={{ width: `${percent}%` }}
+                              />
+                            </div>
+                            <span className="task-progress-label">{percent}%</span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  <p id="villager-task-hint" className="task-hint">
+                    {taskHint}
+                  </p>
+
+                  <p className="task-feedback">
+                    {taskStatusMessage}
+                  </p>
+                </section>
+        );
+      case 'build':
+        return (
+                <section
+                  className="placement-panel"
+                  aria-labelledby="placement-panel-heading"
+                >
+                  <div className="placement-header">
+                    <div className="placement-identity">
+                      <h3 id="placement-panel-heading" className="villager-name">
+                        Building placement &amp; construction
+                      </h3>
+                      <span
+                        className={
+                          placementUi.badgeTone === 'valid'
+                            ? 'status-badge status-badge-walkable'
+                            : placementUi.badgeTone === 'insufficient-stone'
+                              ? 'status-badge status-badge-warning'
+                              : placementUi.badgeTone === 'invalid'
+                                ? 'status-badge status-badge-blocked'
+                                : 'status-badge status-badge-inactive'
+                        }
+                      >
+                        <span aria-hidden="true">{placementUi.badgeIcon}</span>
+                        <span>{placementUi.badgeText}</span>
+                      </span>
+                      <span
+                        className={
+                          placementUi.hasEnoughStone
+                            ? 'status-badge status-badge-walkable'
+                            : 'status-badge status-badge-warning'
+                        }
+                      >
+                        <span aria-hidden="true">
+                          {placementUi.hasEnoughStone ? '✓' : '!'}
+                        </span>
+                        <span>{placementUi.stoneCostLabel}</span>
+                      </span>
+                    </div>
+                    <span className="placement-count">
+                      In progress: {snapshot.unfinishedSiteCount} · Built:{' '}
+                      {snapshot.completedBuildingCount}
+                    </span>
+                  </div>
+
+                  <p className="placement-summary">{placementUi.candidateSummary}</p>
+                  {snapshot.familyStatus.noMoreFamiliesWaiting ? (
+                    <p className="placement-summary">No more families are waiting</p>
+                  ) : null}
+
+                  <div
+                    className="placement-actions build-menu"
+                    role="group"
+                    aria-label="Choose a building to place"
+                  >
+                    {!snapshot.placementActive ? (
+                      BUILDING_KINDS.map((kind) => {
+                        const spec = BUILDING_SPECS[kind];
+                        const existingCount = snapshot.placedBuildings.filter(
+                          (b) => b.kind === kind,
+                        ).length;
+                        const atLimit = spec.limit !== null && existingCount >= spec.limit;
+                        const limitLabel =
+                          spec.limit !== null
+                            ? `${existingCount} / ${spec.limit}`
+                            : snapshot.familyStatus.noMoreFamiliesWaiting
+                              ? 'No more families waiting'
+                              : `${existingCount} built`;
+                        return (
+                          <button
+                            key={kind}
+                            type="button"
+                            className="control-button build-menu-item"
+                            aria-describedby="placement-live-status"
+                            disabled={atLimit}
+                            onClick={() => handleStartBuildingPlacement(kind)}
+                          >
+                            <span className="build-menu-item-title">
+                              <strong>{spec.shortName}</strong>{' '}
+                              <span>
+                                ({spec.footprintSize.cols}×{spec.footprintSize.rows} ·{' '}
+                                {spec.stoneCost} stone · {limitLabel})
+                              </span>
+                            </span>
+                            <span className="build-menu-item-desc">{spec.description}</span>
+                          </button>
+                        );
+                      })
+                    ) : (
+                      <p className="placement-summary">
+                        Placing a building. Confirm or cancel with the buttons at the bottom of the
+                        screen.
+                      </p>
+                    )}
+                  </div>
+
+                  <p
+                    id="placement-live-status"
+                    className={
+                      placementUi.badgeTone === 'invalid' ||
+                      placementUi.badgeTone === 'insufficient-stone' ||
+                      (!snapshot.placementActive &&
+                        snapshot.lastPlacementFeedback?.outcome === 'rejected')
+                        ? 'placement-feedback placement-feedback-invalid'
+                        : placementUi.badgeTone === 'valid' ||
+                            (!snapshot.placementActive &&
+                              snapshot.lastPlacementFeedback?.outcome === 'placed')
+                          ? 'placement-feedback placement-feedback-valid'
+                          : 'placement-feedback'
+                    }
+                  >
+                    {placementStatusMessage}
+                  </p>
+
+                  {snapshot.constructionSites.length > 0 ? (
+                    <ul
+                      className="construction-site-list"
+                      aria-label="Construction sites and placed structures"
+                    >
+                      {snapshot.constructionSites.map((site) => {
+                        const percent = Math.round(site.progress * 100);
+                        const isCompleted = site.status === 'completed';
+                        const builderText = isCompleted
+                          ? 'Status: Completed structure'
+                          : site.assignedBuilderLabel
+                            ? `Builder: ${site.assignedBuilderLabel} (${site.builderPhase === 'constructing' ? 'building' : 'walking'} at Col ${site.workCell.col}, Row ${site.workCell.row})`
+                            : `Builder: Unassigned · Work spot: Col ${site.workCell.col}, Row ${site.workCell.row}`;
+
+                        return (
+                          <li key={site.id} className="construction-site-card">
+                            <div className="construction-site-top">
+                              <div className="construction-site-title">
+                                <strong>{site.label}</strong>
+                                <span className="construction-site-coords">
+                                  Col {site.origin.col}, Row {site.origin.row}
+                                </span>
+                              </div>
+                              <span
+                                className={
+                                  isCompleted
+                                    ? 'status-badge status-badge-walkable'
+                                    : site.assignedBuilderId
+                                      ? 'status-badge status-badge-warning'
+                                      : 'status-badge status-badge-inactive'
+                                }
+                              >
+                                <span aria-hidden="true">
+                                  {isCompleted ? '✓' : site.assignedBuilderId ? '●' : '○'}
+                                </span>
+                                <span>
+                                  {isCompleted
+                                    ? 'Completed'
+                                    : site.assignedBuilderId
+                                      ? 'Building'
+                                      : 'Needs builder'}
+                                </span>
+                              </span>
+                            </div>
+
+                            <p className="construction-site-meta">{builderText}</p>
+                            {site.familyMessage ? (
+                              <p className="construction-site-meta">{site.familyMessage}</p>
+                            ) : null}
+
+                            {!isCompleted ? (
+                              <div className="construction-site-controls">
+                                <div className="task-progress-row construction-site-progress">
+                                  <div
+                                    className="task-progress-track"
+                                    role="progressbar"
+                                    aria-label={`${site.label} construction progress`}
+                                    aria-valuemin={0}
+                                    aria-valuemax={100}
+                                    aria-valuenow={percent}
+                                  >
+                                    <div
+                                      className="task-progress-fill task-progress-fill-build"
+                                      style={{ width: `${percent}%` }}
+                                    />
+                                  </div>
+                                  <span className="task-progress-label">{percent}%</span>
+                                </div>
+
+                                <button
+                                  type="button"
+                                  className="control-button"
+                                  aria-label={
+                                    selectedVillager !== null &&
+                                    selectedVillager.id === site.assignedBuilderId
+                                      ? `${selectedVillager.label} assigned to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
+                                      : `Assign builder to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
+                                  }
+                                  disabled={
+                                    selectedVillager !== null &&
+                                    selectedVillager.id === site.assignedBuilderId
+                                  }
+                                  onClick={() => handleAssignConstructSite(site.id)}
+                                >
+                                  {selectedVillager !== null &&
+                                  selectedVillager.id === site.assignedBuilderId
+                                    ? `${selectedVillager.label} assigned`
+                                    : 'Assign builder'}
+                                </button>
+                              </div>
+                            ) : null}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  ) : null}
+                </section>
+        );
+      case 'menu':
+        return (
+          <>
+                <section
+                  className="save-panel"
+                  aria-labelledby="save-panel-heading"
+                >
+                  <div className="save-header">
+                    <div className="save-identity">
+                      <h3 id="save-panel-heading" className="villager-name">
+                        Local village save
+                      </h3>
+                      <span
+                        className={
+                          saveUi.badgeTone === 'walkable'
+                            ? 'status-badge status-badge-walkable'
+                            : saveUi.badgeTone === 'warning'
+                              ? 'status-badge status-badge-warning'
+                              : saveUi.badgeTone === 'blocked'
+                                ? 'status-badge status-badge-blocked'
+                                : 'status-badge status-badge-inactive'
+                        }
+                      >
+                        <span aria-hidden="true">{saveUi.badgeIcon}</span>
+                        <span>{saveUi.badgeText}</span>
+                      </span>
+                    </div>
+                  </div>
+
+                  <p className="save-summary">{saveUi.summaryText}</p>
+
+                  <div
+                    className="save-actions"
+                    role="group"
+                    aria-label="Local save and load controls"
+                  >
+                    <button
+                      type="button"
+                      className="control-button control-button-primary"
+                      disabled={!saveUi.canSave || Boolean(previewError)}
+                      aria-describedby="save-live-status"
+                      onClick={() => void handleSaveVillage()}
+                    >
+                      {saveUiState.busy === 'saving' ? 'Saving…' : 'Save village'}
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      disabled={!saveUi.canLoad || Boolean(previewError)}
+                      aria-describedby="save-live-status"
+                      onClick={() => void handleLoadVillage()}
+                    >
+                      {saveUiState.busy === 'loading' ? 'Loading…' : 'Load saved village'}
+                    </button>
+                    {saveUiState.availability === 'error' ? (
+                      <button
+                        type="button"
+                        className="control-button"
+                        disabled={!saveUi.canRetryCheck || Boolean(previewError)}
+                        aria-describedby="save-live-status"
+                        onClick={() => void handleRetrySaveCheck()}
+                      >
+                        {saveUiState.busy === 'checking' ? 'Checking…' : 'Retry storage check'}
+                      </button>
+                    ) : null}
+                  </div>
+
+                  <p
+                    id="save-live-status"
+                    className={
+                      saveUi.feedbackTone === 'success'
+                        ? 'save-feedback save-feedback-success'
+                        : saveUi.feedbackTone === 'error'
+                          ? 'save-feedback save-feedback-error'
+                          : 'save-feedback'
+                    }
+                  >
+                    {saveUiState.statusMessage}
+                  </p>
+                </section>
+
+            <section className="menu-section" aria-labelledby="sound-heading">
+              <h3 id="sound-heading" className="villager-name">
+                Sound
+              </h3>
+              <div className="sound-bar" role="group" aria-label="Village sound controls">
+                <button
+                  type="button"
+                  className={
+                    soundPrefs.enabled
+                      ? 'control-button sound-toggle sound-toggle-on'
+                      : 'control-button sound-toggle'
+                  }
+                  aria-pressed={soundPrefs.enabled}
+                  onClick={handleToggleSound}
+                >
+                  <span aria-hidden="true">{soundPrefs.enabled ? '♪' : '✕'}</span>
+                  <span>{soundPrefs.enabled ? 'Sound on' : 'Sound off'}</span>
+                </button>
+                <label className="sound-volume-label" htmlFor="village-volume-slider">
+                  <span>Volume</span>
+                  <input
+                    id="village-volume-slider"
+                    className="sound-volume-slider"
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={Math.round(soundPrefs.volume * 100)}
+                    aria-label="Village sound volume"
+                    onChange={(event) => handleVolumeChange(Number(event.target.value))}
+                  />
+                  <span className="sound-volume-readout">
+                    {Math.round(soundPrefs.volume * 100)}%
+                  </span>
+                </label>
+              </div>
+            </section>
+
+            <section className="menu-section" aria-labelledby="map-tools-heading">
+              <h3 id="map-tools-heading" className="villager-name">
+                Map tools
+              </h3>
+                <div className="map-status">
+                  <div className="status-selected">
+                    <div className="status-primary">
+                      <span className="status-coords">
+                        Selected: Col {snapshot.selectedCell.col}, Row {snapshot.selectedCell.row}
+                      </span>
+                      {selectedInspection ? (
+                        <span
+                          className={
+                            selectedInspection.walkable
+                              ? 'status-badge status-badge-walkable'
+                              : 'status-badge status-badge-blocked'
+                          }
+                        >
+                          <span aria-hidden="true">
+                            {selectedInspection.walkable ? '✓' : '✕'}
+                          </span>
+                          <span>{selectedInspection.walkable ? 'Walkable' : 'Blocked'}</span>
+                        </span>
+                      ) : null}
+                    </div>
+
+                    {selectedInspection ? (
+                      <p className="status-detail">
+                        <span>
+                          {selectedInspection.terrainLabel} · {selectedInspection.terraceBandLabel}
+                        </span>
+                        {selectedInspection.prop ? (
+                          <span className="status-prop">
+                            {' '}
+                            · {selectedInspection.prop.label} (
+                            {selectedInspection.prop.footprint.cols}×
+                            {selectedInspection.prop.footprint.rows} footprint)
+                          </span>
+                        ) : null}
+                        {selectedInspection.placedBuilding ? (
+                          <span className="status-prop">
+                            {' '}
+                            · {selectedInspection.placedBuilding.label} (
+                            {selectedInspection.placedBuilding.footprint.cols}×
+                            {selectedInspection.placedBuilding.footprint.rows} footprint,{' '}
+                            {selectedInspection.placedBuilding.status === 'completed'
+                              ? 'Completed'
+                              : `Under construction ${Math.round(
+                                  (selectedInspection.placedBuilding.workTicksCompleted /
+                                    selectedInspection.placedBuilding.workTicksRequired) *
+                                    100,
+                                )}%`}
+                            )
+                          </span>
+                        ) : null}
+                      </p>
+                    ) : null}
+                  </div>
+
+                  <p className="status-hover">
+                    {hoveredInspection
+                      ? `Hovered: Col ${hoveredInspection.cell.col}, Row ${hoveredInspection.cell.row} — ${hoveredInspection.terrainLabel}`
+                      : 'Hovered: Pointer outside map'}
+                  </p>
+                </div>
+
+                <div className="map-controls" role="group" aria-label="Map navigation controls">
+                  <div className="control-cluster" role="group" aria-label="Camera pan controls">
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.panDirection('left')}
+                      aria-label="Pan camera left"
+                    >
+                      Pan left
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.panDirection('up')}
+                      aria-label="Pan camera up"
+                    >
+                      Pan up
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.panDirection('down')}
+                      aria-label="Pan camera down"
+                    >
+                      Pan down
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.panDirection('right')}
+                      aria-label="Pan camera right"
+                    >
+                      Pan right
+                    </button>
+                  </div>
+
+                  <div className="control-cluster" role="group" aria-label="Camera zoom controls">
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.zoomOut()}
+                      disabled={isAtMinZoom}
+                      aria-label="Zoom out"
+                    >
+                      Zoom −
+                    </button>
+                    <span className="zoom-readout" aria-label={`Zoom level ${zoomPercent} percent`}>
+                      {zoomPercent}%
+                    </span>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.zoomIn()}
+                      disabled={isAtMaxZoom}
+                      aria-label="Zoom in"
+                    >
+                      Zoom +
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.resetView()}
+                    >
+                      Reset view
+                    </button>
+                  </div>
+
+                  <div className="control-cluster" role="group" aria-label="Tile selection controls">
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.moveSelection('north')}
+                      aria-label="Select tile north"
+                    >
+                      North
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.moveSelection('west')}
+                      aria-label="Select tile west"
+                    >
+                      West
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.moveSelection('south')}
+                      aria-label="Select tile south"
+                    >
+                      South
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.moveSelection('east')}
+                      aria-label="Select tile east"
+                    >
+                      East
+                    </button>
+                    <button
+                      type="button"
+                      className="control-button"
+                      onClick={() => controllerRef.current?.focusSelected()}
+                    >
+                      Center tile
+                    </button>
+                  </div>
+                </div>
+            </section>
+
+            <section className="menu-section help-section" aria-labelledby="help-heading">
+              <h3 id="help-heading" className="villager-name">
+                How to play
+              </h3>
+              <p>
+                Follow the goal at the top of the screen, or use Skip guide to play freely. Click a
+                villager and choose a job. Each day uses 1 food per villager, plus 1 water per
+                villager once goals 1–6 are met.
+              </p>
+              <p>
+                Finished Highland Houses bring families of 2 at good dawns, up to 9 villagers. A
+                Rain Cistern adds 6 water every dawn. Growing fields go on the terraced farmland,
+                rows 12–15.
+              </p>
+              <p>These keys work after you click the map or move to it with Tab:</p>
+              <dl className="key-list">
+                {KEY_HELP.map(([keys, action]) => (
+                  <div key={keys}>
+                    <dt>{keys}</dt>
+                    <dd>{action}</dd>
+                  </div>
+                ))}
+              </dl>
+              <p>
+                Drag to move the map, and scroll or pinch to zoom. Your save stays in this browser.
+              </p>
+              <p className="help-credit">
+                Inspired by the landscapes and life of Yemen’s western highlands.{' '}
+                {chapterUi.sitePhaseBadgeText}.
+              </p>
+            </section>
+          </>
+        );
+    }
+  };
+
+  return (
+    <main className="game-screen">
+      <h1 className="sr-only">Yemeni Highland Village</h1>
+
+      <div className="game-frame">
+        <div
+          ref={gameContainer}
+          className={snapshot.placementActive ? 'game-canvas game-canvas-placing' : 'game-canvas'}
+          hidden={Boolean(previewError)}
+          tabIndex={previewError ? undefined : 0}
+          role="region"
+          aria-label="Interactive 16 by 16 isometric village map"
+          aria-describedby="map-controls-help"
+          onKeyDown={handleCanvasKeyDown}
+          onPointerDown={(event) => {
+            event.currentTarget.focus({ preventScroll: true });
+          }}
+        />
+        {previewError ? (
+          <p className="game-fallback" role="status">
+            {previewError}
+          </p>
+        ) : null}
+      </div>
+      <p id="map-controls-help" className="sr-only">
+        Press V or 1 to 9 to select a villager, then G for water, T for stone, F for a field, or C
+        to build. Arrow keys move the selected tile and Shift with an arrow key moves the map. The
+        menu lists every key.
+      </p>
+
+      <div
+        className={openPanel ? 'hud hud-panel-open' : 'hud'}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && openPanel) {
+            event.stopPropagation();
+            handleClosePanel();
+          }
+        }}
+      >
+        <div className="hud-top">
+          <div className="hud-resources" role="group" aria-label="Village supplies">
+            <div
+              className="resource-counter day-counter"
+              aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
+            >
+              <svg
+                className="resource-icon day-counter-icon"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden="true"
               >
+                {snapshot.dayPhase === 'night' ? (
+                  <path
+                    d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
+                    fill="currentColor"
+                  />
+                ) : (
+                  <>
+                    <circle cx="8" cy="8" r="3.4" fill="currentColor" />
+                    <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
+                    <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
+                    <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                    <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                  </>
+                )}
+              </svg>
+              <span>{dayCycleUi.dayLabel} ·</span>
+              <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
+            </div>
+            <div
+              className={
+                dayCycleUi.hasActiveShortage &&
+                snapshot.isWaterUpkeepActive &&
+                snapshot.waterCount < snapshot.dailyWaterRequired
+                  ? 'resource-counter resource-counter-shortage'
+                  : 'resource-counter'
+              }
+              aria-label={
+                dayCycleUi.waterDaysRemaining !== null
+                  ? `Village water count: ${snapshot.waterCount}, lasts ${dayCycleUi.waterDaysRemaining} ${dayCycleUi.waterDaysRemaining === 1 ? 'day' : 'days'}`
+                  : `Village water count: ${snapshot.waterCount}`
+              }
+            >
+              <svg
+                className="resource-icon"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden="true"
+              >
+                <path
+                  d="M8 1.5C8 1.5 3.2 7 3.2 10.2a4.8 4.8 0 0 0 9.6 0C12.8 7 8 1.5 8 1.5Z"
+                  fill="currentColor"
+                />
+              </svg>
+              <span>Water:</span>
+              <strong className="resource-value">{snapshot.waterCount}</strong>
+              {dayCycleUi.waterDaysRemaining !== null ? (
+                <span className="resource-days">
+                  ({dayCycleUi.waterDaysRemaining}d)
+                </span>
+              ) : null}
+              {dayCycleUi.hasActiveShortage &&
+              snapshot.isWaterUpkeepActive &&
+              snapshot.waterCount < snapshot.dailyWaterRequired ? (
+                <span className="resource-alert" aria-hidden="true">
+                  !
+                </span>
+              ) : null}
+            </div>
+            <div
+              className="resource-counter resource-counter-stone"
+              aria-label={`Village stone count: ${snapshot.stoneCount}`}
+            >
+              <svg
+                className="resource-icon resource-icon-stone"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden="true"
+              >
+                <polygon
+                  points="3,11.5 4.5,5.5 9,3.5 13.5,6.5 12,12.5 6.5,13.5"
+                  fill="currentColor"
+                />
+              </svg>
+              <span>Stone:</span>
+              <strong className="resource-value">{snapshot.stoneCount}</strong>
+            </div>
+            <div
+              className={
+                dayCycleUi.hasActiveShortage &&
+                snapshot.foodCount < snapshot.dailyFoodRequired
+                  ? 'resource-counter resource-counter-food resource-counter-shortage'
+                  : 'resource-counter resource-counter-food'
+              }
+              aria-label={`Village food count: ${snapshot.foodCount}, lasts ${dayCycleUi.foodDaysRemaining} ${dayCycleUi.foodDaysRemaining === 1 ? 'day' : 'days'}${
+                dayCycleUi.hasActiveShortage &&
+                snapshot.foodCount < snapshot.dailyFoodRequired
+                  ? ' (food shortage)'
+                  : ''
+              }`}
+            >
+              <svg
+                className="resource-icon resource-icon-food"
+                viewBox="0 0 16 16"
+                width="16"
+                height="16"
+                aria-hidden="true"
+              >
+                <polygon
+                  points="8,2 14,8 8,14 2,8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.6"
+                />
+                <line
+                  x1="5"
+                  y1="7"
+                  x2="11"
+                  y2="7"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                />
+                <line
+                  x1="5"
+                  y1="9.5"
+                  x2="11"
+                  y2="9.5"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                />
+              </svg>
+              <span>Food:</span>
+              <strong className="resource-value">{snapshot.foodCount}</strong>
+              <span className="resource-days">({dayCycleUi.foodDaysRemaining}d)</span>
+              {dayCycleUi.hasActiveShortage &&
+              snapshot.foodCount < snapshot.dailyFoodRequired ? (
+                <span className="resource-alert" aria-hidden="true">
+                  !
+                </span>
+              ) : null}
+            </div>
+          </div>
+          <div className="hud-tools">
+            <button
+              type="button"
+              className="control-button hud-icon-button"
+              aria-pressed={soundPrefs.enabled}
+              aria-label="Sound"
+              title={soundPrefs.enabled ? 'Sound on' : 'Sound off'}
+              onClick={handleToggleSound}
+            >
+              <HudIcon name={soundPrefs.enabled ? 'sound' : 'muted'} />
+            </button>
+            {canUseFullscreen ? (
+              <button
+                type="button"
+                className="control-button hud-icon-button"
+                aria-label={isFullscreen ? 'Leave full screen' : 'Full screen'}
+                title={isFullscreen ? 'Leave full screen' : 'Full screen'}
+                onClick={handleToggleFullscreen}
+              >
+                <HudIcon name={isFullscreen ? 'shrink' : 'expand'} />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        <div className="hud-goal">
+          <section className="chapter-banner" aria-labelledby="chapter-banner-heading">
+            <div className="chapter-banner-header">
+              <div className="chapter-banner-identity">
+                <span className={`status-badge ${goalCard.badgeClass}`}>
+                  <span aria-hidden="true">{goalCard.badgeIcon}</span>
+                  <span>{goalCard.badgeText}</span>
+                </span>
+                {goalCard.activeStep ? (
+                  <span className="chapter-active-progress">
+                    {goalCard.activeStep.progressLabel}
+                  </span>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className="control-button goal-toggle"
+                aria-expanded={goalExpanded}
+                aria-controls="goal-details"
+                aria-label="Goal details"
+                onClick={() => setGoalExpanded((prev) => !prev)}
+              >
+                <HudIcon name={goalExpanded ? 'up' : 'down'} />
+              </button>
+            </div>
+            <h2 id="chapter-banner-heading" className="chapter-banner-title">
+              {goalCard.activeStep
+                ? `Goal ${goalCard.activeStep.stepNumber}: ${goalCard.activeStep.title}`
+                : goalCard.chapterTitle}
+            </h2>
+            <div id="goal-details" className="goal-details" hidden={!goalExpanded}>
+              <p className="chapter-instruction">
+                {goalCard.activeStep ? goalCard.activeStep.instruction : goalCard.summary}
+              </p>
+              {goalCard.mode === 'active' ? (
+                <button type="button" className="control-button" onClick={goalCard.onSkip}>
+                  Skip guide
+                </button>
+              ) : goalCard.mode === 'skipped' ? (
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignGather}
-                  aria-describedby="villager-task-hint"
+                  onClick={goalCard.onResume}
+                >
+                  Resume guide
+                </button>
+              ) : null}
+            </div>
+          </section>
+          {renderMapCallout()}
+        </div>
+
+        <div className="hud-bottom">
+          {toast ? (
+            <p key={toast.sequence} className="hud-toast" aria-hidden="true">
+              {toast.message}
+            </p>
+          ) : null}
+
+          {snapshot.placementActive ? (
+            <section className="action-bar" aria-label="Building placement">
+              <p
+                id="placement-bar-status"
+                className={
+                  placementUi.badgeTone === 'valid'
+                    ? 'placement-feedback placement-feedback-valid'
+                    : 'placement-feedback placement-feedback-invalid'
+                }
+              >
+                <strong>{BUILDING_SPECS[snapshot.placementKind].shortName}:</strong>{' '}
+                {snapshot.placementPreview?.message ?? placementStatusMessage}
+              </p>
+              <div className="action-buttons">
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
+                  disabled={!placementUi.canConfirm}
+                  aria-describedby="placement-bar-status"
+                  onClick={handleConfirmPlacement}
+                >
+                  Confirm placement
+                </button>
+                <button
+                  type="button"
+                  className="control-button"
+                  onClick={handleTogglePlacementMode}
+                >
+                  Cancel placement
+                </button>
+              </div>
+            </section>
+          ) : selectedVillager ? (
+            <section className="action-bar" aria-label="Villager task controls">
+              <div className="action-bar-header">
+                <p className="villager-activity">
+                  <strong>{selectedVillager.label}</strong>{' '}
+                  <span>{formatActivityLabel(selectedVillager)}</span>
+                </p>
+                <button
+                  type="button"
+                  className="control-button hud-icon-button"
+                  aria-label="Deselect villager"
+                  title="Deselect villager"
+                  onClick={() => controllerRef.current?.deselectVillager()}
+                >
+                  <HudIcon name="close" />
+                </button>
+              </div>
+              <div className="action-buttons">
+                <button
+                  type="button"
+                  className="control-button control-button-primary"
                   onClick={handleAssignGatherWater}
                 >
                   Gather water
@@ -1801,8 +2441,6 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignGather}
-                  aria-describedby="villager-task-hint"
                   onClick={handleAssignGatherStone}
                 >
                   Gather stone
@@ -1810,8 +2448,6 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignTendPlot}
-                  aria-describedby="villager-task-hint"
                   onClick={handleAssignTendPlot}
                 >
                   Tend plot
@@ -1819,543 +2455,118 @@ export default function App() {
                 <button
                   type="button"
                   className="control-button control-button-primary"
-                  disabled={!canAssignBuild}
-                  aria-describedby="villager-task-hint"
                   onClick={() => handleAssignConstructSite()}
                 >
                   Build site
                 </button>
                 {hasSelectedActiveTask ? (
-                  <button
-                    type="button"
-                    className="control-button"
-                    aria-describedby="villager-task-hint"
-                    onClick={handleStopWorking}
-                  >
+                  <button type="button" className="control-button" onClick={handleStopWorking}>
                     Stop working
                   </button>
                 ) : null}
-                <button
-                  type="button"
-                  className="control-button"
-                  disabled={selectedVillager === null}
-                  onClick={() => controllerRef.current?.deselectVillager()}
-                >
-                  Deselect villager
-                </button>
               </div>
-
-              <p id="villager-task-hint" className="task-hint">
-                {taskHint}
-              </p>
-
-              <p className="task-feedback" role="status" aria-live="polite">
-                {taskStatusMessage}
-              </p>
             </section>
+          ) : null}
 
-            <section
-              className="placement-panel"
-              aria-labelledby="placement-panel-heading"
-            >
-              <div className="placement-header">
-                <div className="placement-identity">
-                  <h3 id="placement-panel-heading" className="villager-name">
-                    Building placement &amp; construction
-                  </h3>
-                  <span
-                    className={
-                      placementUi.badgeTone === 'valid'
-                        ? 'status-badge status-badge-walkable'
-                        : placementUi.badgeTone === 'insufficient-stone'
-                          ? 'status-badge status-badge-warning'
-                          : placementUi.badgeTone === 'invalid'
-                            ? 'status-badge status-badge-blocked'
-                            : 'status-badge status-badge-inactive'
-                    }
-                  >
-                    <span aria-hidden="true">{placementUi.badgeIcon}</span>
-                    <span>{placementUi.badgeText}</span>
-                  </span>
-                  <span
-                    className={
-                      placementUi.hasEnoughStone
-                        ? 'status-badge status-badge-walkable'
-                        : 'status-badge status-badge-warning'
-                    }
-                  >
-                    <span aria-hidden="true">
-                      {placementUi.hasEnoughStone ? '✓' : '!'}
-                    </span>
-                    <span>{placementUi.stoneCostLabel}</span>
-                  </span>
-                </div>
-                <span className="placement-count">
-                  In progress: {snapshot.unfinishedSiteCount} · Built:{' '}
-                  {snapshot.completedBuildingCount}
-                </span>
-              </div>
-
-              <p className="placement-summary">{placementUi.candidateSummary}</p>
-              {snapshot.familyStatus.noMoreFamiliesWaiting ? (
-                <p className="placement-summary">No more families are waiting</p>
-              ) : null}
-
-              <div
-                className="placement-actions build-menu"
-                role="group"
-                aria-label="Choose a building to place"
+          <nav className="hud-dock" aria-label="Village menu">
+            {HUD_PANELS.map((panel) => (
+              <button
+                key={panel.id}
+                ref={(el) => {
+                  if (el) dockButtonRefs.current.set(panel.id, el);
+                  else dockButtonRefs.current.delete(panel.id);
+                }}
+                type="button"
+                className="dock-button"
+                aria-expanded={openPanel === panel.id}
+                aria-controls={openPanel === panel.id ? 'hud-drawer' : undefined}
+                onClick={() => setOpenPanel((prev) => (prev === panel.id ? null : panel.id))}
               >
-                {!snapshot.placementActive ? (
-                  BUILDING_KINDS.map((kind) => {
-                    const spec = BUILDING_SPECS[kind];
-                    const existingCount = snapshot.placedBuildings.filter(
-                      (b) => b.kind === kind,
-                    ).length;
-                    const atLimit = spec.limit !== null && existingCount >= spec.limit;
-                    const limitLabel =
-                      spec.limit !== null
-                        ? `${existingCount} / ${spec.limit}`
-                        : snapshot.familyStatus.noMoreFamiliesWaiting
-                          ? 'No more families waiting'
-                          : `${existingCount} built`;
-                    return (
-                      <button
-                        key={kind}
-                        type="button"
-                        className="control-button build-menu-item"
-                        aria-describedby="placement-live-status"
-                        disabled={atLimit}
-                        onClick={() => handleStartBuildingPlacement(kind)}
-                      >
-                        <span className="build-menu-item-title">
-                          <strong>{spec.shortName}</strong>{' '}
-                          <span>
-                            ({spec.footprintSize.cols}×{spec.footprintSize.rows} ·{' '}
-                            {spec.stoneCost} stone · {limitLabel})
-                          </span>
-                        </span>
-                        <span className="build-menu-item-desc">{spec.description}</span>
-                      </button>
-                    );
-                  })
-                ) : (
-                  <>
-                    <button
-                      type="button"
-                      className="control-button control-button-primary"
-                      disabled={!placementUi.canConfirm}
-                      aria-describedby="placement-live-status"
-                      onClick={handleConfirmPlacement}
-                    >
-                      Confirm placement
-                    </button>
-                    <button
-                      type="button"
-                      className="control-button"
-                      onClick={handleTogglePlacementMode}
-                    >
-                      Cancel placement
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <p
-                id="placement-live-status"
-                className={
-                  placementUi.badgeTone === 'invalid' ||
-                  placementUi.badgeTone === 'insufficient-stone' ||
-                  (!snapshot.placementActive &&
-                    snapshot.lastPlacementFeedback?.outcome === 'rejected')
-                    ? 'placement-feedback placement-feedback-invalid'
-                    : placementUi.badgeTone === 'valid' ||
-                        (!snapshot.placementActive &&
-                          snapshot.lastPlacementFeedback?.outcome === 'placed')
-                      ? 'placement-feedback placement-feedback-valid'
-                      : 'placement-feedback'
-                }
-                role="status"
-                aria-live="polite"
-              >
-                {placementStatusMessage}
-              </p>
-
-              {snapshot.constructionSites.length > 0 ? (
-                <ul
-                  className="construction-site-list"
-                  aria-label="Construction sites and placed structures"
-                >
-                  {snapshot.constructionSites.map((site) => {
-                    const percent = Math.round(site.progress * 100);
-                    const isCompleted = site.status === 'completed';
-                    const builderText = isCompleted
-                      ? 'Status: Completed structure'
-                      : site.assignedBuilderLabel
-                        ? `Builder: ${site.assignedBuilderLabel} (${site.builderPhase === 'constructing' ? 'building' : 'walking'} at Col ${site.workCell.col}, Row ${site.workCell.row})`
-                        : `Builder: Unassigned · Work spot: Col ${site.workCell.col}, Row ${site.workCell.row}`;
-
-                    return (
-                      <li key={site.id} className="construction-site-card">
-                        <div className="construction-site-top">
-                          <div className="construction-site-title">
-                            <strong>{site.label}</strong>
-                            <span className="construction-site-coords">
-                              Col {site.origin.col}, Row {site.origin.row}
-                            </span>
-                          </div>
-                          <span
-                            className={
-                              isCompleted
-                                ? 'status-badge status-badge-walkable'
-                                : site.assignedBuilderId
-                                  ? 'status-badge status-badge-warning'
-                                  : 'status-badge status-badge-inactive'
-                            }
-                          >
-                            <span aria-hidden="true">
-                              {isCompleted ? '✓' : site.assignedBuilderId ? '●' : '○'}
-                            </span>
-                            <span>
-                              {isCompleted
-                                ? 'Completed'
-                                : site.assignedBuilderId
-                                  ? 'Building'
-                                  : 'Needs builder'}
-                            </span>
-                          </span>
-                        </div>
-
-                        <p className="construction-site-meta">{builderText}</p>
-                        {site.familyMessage ? (
-                          <p className="construction-site-meta">{site.familyMessage}</p>
-                        ) : null}
-
-                        {!isCompleted ? (
-                          <div className="construction-site-controls">
-                            <div className="task-progress-row construction-site-progress">
-                              <div
-                                className="task-progress-track"
-                                role="progressbar"
-                                aria-label={`${site.label} construction progress`}
-                                aria-valuemin={0}
-                                aria-valuemax={100}
-                                aria-valuenow={percent}
-                              >
-                                <div
-                                  className="task-progress-fill task-progress-fill-build"
-                                  style={{ width: `${percent}%` }}
-                                />
-                              </div>
-                              <span className="task-progress-label">{percent}%</span>
-                            </div>
-
-                            <button
-                              type="button"
-                              className="control-button"
-                              aria-label={
-                                selectedVillager !== null &&
-                                selectedVillager.id === site.assignedBuilderId
-                                  ? `${selectedVillager.label} assigned to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
-                                  : `Assign builder to ${site.label} at Col ${site.origin.col}, Row ${site.origin.row}`
-                              }
-                              disabled={
-                                selectedVillager !== null &&
-                                selectedVillager.id === site.assignedBuilderId
-                              }
-                              onClick={() => handleAssignConstructSite(site.id)}
-                            >
-                              {selectedVillager !== null &&
-                              selectedVillager.id === site.assignedBuilderId
-                                ? `${selectedVillager.label} assigned`
-                                : 'Assign builder'}
-                            </button>
-                          </div>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
-              ) : null}
-            </section>
-
-            <section
-              className="save-panel"
-              aria-labelledby="save-panel-heading"
-            >
-              <div className="save-header">
-                <div className="save-identity">
-                  <h3 id="save-panel-heading" className="villager-name">
-                    Local village save
-                  </h3>
-                  <span
-                    className={
-                      saveUi.badgeTone === 'walkable'
-                        ? 'status-badge status-badge-walkable'
-                        : saveUi.badgeTone === 'warning'
-                          ? 'status-badge status-badge-warning'
-                          : saveUi.badgeTone === 'blocked'
-                            ? 'status-badge status-badge-blocked'
-                            : 'status-badge status-badge-inactive'
-                    }
-                  >
-                    <span aria-hidden="true">{saveUi.badgeIcon}</span>
-                    <span>{saveUi.badgeText}</span>
+                <HudIcon name={panel.id} />
+                <span>{panel.label}</span>
+                {panel.id === 'villagers' && idleVillagerCount > 0 ? (
+                  <span className="dock-count">
+                    {idleVillagerCount}
+                    <span className="sr-only"> idle</span>
                   </span>
-                </div>
-              </div>
-
-              <p className="save-summary">{saveUi.summaryText}</p>
-
-              <div
-                className="save-actions"
-                role="group"
-                aria-label="Local save and load controls"
-              >
-                <button
-                  type="button"
-                  className="control-button control-button-primary"
-                  disabled={!saveUi.canSave || Boolean(previewError)}
-                  aria-describedby="save-live-status"
-                  onClick={() => void handleSaveVillage()}
-                >
-                  {saveUiState.busy === 'saving' ? 'Saving…' : 'Save village'}
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  disabled={!saveUi.canLoad || Boolean(previewError)}
-                  aria-describedby="save-live-status"
-                  onClick={() => void handleLoadVillage()}
-                >
-                  {saveUiState.busy === 'loading' ? 'Loading…' : 'Load saved village'}
-                </button>
-                {saveUiState.availability === 'error' ? (
-                  <button
-                    type="button"
-                    className="control-button"
-                    disabled={!saveUi.canRetryCheck || Boolean(previewError)}
-                    aria-describedby="save-live-status"
-                    onClick={() => void handleRetrySaveCheck()}
-                  >
-                    {saveUiState.busy === 'checking' ? 'Checking…' : 'Retry storage check'}
-                  </button>
                 ) : null}
-              </div>
+              </button>
+            ))}
+          </nav>
+        </div>
 
-              <p
-                id="save-live-status"
-                className={
-                  saveUi.feedbackTone === 'success'
-                    ? 'save-feedback save-feedback-success'
-                    : saveUi.feedbackTone === 'error'
-                      ? 'save-feedback save-feedback-error'
-                      : 'save-feedback'
-                }
-                role="status"
-                aria-live="polite"
+        {openPanel ? (
+          <aside
+            id="hud-drawer"
+            className="hud-drawer"
+            aria-label={HUD_PANELS.find((panel) => panel.id === openPanel)?.label}
+          >
+            <div className="drawer-header">
+              <h2>{HUD_PANELS.find((panel) => panel.id === openPanel)?.label}</h2>
+              <button
+                type="button"
+                className="control-button hud-icon-button"
+                aria-label="Close panel"
+                title="Close panel"
+                onClick={handleClosePanel}
               >
-                {saveUiState.statusMessage}
-              </p>
-            </section>
-
-            <div className="map-status">
-              <div className="status-selected" role="status" aria-live="polite">
-                <div className="status-primary">
-                  <span className="status-coords">
-                    Selected: Col {snapshot.selectedCell.col}, Row {snapshot.selectedCell.row}
-                  </span>
-                  {selectedInspection ? (
-                    <span
-                      className={
-                        selectedInspection.walkable
-                          ? 'status-badge status-badge-walkable'
-                          : 'status-badge status-badge-blocked'
-                      }
-                    >
-                      <span aria-hidden="true">
-                        {selectedInspection.walkable ? '✓' : '✕'}
-                      </span>
-                      <span>{selectedInspection.walkable ? 'Walkable' : 'Blocked'}</span>
-                    </span>
-                  ) : null}
-                </div>
-
-                {selectedInspection ? (
-                  <p className="status-detail">
-                    <span>
-                      {selectedInspection.terrainLabel} · {selectedInspection.terraceBandLabel}
-                    </span>
-                    {selectedInspection.prop ? (
-                      <span className="status-prop">
-                        {' '}
-                        · {selectedInspection.prop.label} (
-                        {selectedInspection.prop.footprint.cols}×
-                        {selectedInspection.prop.footprint.rows} footprint)
-                      </span>
-                    ) : null}
-                    {selectedInspection.placedBuilding ? (
-                      <span className="status-prop">
-                        {' '}
-                        · {selectedInspection.placedBuilding.label} (
-                        {selectedInspection.placedBuilding.footprint.cols}×
-                        {selectedInspection.placedBuilding.footprint.rows} footprint,{' '}
-                        {selectedInspection.placedBuilding.status === 'completed'
-                          ? 'Completed'
-                          : `Under construction ${Math.round(
-                              (selectedInspection.placedBuilding.workTicksCompleted /
-                                selectedInspection.placedBuilding.workTicksRequired) *
-                                100,
-                            )}%`}
-                        )
-                      </span>
-                    ) : null}
-                  </p>
-                ) : null}
-              </div>
-
-              <p className="status-hover">
-                {hoveredInspection
-                  ? `Hovered: Col ${hoveredInspection.cell.col}, Row ${hoveredInspection.cell.row} — ${hoveredInspection.terrainLabel}`
-                  : 'Hovered: Pointer outside map'}
-              </p>
+                <HudIcon name="close" />
+              </button>
             </div>
-
-            <div className="map-controls" role="group" aria-label="Map navigation controls">
-              <div className="control-cluster" role="group" aria-label="Camera pan controls">
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.panDirection('left')}
-                  aria-label="Pan camera left"
-                >
-                  Pan left
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.panDirection('up')}
-                  aria-label="Pan camera up"
-                >
-                  Pan up
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.panDirection('down')}
-                  aria-label="Pan camera down"
-                >
-                  Pan down
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.panDirection('right')}
-                  aria-label="Pan camera right"
-                >
-                  Pan right
-                </button>
-              </div>
-
-              <div className="control-cluster" role="group" aria-label="Camera zoom controls">
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.zoomOut()}
-                  disabled={isAtMinZoom}
-                  aria-label="Zoom out"
-                >
-                  Zoom −
-                </button>
-                <span className="zoom-readout" aria-label={`Zoom level ${zoomPercent} percent`}>
-                  {zoomPercent}%
-                </span>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.zoomIn()}
-                  disabled={isAtMaxZoom}
-                  aria-label="Zoom in"
-                >
-                  Zoom +
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.resetView()}
-                >
-                  Reset view
-                </button>
-              </div>
-
-              <div className="control-cluster" role="group" aria-label="Tile selection controls">
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.moveSelection('north')}
-                  aria-label="Select tile north"
-                >
-                  North
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.moveSelection('west')}
-                  aria-label="Select tile west"
-                >
-                  West
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.moveSelection('south')}
-                  aria-label="Select tile south"
-                >
-                  South
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.moveSelection('east')}
-                  aria-label="Select tile east"
-                >
-                  East
-                </button>
-                <button
-                  type="button"
-                  className="control-button"
-                  onClick={() => controllerRef.current?.focusSelected()}
-                >
-                  Center tile
-                </button>
-              </div>
+            <div key={openPanel} className="drawer-body">
+              {renderPanel(openPanel)}
             </div>
-          </div>
+          </aside>
+        ) : null}
 
-          <p id="map-controls-help" className="world-caption">
-            Follow the goal banner above the map (First village chapter goals 1–7, followed by A
-            growing village; use Skip guide / Resume guide anytime). Click a villager (or press V
-            to cycle / 1–9 to select directly when the map is focused) and press G or Gather water
-            to draw water at the well, T or Gather stone at the upper limestone boulder, F or Tend
-            plot to tend the nearest free growing field (+2 food per cycle, 1 water per round), or
-            C or Build site to send a builder to an unfinished site. Each day advances through
-            Morning, Midday, Evening, and Night and consumes 1 food per villager (plus 1 water per
-            villager once goals 1–6 are met). Choose Highland House (2×2, 3 stone), Growing Field
-            (1×1, 2 stone, terraced farmland rows 12–15), or Rain Cistern (1×1, 4 stone, +6 water
-            at dawn) below, or press B to preview a Highland House; click or press Enter to place,
-            and press Escape to cancel. Finished Highland Houses bring families of 2 at good dawns
-            (up to 9 villagers). Use Save village and Load saved village to store progress locally
-            in this browser (IndexedDB schema v7, migrating v1–v6). Drag or use WASD / Shift+Arrows
-            to pan, scroll, pinch, or press + / − to zoom, click or press Arrow keys to inspect
-            tiles, and press 0 to reset.
+        <div className="hud-zoom" role="group" aria-label="Zoom">
+          <button
+            type="button"
+            className="control-button hud-icon-button"
+            aria-label="Zoom in"
+            title="Zoom in"
+            disabled={isAtMaxZoom}
+            onClick={() => controllerRef.current?.zoomIn()}
+          >
+            <HudIcon name="plus" />
+          </button>
+          <button
+            type="button"
+            className="control-button hud-icon-button"
+            aria-label="Zoom out"
+            title="Zoom out"
+            disabled={isAtMinZoom}
+            onClick={() => controllerRef.current?.zoomOut()}
+          >
+            <HudIcon name="minus" />
+          </button>
+          <button
+            type="button"
+            className="control-button hud-icon-button"
+            aria-label="Reset view"
+            title="Reset view"
+            onClick={() => controllerRef.current?.resetView()}
+          >
+            <HudIcon name="center" />
+          </button>
+        </div>
+      </div>
+
+      {/* Always present, so screen readers hear every message even while its panel is closed. */}
+      <div className="sr-only">
+        {[
+          chapterFeedback.message,
+          dayCycleStatusMessage,
+          taskStatusMessage,
+          placementStatusMessage,
+          saveUiState.statusMessage,
+          selectedTileAnnouncement,
+        ].map((message, index) => (
+          <p key={index} role="status" aria-live="polite">
+            {message}
           </p>
-        </section>
-      </main>
-
-      <footer className="site-footer">
-        <span>Inspired by the landscapes and life of Yemen’s western highlands.</span>
-        <span>Early development</span>
-      </footer>
-    </div>
+        ))}
+      </div>
+    </main>
   );
 }
