@@ -2142,7 +2142,15 @@ export default function App() {
         menu lists every key.
       </p>
 
-      <div className={openPanel ? 'hud hud-panel-open' : 'hud'}>
+      <div
+        className={openPanel ? 'hud hud-panel-open' : 'hud'}
+        onKeyDown={(event) => {
+          if (event.key === 'Escape' && openPanel) {
+            event.stopPropagation();
+            handleClosePanel();
+          }
+        }}
+      >
         <div className="hud-top">
           <div className="hud-resources" role="group" aria-label="Village supplies">
             <div
@@ -2492,12 +2500,6 @@ export default function App() {
             id="hud-drawer"
             className="hud-drawer"
             aria-label={HUD_PANELS.find((panel) => panel.id === openPanel)?.label}
-            onKeyDown={(event) => {
-              if (event.key === 'Escape') {
-                event.stopPropagation();
-                handleClosePanel();
-              }
-            }}
           >
             <div className="drawer-header">
               <h2>{HUD_PANELS.find((panel) => panel.id === openPanel)?.label}</h2>

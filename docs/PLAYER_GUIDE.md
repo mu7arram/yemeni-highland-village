@@ -10,7 +10,7 @@ The game fills the whole browser window with an interactive `16×16` isometric h
 
 - **Top left:** the day and time, water, stone and food, then the current goal. The arrow on the goal card shows or hides its instructions and `Skip guide`.
 - **Top right:** sound on or off, and full screen. The full-screen button is hidden in browsers that do not allow it.
-- **Bottom menu:** `Goals`, `Villagers` (with the number of idle villagers), `Build`, `Day`, and `Menu`. Each opens one panel; press it again, use the close button, or press `Escape` inside the panel to close it. `Menu` holds saving, volume, map tools, and help.
+- **Bottom menu:** `Goals`, `Villagers` (with the number of idle villagers), `Build`, `Day`, and `Menu`. Each opens one panel; press it again, use the close button, or press `Escape` from the HUD or inside the panel to close it and return focus to its menu button. `Menu` holds saving, volume, map tools, and help.
 - **Above the bottom menu:** job buttons appear when a villager is selected, and `Confirm placement` / `Cancel placement` appear while placing a building. Short messages also appear here for a few seconds.
 - **Bottom right:** zoom in, zoom out, and reset. On small screens these hide while the job or placement buttons are showing; pinch, or use the map tools in `Menu`.
 - **Around the village:** fields, walls, trees and road outside the village are scenery. You can look at them but not build there. A border shows the village edge while you place a building.
