@@ -12,7 +12,13 @@ Build a compact isometric highland scene with a small villager group, core resou
 
 ## Growing village — In progress
 
-Expand the first village with deterministic route finding, new families, additional buildings, and a second guided chapter ([milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2)). Merged: [Grow the village with new families and buildings (#47)](https://github.com/mu7arram/yemeni-highland-village/issues/47) ([PR #49](https://github.com/mu7arram/yemeni-highland-village/pull/49), `a122a3f`). [Add hand-painted ground, walls and landmarks (#48)](https://github.com/mu7arram/yemeni-highland-village/issues/48) ([PR #50](https://github.com/mu7arram/yemeni-highland-village/pull/50), `ba65be6`). In review: [Show the village full screen (#51)](https://github.com/mu7arram/yemeni-highland-village/issues/51). Planned: better sounds (planned, no issue yet). Crop-specific art, animations, music, and a general quest engine are not yet implemented.
+[Milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2) expands the village from three to nine people. The following work has merged into `main`.
+
+- Grow the village with new families, buildings, route finding and a second chapter ([issue #47](https://github.com/mu7arram/yemeni-highland-village/issues/47), [PR #49](https://github.com/mu7arram/yemeni-highland-village/pull/49), `a122a3f`).
+- Add hand-painted ground, walls and landmarks ([issue #48](https://github.com/mu7arram/yemeni-highland-village/issues/48), [PR #50](https://github.com/mu7arram/yemeni-highland-village/pull/50), `ba65be6`).
+- Show the village full screen with keyboard-accessible panels ([issue #51](https://github.com/mu7arram/yemeni-highland-village/issues/51), [PR #52](https://github.com/mu7arram/yemeni-highland-village/pull/52), `3ed0e14`).
+
+- Bring the village to life with a peaceful soundscape ([issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53), implemented locally and awaiting review).
 
 ## Browser polish and release — Planned
 

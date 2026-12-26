@@ -11,7 +11,10 @@ import {
   createVillageAudioEngine,
   type VillageAudioEngine,
 } from './audio/villageAudioEngine';
-import { detectVillageSoundEvents } from './audio/villageSoundEvents';
+import {
+  detectVillageSoundEvents,
+  hasActiveConstruction,
+} from './audio/villageSoundEvents';
 import { createIndexedDbVillageSaveStore } from './persistence/villageSaveStore';
 import {
   BUILDING_KINDS,
@@ -368,6 +371,10 @@ export default function App() {
 
     if (snapshot.sessionRevision !== prev.sessionRevision) {
       // A loaded village resets every message; none of them is news.
+      audioEngineRef.current?.handleSessionReset();
+      audioEngineRef.current?.setConstructionActive(hasActiveConstruction(snapshot), {
+        immediate: false,
+      });
       shownMessagesRef.current = null;
       setChapterFailure(null);
       setChapterFeedback({
@@ -381,6 +388,8 @@ export default function App() {
       setPlacementStatusMessage(PLACEMENT_IDLE_MESSAGE);
       return;
     }
+
+    audioEngineRef.current?.setConstructionActive(hasActiveConstruction(snapshot));
 
     const prevFeedbackSeq = prev.lastPlacementFeedback?.sequence ?? 0;
     const nextFeedbackSeq = snapshot.lastPlacementFeedback?.sequence ?? 0;
@@ -661,6 +670,9 @@ export default function App() {
       const next: SoundPreferences = { ...prev, volume: nextVolume };
       saveSoundPreferences(next);
       audioEngineRef.current?.setPreferences(next);
+      if (next.enabled) {
+        audioEngineRef.current?.unlock();
+      }
       return next;
     });
   };

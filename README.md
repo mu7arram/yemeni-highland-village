@@ -4,7 +4,9 @@ A browser-first village-building simulation inspired by the landscapes, architec
 
 ## Project status
 
-The first playable village loop is implemented: an interactive `16×16` isometric highland village map with three controllable villagers, repeating water, stone, and food jobs (crops need water), `2×2` house construction, a 4-phase day cycle with daily food and water upkeep (shortages slow work until the next good dawn), synthesized Web Audio village sound, a guided 7-goal `First village chapter`, and versioned local IndexedDB saves. Planned or unapproved features are not described as implemented.
+Start with three villagers on a full-window, hand-painted `16×16` map. Gather water and stone, grow food, and build houses, fields and a rain cistern. Two guided chapters take you from the first harvest to a village of up to nine people. Each dawn, the village draws on its supplies. Progress saves locally on request.
+
+The [Growing village milestone](docs/ROADMAP.md#growing-village--in-progress) is in progress. The village now uses an approved exported soundscape (`19` compact `.m4a` clips mixed via Web Audio; credits in [docs/ASSET_CREDITS.md](docs/ASSET_CREDITS.md)).
 
 ## Technology stack
 
