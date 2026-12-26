@@ -79,13 +79,13 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Reason:** Gives players a meaningful reason to balance water carrying and farming while keeping mistakes gentle and always recoverable even from `0` food and `0` water.
 - **Consequence:** Store `isTired` in the versioned village save (updated only at dawn) so mid-day chapter milestones never trigger tiredness immediately. Protect new players from drinking/tiredness until goals 1–6 are met, keep Goal 7 food-only, and show days remaining plus evening/night pre-dawn shortage warnings.
 
-## D-011 — Synthesized village sound via Web Audio
+## D-011 — Village soundscape via approved audio files and Web Audio
 
 - **Status:** Approved
-- **Date:** 2026-12-24
-- **Decision:** Generate all village sound effects and quiet ambient sound (daytime wind and nighttime crickets, crossfading by day phase) in project TypeScript code using the browser's Web Audio API. Do not download audio files, generate audio with an AI service, or add an audio library. Music and recorded voices remain out of scope for now.
-- **Reason:** Zero external files, zero licensing complexity, tiny bundle impact, and clean separation of pure sound-event detection from audio playback.
-- **Consequence:** Sound defaults on at a modest volume (`35%`), unlocks on the first click, tap, or key press, pauses when the tab is hidden, persists mute/volume separately in `localStorage` (falling back safely if unavailable), and keeps every sound paired with a visible equivalent. Music is deferred until a dedicated decision covers source, rights, and cultural fit.
+- **Date:** 2026-12-26 (supersedes the 2026-12-24 synthesized-only policy)
+- **Decision:** Integrate the owner-selected exported `.m4a` (AAC-LC) audio clips in `public/assets/audio/` — 18 generated with OpenAI Sound and 1 CC0 field recording by Félix Blume ([Freesound #705300](https://freesound.org/people/felix.blume/sounds/705300/)) — mixed at runtime with the browser's Web Audio API. Preserve untouched originals in ignored `art-workbench/set-03-village-soundscape/originals/`. المهاجل, music, recorded speech, and singing remain out of scope.
+- **Reason:** Replaces the earlier oscillator/noise synthesis with warmer, natural highland ambience, occasional animal/bird calls, and grounded work cues while staying under `1 MiB` (`979.1 KiB`) with zero new runtime dependencies.
+- **Consequence:** Sound defaults on at a modest volume (`35%`), unlocks on the first click, tap, or key press, pauses when the tab is hidden, persists mute/volume separately in `localStorage` (falling back safely if unavailable), skips missing or failed audio files gracefully without blocking gameplay, and keeps every sound paired with a visible equivalent. Ambient scheduling does not touch simulation state or saves. Music, المهاجل, recorded speech, and singing remain deferred until separately decided.
 
 ## D-012 — Deterministic BFS route finding for the 16×16 map
 
@@ -105,7 +105,7 @@ Record important decisions here. Statuses distinguish approved choices from ques
 
 ## D-014 — Full-window map with controls on top
 
-- **Status:** In review
+- **Status:** Implemented in [PR #52](https://github.com/mu7arram/yemeni-highland-village/pull/52) on 2026-12-25.
 - **Date:** 2026-12-24
 - **Decision:** The map fills the browser window and the page never scrolls. Controls sit on top of the map, with one panel open at a time. A separate button uses the browser's own full-screen mode where it exists.
 - **Reason:** The map was a small box in a long page, so players had to scroll between the village and its controls.
