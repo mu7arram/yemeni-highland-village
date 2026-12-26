@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { MapSnapshot } from '../game/mapBridge';
+import type { PlacedBuilding } from '../sim/buildingPlacement';
 import {
   DAILY_FOOD_PER_VILLAGER,
   DAILY_WATER_PER_VILLAGER,
@@ -15,7 +16,29 @@ import {
   MAX_SIMULTANEOUS_SOUND_EVENTS,
   detectVillageSoundEvents,
   getAmbientSoundMix,
+  getCueSoundForEvent,
+  hasActiveConstruction,
 } from './villageSoundEvents';
+
+function makeBuilding(overrides: Partial<PlacedBuilding> = {}): PlacedBuilding {
+  return {
+    id: 'placeholder-building-1',
+    kind: 'placeholder-structure',
+    label: 'Highland House (2×2)',
+    footprint: { col: 10, row: 8, cols: 2, rows: 2 },
+    anchor: { col: 11, row: 9 },
+    blocksMovement: true,
+    visualHeight: 36,
+    status: 'under-construction',
+    stoneCost: 3,
+    workCell: { col: 11, row: 7 },
+    workTargetCell: { col: 11, row: 8 },
+    workTicksCompleted: 0,
+    workTicksRequired: 150,
+    completedSequence: null,
+    ...overrides,
+  };
+}
 
 function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
   return {
@@ -112,7 +135,7 @@ function makeSnapshot(overrides: Partial<MapSnapshot> = {}): MapSnapshot {
 }
 
 describe('villageSoundEvents', () => {
-  it('detects each village cue event from snapshot deltas and suppresses save-load bursts', () => {
+  it('detects gathering, harvest, site placement, dawn, and family-arrival cues', () => {
     const base = makeSnapshot();
 
     expect(detectVillageSoundEvents(base, base)).toEqual([]);
@@ -128,31 +151,10 @@ describe('villageSoundEvents', () => {
     expect(
       detectVillageSoundEvents(
         base,
-        makeSnapshot({
-          placedBuildings: [
-            {
-              id: 'placeholder-building-1',
-              kind: 'placeholder-structure',
-              label: 'Highland House (2×2)',
-              footprint: { col: 10, row: 8, cols: 2, rows: 2 },
-              anchor: { col: 11, row: 9 },
-              blocksMovement: true,
-              visualHeight: 36,
-              status: 'under-construction',
-              stoneCost: 3,
-              workCell: { col: 11, row: 7 },
-              workTargetCell: { col: 11, row: 8 },
-              workTicksCompleted: 0,
-              workTicksRequired: 150,
-              completedSequence: null,
-            },
-          ],
-        }),
+        makeSnapshot({ placedBuildings: [makeBuilding()] }),
       ),
     ).toEqual(['site-placed']);
-    expect(
-      detectVillageSoundEvents(base, makeSnapshot({ completedBuildingCount: 1 })),
-    ).toEqual(['house-finished']);
+
     expect(
       detectVillageSoundEvents(
         base,
@@ -176,6 +178,7 @@ describe('villageSoundEvents', () => {
         }),
       ),
     ).toEqual(['dawn-good']);
+
     expect(
       detectVillageSoundEvents(
         base,
@@ -200,7 +203,106 @@ describe('villageSoundEvents', () => {
       ),
     ).toEqual(['dawn-short']);
 
-    // Save load (sessionRevision change) plays no burst of old events
+    // Family arrival on a good dawn emits both dawn-good and family-arrival.
+    expect(
+      detectVillageSoundEvents(
+        base,
+        makeSnapshot({
+          day: 3,
+          arrivedFamilies: [
+            {
+              houseId: 'placeholder-building-1',
+              villagerIds: ['villager-4', 'villager-5'],
+              arrivedOnDay: 3,
+            },
+          ],
+          lastDailyUpkeep: {
+            day: 3,
+            villagersFed: 3,
+            required: 3,
+            consumed: 3,
+            shortage: 0,
+            remainingFood: 5,
+            waterRequired: 3,
+            waterConsumed: 3,
+            waterShortage: 0,
+            cisternWaterAdded: 0,
+            remainingWater: 5,
+            arrivedFamilyHouseId: 'placeholder-building-1',
+            arrivedVillagerIds: ['villager-4', 'villager-5'],
+          },
+        }),
+      ),
+    ).toEqual(['dawn-good', 'family-arrival']);
+  });
+
+  it('distinguishes finished houses from finished growing fields and rain cisterns', () => {
+    const houseSite = makeBuilding({
+      id: 'house-1',
+      kind: 'placeholder-structure',
+      status: 'under-construction',
+    });
+    const fieldSite = makeBuilding({
+      id: 'field-1',
+      kind: 'growing-field',
+      label: 'Growing Field (1×1)',
+      footprint: { col: 10, row: 13, cols: 1, rows: 1 },
+      status: 'under-construction',
+    });
+    const cisternSite = makeBuilding({
+      id: 'cistern-1',
+      kind: 'rain-cistern',
+      label: 'Rain Cistern (1×1)',
+      footprint: { col: 9, row: 9, cols: 1, rows: 1 },
+      status: 'under-construction',
+    });
+
+    expect(
+      detectVillageSoundEvents(
+        makeSnapshot({ placedBuildings: [houseSite], completedBuildingCount: 0 }),
+        makeSnapshot({
+          placedBuildings: [
+            { ...houseSite, status: 'completed', completedSequence: 1 },
+          ],
+          completedBuildingCount: 1,
+        }),
+      ),
+    ).toEqual(['house-finished']);
+
+    expect(
+      detectVillageSoundEvents(
+        makeSnapshot({ placedBuildings: [fieldSite], completedBuildingCount: 0 }),
+        makeSnapshot({
+          placedBuildings: [
+            { ...fieldSite, status: 'completed', completedSequence: 1 },
+          ],
+          completedBuildingCount: 1,
+        }),
+      ),
+    ).toEqual(['structure-finished']);
+
+    expect(
+      detectVillageSoundEvents(
+        makeSnapshot({ placedBuildings: [cisternSite], completedBuildingCount: 0 }),
+        makeSnapshot({
+          placedBuildings: [
+            { ...cisternSite, status: 'completed', completedSequence: 1 },
+          ],
+          completedBuildingCount: 1,
+        }),
+      ),
+    ).toEqual(['structure-finished']);
+
+    // House uses the door cue; field/cistern use a gentler neutral settle cue.
+    expect(getCueSoundForEvent('house-finished').id).toBe('building-completed');
+    expect(getCueSoundForEvent('structure-finished').id).toBe('site-placed');
+    expect(getCueSoundForEvent('structure-finished').gainScale).toBeLessThan(1);
+  });
+
+  it('suppresses old events across save loads and caps simultaneous events', () => {
+    const base = makeSnapshot();
+
+    // Save load (sessionRevision change) plays no burst of old events.
     expect(
       detectVillageSoundEvents(
         base,
@@ -210,17 +312,27 @@ describe('villageSoundEvents', () => {
           completedStoneTasks: 10,
           completedFoodTasks: 10,
           completedBuildingCount: 3,
+          arrivedFamilies: [
+            {
+              houseId: 'house-1',
+              villagerIds: ['villager-4', 'villager-5'],
+              arrivedOnDay: 3,
+            },
+          ],
+          placedBuildings: [
+            makeBuilding({ id: 'house-1', status: 'completed', completedSequence: 1 }),
+          ],
           day: 5,
           lastDailyUpkeep: {
             day: 5,
-            villagersFed: 3,
-            required: 3,
+            villagersFed: 5,
+            required: 5,
             consumed: 0,
-            shortage: 3,
+            shortage: 5,
             remainingFood: 0,
-            waterRequired: 3,
+            waterRequired: 5,
             waterConsumed: 0,
-            waterShortage: 3,
+            waterShortage: 5,
             cisternWaterAdded: 0,
             remainingWater: 0,
             arrivedFamilyHouseId: null,
@@ -229,12 +341,12 @@ describe('villageSoundEvents', () => {
         }),
       ),
     ).toEqual([]);
-  });
 
-  it('caps simultaneous events by priority and computes day/night ambient crossfade mix', () => {
-    const base = makeSnapshot();
     const busy = makeSnapshot({
       day: 2,
+      placedBuildings: [
+        makeBuilding({ id: 'house-1', status: 'completed', completedSequence: 1 }),
+      ],
       completedBuildingCount: 1,
       completedFoodTasks: 1,
       completedStoneTasks: 1,
@@ -258,7 +370,48 @@ describe('villageSoundEvents', () => {
     const events = detectVillageSoundEvents(base, busy);
     expect(events).toHaveLength(MAX_SIMULTANEOUS_SOUND_EVENTS);
     expect(events).toEqual(['dawn-good', 'house-finished']);
+  });
 
+  it('detects active construction only while a villager is constructing', () => {
+    const baseVillager = {
+      id: 'villager-1',
+      label: 'Villager 1',
+      currentCell: { col: 11, row: 7 },
+      facing: 'south' as const,
+      hasActiveTask: true,
+      activeTaskKind: 'construct-building' as const,
+      isWaitingForWater: false,
+      gatheringProgress: 0.25,
+      assignedWorkCell: { col: 11, row: 7 },
+      assignedBuildingId: 'house-1',
+    };
+
+    expect(
+      hasActiveConstruction(
+        makeSnapshot({
+          villagers: [{ ...baseVillager, activity: 'moving-to-site' }],
+        }),
+      ),
+    ).toBe(false);
+
+    expect(
+      hasActiveConstruction(
+        makeSnapshot({
+          villagers: [{ ...baseVillager, activity: 'gathering-water' }],
+        }),
+      ),
+    ).toBe(false);
+
+    expect(
+      hasActiveConstruction(
+        makeSnapshot({
+          villagers: [{ ...baseVillager, activity: 'constructing' }],
+        }),
+      ),
+    ).toBe(true);
+  });
+
+  it('computes day/night ambient crossfade mix with calm wind and crickets', () => {
     expect(getAmbientSoundMix('midday').windGain).toBeGreaterThan(
       getAmbientSoundMix('night').windGain,
     );
