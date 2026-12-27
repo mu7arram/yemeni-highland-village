@@ -76,6 +76,7 @@ import {
 import { HudIcon } from './ui/HudIcon';
 import {
   INITIAL_TASK_STATUS_MESSAGE,
+  deriveSequentialVillagerTarget,
   deriveVillagerTaskHint,
   describeTaskTransition,
   formatActivityLabel,
@@ -599,6 +600,21 @@ export default function App() {
     [snapshot.villagers],
   );
 
+  const sequentialTarget = useMemo(
+    () =>
+      deriveSequentialVillagerTarget(
+        snapshot.villagers,
+        snapshot.selectedVillagerId,
+      ),
+    [snapshot.villagers, snapshot.selectedVillagerId],
+  );
+
+  const selectedSwatchIndex = useMemo(() => {
+    if (!selectedVillager) return 1;
+    const cycleMatch = /^villager-(\d+)$/.exec(selectedVillager.id);
+    return cycleMatch ? ((Number.parseInt(cycleMatch[1], 10) - 1) % 3) + 1 : 1;
+  }, [selectedVillager]);
+
   const gatheringVillagers = useMemo(
     () =>
       snapshot.villagers.filter(
@@ -695,6 +711,13 @@ export default function App() {
     controllerRef.current?.resumeSecondChapter();
   };
 
+  const handleSelectNextVillager = () => {
+    const controller = controllerRef.current;
+    if (!controller || !sequentialTarget.nextVillagerId) return;
+    setChapterFailure(null);
+    controller.selectVillager(sequentialTarget.nextVillagerId);
+  };
+
   const handleSelectRosterVillager = (villagerId: string) => {
     const controller = controllerRef.current;
     if (!controller) return;
@@ -703,7 +726,7 @@ export default function App() {
       controller.deselectVillager();
     } else {
       controller.selectVillager(villagerId);
-      if (window.matchMedia('(max-width: 760px)').matches) {
+      if (window.matchMedia('(max-width: 760px), (max-height: 520px)').matches) {
         // On a phone the list covers the map, so show the villager and their jobs instead.
         setOpenPanel(null);
         gameContainer.current?.focus({ preventScroll: true });
@@ -2164,36 +2187,36 @@ export default function App() {
         }}
       >
         <div className="hud-top">
-          <div className="hud-resources" role="group" aria-label="Village supplies">
-            <div
-              className="resource-counter day-counter"
-              aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
+          <div
+            className="resource-counter day-counter"
+            aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
+          >
+            <svg
+              className="resource-icon day-counter-icon"
+              viewBox="0 0 16 16"
+              width="16"
+              height="16"
+              aria-hidden="true"
             >
-              <svg
-                className="resource-icon day-counter-icon"
-                viewBox="0 0 16 16"
-                width="16"
-                height="16"
-                aria-hidden="true"
-              >
-                {snapshot.dayPhase === 'night' ? (
-                  <path
-                    d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
-                    fill="currentColor"
-                  />
-                ) : (
-                  <>
-                    <circle cx="8" cy="8" r="3.4" fill="currentColor" />
-                    <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
-                    <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
-                    <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                    <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                  </>
-                )}
-              </svg>
-              <span>{dayCycleUi.dayLabel} ·</span>
-              <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
-            </div>
+              {snapshot.dayPhase === 'night' ? (
+                <path
+                  d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
+                  fill="currentColor"
+                />
+              ) : (
+                <>
+                  <circle cx="8" cy="8" r="3.4" fill="currentColor" />
+                  <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
+                  <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
+                  <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                  <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
+                </>
+              )}
+            </svg>
+            <span>{dayCycleUi.dayLabel} ·</span>
+            <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
+          </div>
+          <div className="hud-resources" role="group" aria-label="Village supplies">
             <div
               className={
                 dayCycleUi.hasActiveShortage &&
@@ -2386,13 +2409,13 @@ export default function App() {
           {renderMapCallout()}
         </div>
 
-        <div className="hud-bottom">
-          {toast ? (
-            <p key={toast.sequence} className="hud-toast" aria-hidden="true">
-              {toast.message}
-            </p>
-          ) : null}
+        {toast ? (
+          <p key={toast.sequence} className="hud-toast" aria-hidden="true">
+            {toast.message}
+          </p>
+        ) : null}
 
+        <div className="hud-bottom">
           {snapshot.placementActive ? (
             <section className="action-bar" aria-label="Building placement">
               <p
@@ -2428,47 +2451,105 @@ export default function App() {
           ) : selectedVillager ? (
             <section className="action-bar" aria-label="Villager task controls">
               <div className="action-bar-header">
-                <p className="villager-activity">
-                  <strong>{selectedVillager.label}</strong>{' '}
-                  <span>{formatActivityLabel(selectedVillager)}</span>
-                </p>
-                <button
-                  type="button"
-                  className="control-button hud-icon-button"
-                  aria-label="Deselect villager"
-                  title="Deselect villager"
-                  onClick={() => controllerRef.current?.deselectVillager()}
-                >
-                  <HudIcon name="close" />
-                </button>
+                <div className="action-bar-identity">
+                  <span
+                    className={`villager-swatch villager-swatch-villager-${selectedSwatchIndex}`}
+                    aria-hidden="true"
+                  />
+                  <p className="villager-activity">
+                    <strong>{selectedVillager.label}</strong>{' '}
+                    <span className="action-bar-status">
+                      {formatActivityLabel(selectedVillager)}
+                    </span>
+                  </p>
+                </div>
+                <div className="action-bar-header-controls">
+                  {sequentialTarget.nextVillagerId !== null ? (
+                    <button
+                      type="button"
+                      className="control-button action-bar-next"
+                      aria-label={
+                        sequentialTarget.isIdleTarget
+                          ? `Select next idle villager (${sequentialTarget.otherIdleCount} idle)`
+                          : 'Select next villager'
+                      }
+                      onClick={handleSelectNextVillager}
+                    >
+                      {sequentialTarget.isIdleTarget
+                        ? `Next idle (${sequentialTarget.otherIdleCount})`
+                        : 'Next villager'}
+                    </button>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="control-button hud-icon-button"
+                    aria-label="Deselect villager"
+                    title="Deselect villager"
+                    onClick={() => controllerRef.current?.deselectVillager()}
+                  >
+                    <HudIcon name="close" />
+                  </button>
+                </div>
               </div>
               <div className="action-buttons">
                 <button
                   type="button"
-                  className="control-button control-button-primary"
+                  className={
+                    selectedVillager.activeTaskKind === 'gather-water'
+                      ? 'control-button control-button-primary action-button-active'
+                      : 'control-button control-button-primary'
+                  }
+                  aria-pressed={selectedVillager.activeTaskKind === 'gather-water'}
                   onClick={handleAssignGatherWater}
                 >
+                  {selectedVillager.activeTaskKind === 'gather-water' ? (
+                    <span aria-hidden="true">✓ </span>
+                  ) : null}
                   Gather water
                 </button>
                 <button
                   type="button"
-                  className="control-button control-button-primary"
+                  className={
+                    selectedVillager.activeTaskKind === 'gather-stone'
+                      ? 'control-button control-button-primary action-button-active'
+                      : 'control-button control-button-primary'
+                  }
+                  aria-pressed={selectedVillager.activeTaskKind === 'gather-stone'}
                   onClick={handleAssignGatherStone}
                 >
+                  {selectedVillager.activeTaskKind === 'gather-stone' ? (
+                    <span aria-hidden="true">✓ </span>
+                  ) : null}
                   Gather stone
                 </button>
                 <button
                   type="button"
-                  className="control-button control-button-primary"
+                  className={
+                    selectedVillager.activeTaskKind === 'tend-plot'
+                      ? 'control-button control-button-primary action-button-active'
+                      : 'control-button control-button-primary'
+                  }
+                  aria-pressed={selectedVillager.activeTaskKind === 'tend-plot'}
                   onClick={handleAssignTendPlot}
                 >
+                  {selectedVillager.activeTaskKind === 'tend-plot' ? (
+                    <span aria-hidden="true">✓ </span>
+                  ) : null}
                   Tend plot
                 </button>
                 <button
                   type="button"
-                  className="control-button control-button-primary"
+                  className={
+                    selectedVillager.activeTaskKind === 'construct-building'
+                      ? 'control-button control-button-primary action-button-active'
+                      : 'control-button control-button-primary'
+                  }
+                  aria-pressed={selectedVillager.activeTaskKind === 'construct-building'}
                   onClick={() => handleAssignConstructSite()}
                 >
+                  {selectedVillager.activeTaskKind === 'construct-building' ? (
+                    <span aria-hidden="true">✓ </span>
+                  ) : null}
                   Build site
                 </button>
                 {hasSelectedActiveTask ? (
