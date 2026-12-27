@@ -1,7 +1,7 @@
 # Project status
 
-- **Current milestone:** [Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3). The first task is a [playthrough on a real phone](BROWSER_PHONE_PLAYTHROUGH.md) ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)).
-- **Latest merge:** [PR #54](https://github.com/mu7arram/yemeni-highland-village/pull/54) brought the village soundscape to `main` on 2026-12-26 (`3749630`) and closed [issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53).
+- **Current milestone:** [Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3). The [first phone playthrough](BROWSER_PHONE_PLAYTHROUGH.md) is complete ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)), and the first mobile usability fixes have merged ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56)).
+- **Latest gameplay merge:** [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57) improved the mobile HUD and villager task assignment on December 27, 2026 (`f5bc084`).
 - **Repository:** `mu7arram/yemeni-highland-village` (public)
 - **Growing Village:** [Milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2) closed on 2026-12-26 with all seven issues closed.
 
@@ -35,6 +35,11 @@
 - First village chapter guidance, completion, and house labels ([issue #43](https://github.com/mu7arram/yemeni-highland-village/issues/43), [PR #45](https://github.com/mu7arram/yemeni-highland-village/pull/45), `07c7fad`) merged to `main` on `2026-12-24`: adds a compact above-the-map current-goal banner with non-blocking map-edge callouts, records `prerequisitesMetOnDay` so goal 7 completes only after a clean daily upkeep settles on a strictly later day, upgrades save schema to v5 with v1–v4 migrations, renames player-facing house labels to `Highland House (2×2)` / `#1`, and records picture ownership policy in `docs/ASSET_CREDITS.md` and `docs/DECISIONS.md` (`D-009`).
 
 ## Recent merges
+
+- **Merged via [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57) (`f5bc084`):** Improve mobile HUD layout and villager task assignment ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56)).
+  - Water, stone, and food share a dedicated row in narrow portrait layouts. The HUD makes room for goals, notifications, and controls in short landscape viewports.
+  - The villager action bar lets players switch directly to the next villager, prioritizing idle villagers so they can assign several jobs without reopening the roster.
+  - Typecheck, lint, all 192 tests, the production build, and `git diff --check` passed. The focused physical retest passed on iPhone 14 Pro and Galaxy S9. The fullscreen button stayed hidden in Safari and Chrome on iPhone, matching the original playthrough.
 
 - **Merged via [PR #54](https://github.com/mu7arram/yemeni-highland-village/pull/54) (`3749630`):** Bring the village to life with a peaceful soundscape ([issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53)).
   - Exported the 19 owner-selected sounds into `public/assets/audio/*.m4a` (`48 kHz` AAC-LC, `1,002,564` bytes / `979.1 KiB` total; `18` OpenAI Sound clips + `1` CC0 donkey field recording by Félix Blume, Freesound `#705300`). Untouched WAV originals remain in ignored `art-workbench/set-03-village-soundscape/originals/`. Round-trip decode verified `0` clipped samples across all `19` files (`-2.91` to `-9.35 dBFS` in Chrome 159 `decodeAudioData`) and continuous loop seams for mountain wind and night crickets.
@@ -70,7 +75,7 @@
 
 ## Outstanding decisions
 
-- Connecting Vercel or deploying a browser release requires separate approval. Art review continues under `D-009`. The first phone playthrough includes listening to the integrated soundscape.
+Connecting Vercel or deploying a browser release requires separate approval. Art review continues under `D-009`.
 
 ## Not implemented
 
@@ -78,7 +83,7 @@
 
 ## Next step
 
-Run the [phone playthrough](BROWSER_PHONE_PLAYTHROUGH.md) on the merged build. Use the findings to prioritize Browser Polish and Release. The roadmap keeps menu styling, mountain terrain and animation as ideas for later review.
+Use the [phone playthrough checklist](BROWSER_PHONE_PLAYTHROUGH.md) for future mobile regression checks. Use findings from real devices to prioritize the remaining Browser Polish and Release work.
 
 ## Foundation verification
 

@@ -21,11 +21,14 @@ Build a compact isometric highland scene with a small villager group, core resou
 
 ## Browser polish and release — In progress
 
-[Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3) covers responsive controls, accessibility, performance and browser release readiness. Start with a [playthrough on a real phone](BROWSER_PHONE_PLAYTHROUGH.md) ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)) and use the findings to scope the first fixes.
+[Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3) covers responsive controls, accessibility, performance, and browser release readiness.
+
+- Completed the [first browser playthrough on real phones](BROWSER_PHONE_PLAYTHROUGH.md) ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)) on iPhone 14 Pro and Galaxy S9.
+- Improved the portrait resource layout, addressed HUD overlap in short landscape viewports, and made it easier to assign jobs to several villagers ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56), [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57), `f5bc084`).
 
 ## Ideas for later review
 
-These ideas need separate scope approval after the phone playthrough.
+Each idea below needs separate scope approval.
 
 - **Clearer, calmer menus.** Try calmer panel colors and modest transparency where text stays readable over the map. Use familiar icons for common actions and keep labels where meaning is unclear. Consider a dark theme as a separate design choice.
 - **A village built into the mountains.** Sketch a slope where houses step up the hillside and fields follow the contours in stone-walled terraces. Start with an isometric concept showing how paths and field edges read. Review changes to walkable elevation separately because they can affect routing, placement and saves.
