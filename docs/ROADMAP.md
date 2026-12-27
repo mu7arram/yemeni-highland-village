@@ -10,19 +10,29 @@ Prepare project instructions, documentation, starter app shell, and repeatable q
 
 Build a compact isometric highland scene with a small villager group, core resource and construction tasks, a daily rhythm with food and water upkeep, synthesized Web Audio sound, local save/load, and a guided onboarding chapter leading into free sandbox play. The GitHub milestone was closed on `2026-12-24`. Completed and merged to `main`: [Cycle 1 unit-test foundation (#7)](https://github.com/mu7arram/yemeni-highland-village/issues/7) (PR #9, `a7f0525`), [Cycle 1 interactive isometric map (#8)](https://github.com/mu7arram/yemeni-highland-village/issues/8) (PR #10, `f5d3803`), [Deterministic villager movement prototype (#12)](https://github.com/mu7arram/yemeni-highland-village/issues/12) (PR #14, `bcba8bd`), [Image-generation provider decision (#13)](https://github.com/mu7arram/yemeni-highland-village/issues/13) (PR #15, `6c0720a`), [Single-villager water-gathering loop (#16)](https://github.com/mu7arram/yemeni-highland-village/issues/16) (PR #18, `3ef20db`), [Village water-source concept study (#17)](https://github.com/mu7arram/yemeni-highland-village/issues/17) (PR #24, `b676846`, concept only), [Small independently controllable villager group (#19)](https://github.com/mu7arram/yemeni-highland-village/issues/19) (PR #20, `a1bbc00`), [First placeholder building placement loop (#21)](https://github.com/mu7arram/yemeni-highland-village/issues/21) (PR #22, `f2cd861`), [Deterministic stone-gathering task (#23)](https://github.com/mu7arram/yemeni-highland-village/issues/23) (PR #25, `e39501c`), [Villager-driven construction loop (#26)](https://github.com/mu7arram/yemeni-highland-village/issues/26) (PR #27, `30f3705`), [Local village save and load (#29)](https://github.com/mu7arram/yemeni-highland-village/issues/29) (PR #31, `1be9930`), [Villager-driven food-growing loop (#32)](https://github.com/mu7arram/yemeni-highland-village/issues/32) (PR #33, `2ad4794`), [Unfinished-building construction-site concept study (#28)](https://github.com/mu7arram/yemeni-highland-village/issues/28) (PR #34, `960a6db`, concept only), [Visual development history (#36)](https://github.com/mu7arram/yemeni-highland-village/issues/36) (PR #37, `90b3774`), [Daily village rhythm with recurring food production (#35)](https://github.com/mu7arram/yemeni-highland-village/issues/35) (PR #38, `46a7a21`), [Guided first village chapter (#39)](https://github.com/mu7arram/yemeni-highland-village/issues/39) (PR #41, `b9da600`), [First reviewed village art set (#40)](https://github.com/mu7arram/yemeni-highland-village/issues/40) (PR #42, `89204ab`, merged `2026-12-24`), [Improve first village chapter guidance and completion (#43)](https://github.com/mu7arram/yemeni-highland-village/issues/43) (PR #45, `07c7fad`, merged `2026-12-24`), and [Make food and water matter and add village sound (#44)](https://github.com/mu7arram/yemeni-highland-village/issues/44) (PR #46, `958383e`, merged `2026-12-24`).
 
-## Growing village — In progress
+## Growing village — Complete
 
-[Milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2) expands the village from three to nine people. The following work has merged into `main`.
+[Milestone 2](https://github.com/mu7arram/yemeni-highland-village/milestone/2) closed on 2026-12-26 with all seven issues closed. This milestone expanded the village from three to nine people. The following work has merged into `main`.
 
 - Grow the village with new families, buildings, route finding and a second chapter ([issue #47](https://github.com/mu7arram/yemeni-highland-village/issues/47), [PR #49](https://github.com/mu7arram/yemeni-highland-village/pull/49), `a122a3f`).
 - Add hand-painted ground, walls and landmarks ([issue #48](https://github.com/mu7arram/yemeni-highland-village/issues/48), [PR #50](https://github.com/mu7arram/yemeni-highland-village/pull/50), `ba65be6`).
 - Show the village full screen with keyboard-accessible panels ([issue #51](https://github.com/mu7arram/yemeni-highland-village/issues/51), [PR #52](https://github.com/mu7arram/yemeni-highland-village/pull/52), `3ed0e14`).
+- Bring the village to life with a peaceful soundscape ([issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53), [PR #54](https://github.com/mu7arram/yemeni-highland-village/pull/54), `3749630`).
 
-- Bring the village to life with a peaceful soundscape ([issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53), implemented locally and awaiting review).
+## Browser polish and release — In progress
 
-## Browser polish and release — Planned
+[Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3) covers responsive controls, accessibility, performance, and browser release readiness.
 
-Improve responsive controls, accessibility, performance, and browser deployment after the first playable milestone.
+- Completed the [first browser playthrough on real phones](BROWSER_PHONE_PLAYTHROUGH.md) ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)) on iPhone 14 Pro and Galaxy S9.
+- Improved the portrait resource layout, addressed HUD overlap in short landscape viewports, and made it easier to assign jobs to several villagers ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56), [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57), `f5bc084`).
+
+## Ideas for later review
+
+Each idea below needs separate scope approval.
+
+- **Clearer, calmer menus.** Try calmer panel colors and modest transparency where text stays readable over the map. Use familiar icons for common actions and keep labels where meaning is unclear. Consider a dark theme as a separate design choice.
+- **A village built into the mountains.** Sketch a slope where houses step up the hillside and fields follow the contours in stone-walled terraces. Start with an isometric concept showing how paths and field edges read. Review changes to walkable elevation separately because they can affect routing, placement and saves.
+- **More movement in the village.** Try a short walk or work animation for a villager, then review small details such as arm, leg, head and cloth movement. Consider animal art and motion, swaying grass, moving leaves and flowing water as later studies. Explore 3D separately if it offers a clear benefit for the look or animation of the game.
 
 ## Mobile packaging — Later
 
