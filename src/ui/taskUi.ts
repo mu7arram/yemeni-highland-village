@@ -6,6 +6,57 @@ export interface TaskKeyboardResult {
   readonly failed?: boolean;
 }
 
+export interface SequentialVillagerTarget {
+  readonly nextVillagerId: string | null;
+  readonly isIdleTarget: boolean;
+  readonly otherIdleCount: number;
+}
+
+/**
+ * Picks the next villager to switch to from the quick action bar, prioritizing
+ * idle villagers in cyclic roster order so players can assign jobs sequentially.
+ */
+export function deriveSequentialVillagerTarget(
+  villagers: readonly VillagerSnapshot[],
+  selectedVillagerId: string | null,
+): SequentialVillagerTarget {
+  if (villagers.length <= 1) {
+    return {
+      nextVillagerId: null,
+      isIdleTarget: false,
+      otherIdleCount: 0,
+    };
+  }
+
+  const currentIndex = selectedVillagerId
+    ? villagers.findIndex((item) => item.id === selectedVillagerId)
+    : -1;
+
+  const others: VillagerSnapshot[] = [];
+  if (currentIndex === -1) {
+    others.push(...villagers);
+  } else {
+    for (let offset = 1; offset < villagers.length; offset += 1) {
+      others.push(villagers[(currentIndex + offset) % villagers.length]);
+    }
+  }
+
+  const otherIdle = others.filter((item) => !item.hasActiveTask);
+  if (otherIdle.length > 0) {
+    return {
+      nextVillagerId: otherIdle[0].id,
+      isIdleTarget: true,
+      otherIdleCount: otherIdle.length,
+    };
+  }
+
+  return {
+    nextVillagerId: others[0].id,
+    isIdleTarget: false,
+    otherIdleCount: 0,
+  };
+}
+
 export const INITIAL_TASK_STATUS_MESSAGE =
   'Select a villager to assign water gathering, stone gathering, growing-plot tending, or construction on a placed site.';
 

@@ -157,6 +157,7 @@ import {
 import type { CreateVillageSimulationOptions } from '../sim/waterGathering';
 import { IsometricMapScene } from '../game/isometricMapScene';
 import {
+  deriveSequentialVillagerTarget,
   deriveVillagerTaskHint,
   describeTaskTransition,
   formatActivityLabel,
@@ -615,5 +616,113 @@ describe('villager stone and water task UI integration', () => {
     const failedPlot = handleTaskKeyboardCommand('f', false, controller);
     expect(failedPlot.handled).toBe(true);
     expect(failedPlot.failed).toBe(true);
+  });
+});
+
+describe('sequential villager selection and assignment', () => {
+  it('cycles through idle villagers in order, assigns distinct jobs without unintended reassignment, and wraps to working villagers', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { controller } = createSceneController(snapshots, {
+      initialWater: 4,
+    });
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // No villager selected -> suggests first idle villager
+    expect(
+      deriveSequentialVillagerTarget(latest().villagers, latest().selectedVillagerId),
+    ).toEqual({
+      nextVillagerId: 'villager-1',
+      isIdleTarget: true,
+      otherIdleCount: 3,
+    });
+
+    // Select Villager 1 and assign Gather water
+    controller.selectVillager('villager-1');
+    expect(
+      deriveSequentialVillagerTarget(latest().villagers, latest().selectedVillagerId),
+    ).toEqual({
+      nextVillagerId: 'villager-2',
+      isIdleTarget: true,
+      otherIdleCount: 2,
+    });
+    expect(controller.assignGatherWaterTask().ok).toBe(true);
+
+    // Move to next idle villager (Villager 2) and assign Gather stone
+    const secondTarget = deriveSequentialVillagerTarget(
+      latest().villagers,
+      latest().selectedVillagerId,
+    );
+    expect(secondTarget).toEqual({
+      nextVillagerId: 'villager-2',
+      isIdleTarget: true,
+      otherIdleCount: 2,
+    });
+    controller.selectVillager(secondTarget.nextVillagerId!);
+    expect(controller.assignGatherStoneTask().ok).toBe(true);
+
+    // Villager 1 remains assigned to water
+    expect(latest().villagers.find((v) => v.id === 'villager-1')?.activeTaskKind).toBe(
+      'gather-water',
+    );
+
+    // Move to next idle villager (Villager 3) and assign Tend plot
+    const thirdTarget = deriveSequentialVillagerTarget(
+      latest().villagers,
+      latest().selectedVillagerId,
+    );
+    expect(thirdTarget).toEqual({
+      nextVillagerId: 'villager-3',
+      isIdleTarget: true,
+      otherIdleCount: 1,
+    });
+    controller.selectVillager(thirdTarget.nextVillagerId!);
+    expect(controller.assignTendPlotTask().ok).toBe(true);
+
+    // All three keep their distinct jobs with no unintended reassignment
+    const afterAllAssigned = latest().villagers;
+    expect(afterAllAssigned.find((v) => v.id === 'villager-1')?.activeTaskKind).toBe(
+      'gather-water',
+    );
+    expect(afterAllAssigned.find((v) => v.id === 'villager-2')?.activeTaskKind).toBe(
+      'gather-stone',
+    );
+    expect(afterAllAssigned.find((v) => v.id === 'villager-3')?.activeTaskKind).toBe(
+      'tend-plot',
+    );
+
+    // With no idle villagers left, sequential target cycles to the next working villager
+    expect(
+      deriveSequentialVillagerTarget(latest().villagers, latest().selectedVillagerId),
+    ).toEqual({
+      nextVillagerId: 'villager-1',
+      isIdleTarget: false,
+      otherIdleCount: 0,
+    });
+  });
+
+  it('wraps around idle villagers when starting mid-roster and returns null for a single villager', () => {
+    const snapshots: MapSnapshot[] = [];
+    const { controller } = createSceneController(snapshots);
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Assign Villager 3, leave Villager 1 and 2 idle, select Villager 2 -> wraps to Villager 1
+    controller.selectVillager('villager-3');
+    expect(controller.assignTendPlotTask().ok).toBe(true);
+    controller.selectVillager('villager-2');
+
+    expect(
+      deriveSequentialVillagerTarget(latest().villagers, latest().selectedVillagerId),
+    ).toEqual({
+      nextVillagerId: 'villager-1',
+      isIdleTarget: true,
+      otherIdleCount: 1,
+    });
+
+    // Single-villager edge case
+    expect(deriveSequentialVillagerTarget([latest().villagers[0]], 'villager-1')).toEqual({
+      nextVillagerId: null,
+      isIdleTarget: false,
+      otherIdleCount: 0,
+    });
   });
 });
