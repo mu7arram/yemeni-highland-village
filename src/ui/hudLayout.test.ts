@@ -85,4 +85,22 @@ describe('HUD responsive layout constraints', () => {
     expect(appTsx).toContain('aria-pressed={selectedVillager.activeTaskKind === \'construct-building\'}');
     expect(appCss).toMatch(/\.control-button\.action-button-active\s*\{/);
   });
+
+  it('keeps HUD drawer, zoom controls, and guidance usable at enlarged text sizes and narrow viewports', () => {
+    expect(appCss).toMatch(/\.game-screen\s*\{[^}]*container:\s*hud-viewport\s*\/\s*size;/);
+    expect(appCss).toMatch(/\.hud-goal\s*\{[^}]*overflow-y:\s*auto;/);
+    expect(appCss).toMatch(/\.hud-goal\s*\{[^}]*scroll-padding-block:/);
+    expect(appCss).toMatch(/\.hud-goal\s*\{[^}]*pointer-events:\s*auto;/);
+    expect(appCss).toMatch(/\.drawer-body\s*\{[^}]*scroll-padding-block:/);
+
+    const narrowBlock = extractMediaBlock(appCss, '@media (max-width: 760px)');
+    expect(narrowBlock).toMatch(/\.hud-panel-open\s+\.action-bar,\s*\.hud-panel-open\s+\.hud-toast\s*\{\s*display:\s*none;\s*\}/);
+
+    const enlargedBlock = extractMediaBlock(appCss, '@container hud-viewport (max-block-size: 32.5rem)');
+    expect(enlargedBlock).toMatch(/\.hud-goal\s*\{[^}]*grid-column:\s*1;[^}]*overflow-y:\s*auto;/);
+    expect(enlargedBlock).toMatch(/\.hud-toast\s*\{[^}]*grid-column:\s*2;[^}]*grid-row:\s*2;[^}]*align-self:\s*start;[^}]*justify-self:\s*end;/);
+    expect(enlargedBlock).toMatch(/\.hud-zoom\s*\{[^}]*grid-auto-flow:\s*column;/);
+    expect(enlargedBlock).toMatch(/\.hud-drawer\s*\{[^}]*grid-row:\s*1\s*\/\s*3;[^}]*align-self:\s*stretch;/);
+    expect(enlargedBlock).toMatch(/\.hud-panel-open\s+\.action-bar,\s*\.hud-panel-open\s+\.hud-toast\s*\{\s*display:\s*none;\s*\}/);
+  });
 });
