@@ -1049,12 +1049,13 @@ a { color: inherit; }
   transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.control-button:hover:not(:disabled) {
+.control-button:hover:not(:disabled):not([aria-disabled="true"]) {
   background: #e5dcc8;
   border-color: #263a31;
 }
 
-.control-button:disabled {
+.control-button:disabled,
+.control-button[aria-disabled="true"] {
   opacity: 0.52;
   cursor: not-allowed;
 }
@@ -1104,6 +1105,46 @@ a { color: inherit; }
   gap: 0.6rem;
   padding: max(0.75rem, env(safe-area-inset-top, 0px)) max(0.75rem, env(safe-area-inset-right, 0px)) max(0.75rem, env(safe-area-inset-bottom, 0px)) max(0.75rem, env(safe-area-inset-left, 0px));
   pointer-events: none;
+}
+
+.hud.hud-village-view {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  pointer-events: none;
+}
+
+.hud-icon-button.village-view-restore {
+  pointer-events: auto;
+  inline-size: clamp(44px, 2.75rem, 56px);
+  block-size: clamp(44px, 2.75rem, 56px);
+  min-inline-size: 44px;
+  min-block-size: 44px;
+  border: 1.5px solid #263a31;
+  background: rgb(251 249 243 / 88%);
+  backdrop-filter: blur(4px);
+  color: #263a31;
+  box-shadow: 0 4px 14px rgb(38 58 49 / 24%);
+}
+
+.hud-icon-button.village-view-restore:hover:not(:disabled) {
+  background: #fbf9f3;
+}
+
+.hud-icon-button.village-view-restore:focus-visible {
+  background: #fbf9f3;
+  outline: 3px solid #263a31;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px rgb(251 249 243 / 94%), 0 4px 14px rgb(38 58 49 / 28%);
+}
+
+@keyframes hud-fade-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.hud-fade-in {
+  animation: hud-fade-in 160ms ease-out;
 }
 
 .day-counter,
@@ -1470,11 +1511,13 @@ a { color: inherit; }
     grid-column: 1;
     grid-row: 1;
     justify-self: start;
+    min-inline-size: 0;
   }
   .hud-tools {
     grid-column: 2;
     grid-row: 1;
     justify-self: end;
+    gap: 0.3rem;
   }
   .hud-resources {
     grid-column: 1 / -1;
@@ -1674,10 +1717,42 @@ a { color: inherit; }
   .hud-panel-open .hud-toast { display: none; }
 }
 
+/* Prevent top-bar overflow on narrow viewports at enlarged text sizes (e.g. 320px at 200%). */
+@container hud-viewport (max-inline-size: 16rem) {
+  .hud-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .hud-top > .day-counter {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: start;
+  }
+  .hud-tools {
+    grid-column: 1;
+    grid-row: 2;
+    justify-self: end;
+    flex-wrap: wrap;
+  }
+  .hud-resources {
+    grid-column: 1;
+    grid-row: 3;
+  }
+  .hud-tools .hud-icon-button,
+  .hud-zoom .hud-icon-button {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+    inline-size: 44px;
+    block-size: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .control-button,
   .task-progress-fill {
     transition: none;
+  }
+  .hud-fade-in {
+    animation: none;
   }
 }
 

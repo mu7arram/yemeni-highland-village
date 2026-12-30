@@ -189,6 +189,7 @@ function createSceneController(
     resumeFirstChapter: () => scene.resumeFirstChapter(),
     skipSecondChapter: () => scene.skipSecondChapter(),
     resumeSecondChapter: () => scene.resumeSecondChapter(),
+    setVillageViewMode: (active) => scene.setVillageViewMode(active),
     refreshBounds: () => {},
     exportSave: (savedAt) => scene.exportSave(savedAt),
     loadSave: (raw) => scene.loadSave(raw),

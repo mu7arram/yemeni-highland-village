@@ -113,6 +113,7 @@ export function createGame(
     resumeFirstChapter: () => scene.resumeFirstChapter(),
     skipSecondChapter: () => scene.skipSecondChapter(),
     resumeSecondChapter: () => scene.resumeSecondChapter(),
+    setVillageViewMode: (active: boolean) => scene.setVillageViewMode(active),
     refreshBounds: () => {
       game.scale.updateBounds();
     },

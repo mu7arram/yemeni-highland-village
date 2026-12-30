@@ -2087,3 +2087,422 @@ describe('IsometricMapScene local save export and load integration', () => {
     ).toBe(true);
   });
 });
+
+describe('IsometricMapScene Village View mode integration', () => {
+  it('keeps simulation running, preserves selection and camera state, allows pan/zoom, and blocks tap selection and hover', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      initialStone: 3,
+      initialWater: 2,
+    });
+    scene.create();
+
+    const cam = (
+      scene as unknown as {
+        cameras: {
+          main: {
+            scrollX: number;
+            scrollY: number;
+            zoom: number;
+            width: number;
+            height: number;
+          };
+        };
+      }
+    ).cameras.main;
+    const inputEmitter = (
+      scene as unknown as {
+        input: {
+          emit: (event: string, ...args: unknown[]) => void;
+          listenerCount?: (event: string) => number;
+        };
+      }
+    ).input;
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Select Villager 1 and assign water gathering before entering Village View
+    scene.selectVillager('villager-1');
+    expect(scene.assignGatherWaterTask().ok).toBe(true);
+    const beforeEnterCam = {
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+      zoom: cam.zoom,
+    };
+    const beforeEnterCell = latest().selectedCell;
+
+    const visual1 = getVillagerGraphics(scene, 'villager-1');
+    const overlay = getOverlayGraphics(scene);
+
+    // Enter Village View -> no camera jump, overlays cleared, selection ring hidden, villager still selected internally
+    scene.setVillageViewMode(true);
+    expect({ scrollX: cam.scrollX, scrollY: cam.scrollY, zoom: cam.zoom }).toEqual(
+      beforeEnterCam,
+    );
+    const lastOverlayClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(overlay.calls.slice(lastOverlayClear + 1)).toHaveLength(0);
+    const lastV1Clear = visual1.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(
+      visual1.calls
+        .slice(lastV1Clear + 1)
+        .some((c) => c.method === 'strokeEllipse' && c.args[2] === 34),
+    ).toBe(false);
+
+    // Simulation ticks advance normally during Village View
+    const startX = visual1.x;
+    const startY = visual1.y;
+    for (let tick = 0; tick < 2 * DEFAULT_TICKS_PER_CELL; tick += 1) {
+      scene.update(tick * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(visual1.x !== startX || visual1.y !== startY).toBe(true);
+    expect(latest().tickInDay).toBeGreaterThan(0);
+
+    // Hover does not highlight tiles or set hoveredCell
+    const hoverScreen = gridToScreen(
+      { col: 9, row: 9 },
+      {
+        scrollX: cam.scrollX,
+        scrollY: cam.scrollY,
+        zoom: cam.zoom,
+        viewportWidth: cam.width,
+        viewportHeight: cam.height,
+      },
+    );
+    inputEmitter.emit('pointermove', {
+      id: 0,
+      x: hoverScreen.x,
+      y: hoverScreen.y,
+      isDown: false,
+      wasTouch: false,
+    });
+    expect(latest().hoveredCell).toBeNull();
+
+    // Tap on empty tile or another villager does not change selection
+    const v2Screen = gridToScreen(latest().villagers[1].currentCell, {
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+      zoom: cam.zoom,
+      viewportWidth: cam.width,
+      viewportHeight: cam.height,
+    });
+    inputEmitter.emit('pointerdown', {
+      id: 1,
+      x: v2Screen.x,
+      y: v2Screen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 1,
+      x: v2Screen.x,
+      y: v2Screen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+    expect(latest().selectedVillagerId).toBe('villager-1');
+    expect(latest().selectedCell).toEqual(beforeEnterCell);
+
+    // Drag pan continues working in Village View
+    inputEmitter.emit('pointerdown', {
+      id: 2,
+      x: 400,
+      y: 250,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointermove', {
+      id: 2,
+      x: 320,
+      y: 210,
+      isDown: true,
+      wasTouch: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 2,
+      x: 320,
+      y: 210,
+      isDown: false,
+      wasCanceled: false,
+    });
+    const afterDragCam = { scrollX: cam.scrollX, scrollY: cam.scrollY };
+    expect(
+      afterDragCam.scrollX !== beforeEnterCam.scrollX ||
+        afterDragCam.scrollY !== beforeEnterCam.scrollY,
+    ).toBe(true);
+
+    // Wheel zoom continues working in Village View
+    inputEmitter.emit(
+      'wheel',
+      { x: 480, y: 270 },
+      [],
+      0,
+      -100,
+    );
+    expect(cam.zoom).toBeGreaterThan(beforeEnterCam.zoom);
+
+    // Two-finger pinch zoom continues working in Village View
+    const afterWheelZoom = cam.zoom;
+    inputEmitter.emit('pointerdown', { id: 10, x: 420, y: 270, isDown: true, wasCanceled: false });
+    inputEmitter.emit('pointerdown', { id: 11, x: 540, y: 270, isDown: true, wasCanceled: false });
+    inputEmitter.emit('pointermove', { id: 11, x: 600, y: 270, isDown: true, wasTouch: true });
+    inputEmitter.emit('pointerup', { id: 11, x: 600, y: 270, isDown: false, wasCanceled: false });
+    inputEmitter.emit('pointerup', { id: 10, x: 420, y: 270, isDown: false, wasCanceled: false });
+    expect(cam.zoom).toBeGreaterThan(afterWheelZoom);
+
+    const exploredCam = {
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+      zoom: cam.zoom,
+    };
+
+    // Exit Village View -> exact explored camera and selection preserved, selection ring and overlay restored
+    scene.setVillageViewMode(false);
+    expect({ scrollX: cam.scrollX, scrollY: cam.scrollY, zoom: cam.zoom }).toEqual(
+      exploredCam,
+    );
+    expect(latest().selectedVillagerId).toBe('villager-1');
+    const restoredV1Clear = visual1.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(
+      visual1.calls
+        .slice(restoredV1Clear + 1)
+        .some((c) => c.method === 'strokeEllipse' && c.args[2] === 34),
+    ).toBe(true);
+    const restoredOverlayClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(overlay.calls.slice(restoredOverlayClear + 1).length).toBeGreaterThan(0);
+
+    // Tap selection works again after exiting Village View
+    const emptyTileScreen = gridToScreen(
+      { col: 10, row: 10 },
+      {
+        scrollX: cam.scrollX,
+        scrollY: cam.scrollY,
+        zoom: cam.zoom,
+        viewportWidth: cam.width,
+        viewportHeight: cam.height,
+      },
+    );
+    inputEmitter.emit('pointerdown', {
+      id: 20,
+      x: emptyTileScreen.x,
+      y: emptyTileScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 20,
+      x: emptyTileScreen.x,
+      y: emptyTileScreen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+    expect(latest().selectedVillagerId).toBeNull();
+    expect(latest().selectedCell).toEqual({ col: 10, row: 10 });
+  });
+
+  it('defers Village View while placement mode is active and stays stable across repeated toggles', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      initialStone: 3,
+    });
+    scene.create();
+    const latest = () => snapshots[snapshots.length - 1];
+    const overlay = getOverlayGraphics(scene);
+
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(latest().placementActive).toBe(true);
+
+    // Calling setVillageViewMode(true) while placing does nothing
+    scene.setVillageViewMode(true);
+    expect(latest().placementActive).toBe(true);
+    const lastClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(overlay.calls.slice(lastClear + 1).length).toBeGreaterThan(0);
+
+    // Exit placement mode and repeat toggle 10 times cleanly
+    scene.exitPlacementMode();
+    expect(latest().placementActive).toBe(false);
+    scene.selectVillager('villager-3');
+
+    const cam = (
+      scene as unknown as {
+        cameras: { main: { scrollX: number; scrollY: number; zoom: number } };
+      }
+    ).cameras.main;
+    const stableCam = { scrollX: cam.scrollX, scrollY: cam.scrollY, zoom: cam.zoom };
+
+    for (let i = 0; i < 10; i += 1) {
+      scene.setVillageViewMode(true);
+      scene.setVillageViewMode(true); // idempotent
+      scene.setVillageViewMode(false);
+      scene.setVillageViewMode(false); // idempotent
+    }
+
+    expect({ scrollX: cam.scrollX, scrollY: cam.scrollY, zoom: cam.zoom }).toEqual(
+      stableCam,
+    );
+    expect(latest().selectedVillagerId).toBe('villager-3');
+  });
+
+  it('hides overhead progress bars and warning badges for selected and unselected villagers and construction sites, then restores them immediately on exit', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot), {
+      initialStone: 3,
+      initialWater: 0,
+    });
+    enableLoadedVillageTextures(scene);
+    scene.create();
+    const latest = () => snapshots[snapshots.length - 1];
+
+    // Assign Villager 2 (unselected) to gather stone and Villager 3 to tend plot (0 water -> waiting-for-water)
+    expect(scene.assignGatherStoneTask('villager-2').ok).toBe(true);
+    expect(scene.assignTendPlotTask('villager-3').ok).toBe(true);
+
+    // Place a construction site so its overhead progress bar is also rendered
+    scene.enterPlacementMode({ col: 10, row: 8 });
+    expect(scene.confirmPlacement().ok).toBe(true);
+
+    // Advance until Villager 2 is gathering stone and Villager 3 is waiting for water
+    let step = 0;
+    while (
+      (latest().villagers.find((v) => v.id === 'villager-2')?.activity !== 'gathering-stone' ||
+        latest().villagers.find((v) => v.id === 'villager-3')?.activity !== 'waiting-for-water') &&
+      step < 20 * DEFAULT_TICKS_PER_CELL
+    ) {
+      scene.update(step * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      step += 1;
+    }
+    // Select Villager 1 and send to gather water; stop right when Villager 1 arrives so Villager 3 stays waiting
+    scene.selectVillager('villager-1');
+    expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
+    let waterStep = 0;
+    while (
+      latest().villagers.find((v) => v.id === 'villager-1')?.activity !== 'gathering-water' &&
+      waterStep < 15 * DEFAULT_TICKS_PER_CELL
+    ) {
+      scene.update(waterStep * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      waterStep += 1;
+    }
+    expect(latest().villagers.find((v) => v.id === 'villager-1')?.activity).toBe(
+      'gathering-water',
+    );
+    expect(latest().villagers.find((v) => v.id === 'villager-2')?.activity).toBe(
+      'gathering-stone',
+    );
+    expect(latest().villagers.find((v) => v.id === 'villager-3')?.activity).toBe(
+      'waiting-for-water',
+    );
+
+    const visual1 = getVillagerGraphics(scene, 'villager-1');
+    const visual2 = getVillagerGraphics(scene, 'villager-2');
+    const visual3 = getVillagerGraphics(scene, 'villager-3');
+    const siteGraphics = getPlacedBuildingGraphics(scene, 'placeholder-building-1');
+
+    const callsSinceLastClear = (g: MockGraphics) => {
+      const idx = g.calls.map((c) => c.method).lastIndexOf('clear');
+      return g.calls.slice(idx + 1);
+    };
+    const hasProgressBar = (g: MockGraphics, width: number, height: number) =>
+      callsSinceLastClear(g).some(
+        (c) => c.method === 'strokeRect' && c.args[2] === width && c.args[3] === height,
+      );
+    const hasWarningBadge = (g: MockGraphics) =>
+      callsSinceLastClear(g).some((c) => c.method === 'strokeCircle' && c.args[2] === 7);
+
+    // Before Village View: overhead bars and warning badge are visible
+    expect(hasProgressBar(visual1, 28, 5)).toBe(true);
+    expect(hasProgressBar(visual2, 28, 5)).toBe(true);
+    expect(hasWarningBadge(visual3)).toBe(true);
+    expect(hasProgressBar(siteGraphics, 52, 6)).toBe(true);
+
+    // Enter Village View -> immediate refresh hides all overhead bars and warning badges
+    scene.setVillageViewMode(true);
+    expect(hasProgressBar(visual1, 28, 5)).toBe(false);
+    expect(hasProgressBar(visual2, 28, 5)).toBe(false);
+    expect(hasWarningBadge(visual3)).toBe(false);
+    expect(hasProgressBar(siteGraphics, 52, 6)).toBe(false);
+
+    // Sprites remain intact and active villagers keep working
+    expect(
+      getCreatedImages(scene).some((img) => img.name === 'villager-sprite-villager-1' && !img.destroyed),
+    ).toBe(true);
+    expect(
+      getCreatedImages(scene).some((img) => img.name === 'villager-sprite-villager-2' && !img.destroyed),
+    ).toBe(true);
+    expect(
+      getCreatedImages(scene).some((img) => img.name === 'villager-sprite-villager-3' && !img.destroyed),
+    ).toBe(true);
+
+    // Exit Village View -> immediate refresh restores bars & warning badge for both selected and unselected villagers
+    scene.setVillageViewMode(false);
+    expect(hasProgressBar(visual1, 28, 5)).toBe(true);
+    expect(hasProgressBar(visual2, 28, 5)).toBe(true);
+    expect(hasWarningBadge(visual3)).toBe(true);
+    expect(hasProgressBar(siteGraphics, 52, 6)).toBe(true);
+  });
+
+  it('preserves Village View mode requested before scene create() finishes during startup loading', () => {
+    const map = createSampleMap();
+    const snapshots: MapSnapshot[] = [];
+    const scene = new IsometricMapScene(map, (snapshot) => snapshots.push(snapshot));
+
+    // React synchronization effect requests Village View before Phaser create() runs
+    scene.setVillageViewMode(true);
+    scene.create();
+
+    const overlay = getOverlayGraphics(scene);
+    const lastOverlayClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(overlay.calls.slice(lastOverlayClear + 1)).toHaveLength(0);
+
+    // Pointer taps stay ignored immediately after startup in Village View
+    const cam = (
+      scene as unknown as {
+        cameras: {
+          main: {
+            scrollX: number;
+            scrollY: number;
+            zoom: number;
+            width: number;
+            height: number;
+          };
+        };
+      }
+    ).cameras.main;
+    const inputEmitter = (
+      scene as unknown as {
+        input: { emit: (event: string, ...args: unknown[]) => void };
+      }
+    ).input;
+    const tileScreen = gridToScreen(
+      { col: 10, row: 10 },
+      {
+        scrollX: cam.scrollX,
+        scrollY: cam.scrollY,
+        zoom: cam.zoom,
+        viewportWidth: cam.width,
+        viewportHeight: cam.height,
+      },
+    );
+    const beforeCell = snapshots[snapshots.length - 1].selectedCell;
+    inputEmitter.emit('pointerdown', {
+      id: 1,
+      x: tileScreen.x,
+      y: tileScreen.y,
+      isDown: true,
+      wasCanceled: false,
+    });
+    inputEmitter.emit('pointerup', {
+      id: 1,
+      x: tileScreen.x,
+      y: tileScreen.y,
+      isDown: false,
+      wasCanceled: false,
+    });
+    expect(snapshots[snapshots.length - 1].selectedCell).toEqual(beforeCell);
+
+    // Exiting Village View immediately restores the overlay and tap selection
+    scene.setVillageViewMode(false);
+    const restoredClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
+    expect(overlay.calls.slice(restoredClear + 1).length).toBeGreaterThan(0);
+  });
+});

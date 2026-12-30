@@ -83,6 +83,16 @@ import {
   formatShortActivity,
   handleTaskKeyboardCommand,
 } from './ui/taskUi';
+import {
+  VILLAGE_VIEW_EXIT_LABEL,
+  attachVillageViewEscapeListener,
+  deriveVillageViewEntryControlState,
+  handleVillageViewCanvasKeyDown,
+  requestEnterVillageView,
+  requestExitVillageView,
+  resolveRestoreFocusTarget,
+  type VillageViewRestoreFocusTarget,
+} from './ui/villageViewUi';
 
 const INITIAL_FACINGS: readonly CardinalDirection[] = ['east', 'south', 'west'];
 
@@ -236,7 +246,7 @@ const KEY_HELP: readonly (readonly [string, string])[] = [
   ['+ and −', 'Zoom'],
   ['0', 'Reset the view'],
   ['Enter', 'Place the building, or center the map'],
-  ['Escape', 'Cancel or deselect'],
+  ['Escape', 'Restore interface, cancel, or deselect'],
 ];
 
 export default function App() {
@@ -244,6 +254,9 @@ export default function App() {
   const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
   const dockButtonRefs = useRef<Map<HudPanelId, HTMLButtonElement>>(new Map());
+  const hideHudButtonRef = useRef<HTMLButtonElement>(null);
+  const restoreButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingRestoreFocusRef = useRef<VillageViewRestoreFocusTarget | null>(null);
   const toastSeqRef = useRef(0);
   const shownMessagesRef = useRef<readonly string[] | null>(null);
   const villagerRosterRef = useRef<HTMLDivElement>(null);
@@ -287,7 +300,12 @@ export default function App() {
     readonly message: string;
   } | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [villageViewActive, setVillageViewActive] = useState(false);
+  const [hasToggledVillageView, setHasToggledVillageView] = useState(false);
+  const [villageViewStatusMessage, setVillageViewStatusMessage] = useState('');
   const canUseFullscreen = document.fullscreenEnabled === true;
+  const isVillageViewActive = villageViewActive && !snapshot.placementActive;
+  const villageViewControl = deriveVillageViewEntryControlState(snapshot.placementActive);
   const prevSnapshotRef = useRef<MapSnapshot>(INITIAL_SNAPSHOT);
   const lastAnnouncedWarningDayRef = useRef<number | null>(null);
 
@@ -487,7 +505,7 @@ export default function App() {
     ];
     const shown = shownMessagesRef.current;
     shownMessagesRef.current = messages;
-    if (!shown) return;
+    if (!shown || isVillageViewActive) return;
     const changed = messages.find(
       (message, index) =>
         message !== shown[index] &&
@@ -504,6 +522,7 @@ export default function App() {
     chapterFeedback.message,
     taskStatusMessage,
     snapshot.placementActive,
+    isVillageViewActive,
   ]);
 
   useEffect(() => {
@@ -517,6 +536,46 @@ export default function App() {
     document.addEventListener('fullscreenchange', syncFullscreen);
     return () => document.removeEventListener('fullscreenchange', syncFullscreen);
   }, []);
+
+  useEffect(() => {
+    controllerRef.current?.setVillageViewMode(isVillageViewActive);
+  }, [isVillageViewActive]);
+
+  useEffect(() => {
+    if (villageViewActive && snapshot.placementActive) {
+      setVillageViewActive(false);
+    }
+  }, [villageViewActive, snapshot.placementActive]);
+
+  useEffect(() => {
+    if (isVillageViewActive) {
+      restoreButtonRef.current?.focus({ preventScroll: true });
+      return;
+    }
+    const target = pendingRestoreFocusRef.current;
+    if (!target) return;
+    pendingRestoreFocusRef.current = null;
+    if (target === 'canvas') {
+      gameContainer.current?.focus({ preventScroll: true });
+    } else {
+      hideHudButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [isVillageViewActive]);
+
+  useEffect(() => {
+    if (!isVillageViewActive) return;
+    return attachVillageViewEscapeListener(window, () => {
+      const result = requestExitVillageView(true);
+      pendingRestoreFocusRef.current = resolveRestoreFocusTarget(
+        'escape',
+        document.activeElement === gameContainer.current,
+      );
+      if (result.announcement) {
+        setVillageViewStatusMessage(result.announcement);
+      }
+      setVillageViewActive(false);
+    });
+  }, [isVillageViewActive]);
 
   const selectedInspection = useMemo(
     () =>
@@ -666,6 +725,32 @@ export default function App() {
       ? document.exitFullscreen()
       : document.documentElement.requestFullscreen();
     change.catch(() => showToast('This browser did not allow full screen.'));
+  };
+
+  const handleEnterVillageView = () => {
+    const result = requestEnterVillageView(snapshot.placementActive);
+    setVillageViewStatusMessage(result.announcement);
+    if (result.deferred) {
+      showToast(result.announcement);
+      return;
+    }
+    setOpenPanel(null);
+    setToast(null);
+    setHasToggledVillageView(true);
+    setVillageViewActive(true);
+  };
+
+  const handleExitVillageView = (source: 'button' | 'escape' = 'button') => {
+    const result = requestExitVillageView(isVillageViewActive);
+    if (!result.changed) return;
+    pendingRestoreFocusRef.current = resolveRestoreFocusTarget(
+      source,
+      document.activeElement === gameContainer.current,
+    );
+    if (result.announcement) {
+      setVillageViewStatusMessage(result.announcement);
+    }
+    setVillageViewActive(false);
   };
 
   const handleToggleSound = () => {
@@ -887,6 +972,21 @@ export default function App() {
   const handleCanvasKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const controller = controllerRef.current;
     if (!controller) return;
+
+    if (isVillageViewActive) {
+      const result = handleVillageViewCanvasKeyDown(
+        event.key,
+        event.shiftKey,
+        event.metaKey || event.ctrlKey || event.altKey,
+        controller,
+        () => handleExitVillageView('escape'),
+      );
+      if (result.handled) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
 
     const placementResult = handlePlacementKeyboardCommand(
       event.key,
@@ -2177,15 +2277,35 @@ export default function App() {
         menu lists every key.
       </p>
 
-      <div
-        className={openPanel ? 'hud hud-panel-open' : 'hud'}
-        onKeyDown={(event) => {
-          if (event.key === 'Escape' && openPanel) {
-            event.stopPropagation();
-            handleClosePanel();
-          }
-        }}
-      >
+      {isVillageViewActive ? (
+        <div className="hud hud-village-view">
+          <button
+            ref={restoreButtonRef}
+            type="button"
+            className="control-button hud-icon-button village-view-restore hud-fade-in"
+            aria-label={VILLAGE_VIEW_EXIT_LABEL}
+            title={VILLAGE_VIEW_EXIT_LABEL}
+            onClick={() => handleExitVillageView('button')}
+          >
+            <HudIcon name="eye" />
+          </button>
+        </div>
+      ) : (
+        <div
+          className={[
+            'hud',
+            openPanel ? 'hud-panel-open' : '',
+            hasToggledVillageView ? 'hud-fade-in' : '',
+          ]
+            .filter(Boolean)
+            .join(' ')}
+          onKeyDown={(event) => {
+            if (event.key === 'Escape' && openPanel) {
+              event.stopPropagation();
+              handleClosePanel();
+            }
+          }}
+        >
         <div className="hud-top">
           <div
             className="resource-counter day-counter"
@@ -2354,6 +2474,17 @@ export default function App() {
                 <HudIcon name={isFullscreen ? 'shrink' : 'expand'} />
               </button>
             ) : null}
+            <button
+              ref={hideHudButtonRef}
+              type="button"
+              className="control-button hud-icon-button"
+              aria-label={villageViewControl.label}
+              title={villageViewControl.title}
+              aria-disabled={villageViewControl.ariaDisabled || undefined}
+              onClick={handleEnterVillageView}
+            >
+              <HudIcon name="eyeOff" />
+            </button>
           </div>
         </div>
 
@@ -2644,10 +2775,12 @@ export default function App() {
           </button>
         </div>
       </div>
+      )}
 
       {/* Always present, so screen readers hear every message even while its panel is closed. */}
       <div className="sr-only">
         {[
+          villageViewStatusMessage,
           chapterFeedback.message,
           dayCycleStatusMessage,
           taskStatusMessage,
