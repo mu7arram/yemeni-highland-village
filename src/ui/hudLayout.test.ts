@@ -103,4 +103,23 @@ describe('HUD responsive layout constraints', () => {
     expect(enlargedBlock).toMatch(/\.hud-drawer\s*\{[^}]*grid-row:\s*1\s*\/\s*3;[^}]*align-self:\s*stretch;/);
     expect(enlargedBlock).toMatch(/\.hud-panel-open\s+\.action-bar,\s*\.hud-panel-open\s+\.hud-toast\s*\{\s*display:\s*none;\s*\}/);
   });
+
+  it('supports accessible Village View entry/restore controls, reduced motion, safe-area padding, and narrow enlarged text', () => {
+    expect(appTsx).toContain('VILLAGE_VIEW_EXIT_LABEL');
+    expect(appTsx).toContain('deriveVillageViewEntryControlState');
+    expect(appTsx).toContain('aria-disabled={villageViewControl.ariaDisabled || undefined}');
+    expect(appTsx).toContain('className="hud hud-village-view"');
+    expect(appTsx).toContain('villageViewStatusMessage');
+
+    expect(appCss).toMatch(/\.hud\.hud-village-view\s*\{[^}]*align-items:\s*flex-start;[^}]*justify-content:\s*flex-end;[^}]*pointer-events:\s*none;/);
+    expect(appCss).toMatch(/\.village-view-restore\s*\{[^}]*min-inline-size:\s*44px;[^}]*min-block-size:\s*44px;/);
+
+    const reducedMotionBlock = extractMediaBlock(appCss, '@media (prefers-reduced-motion: reduce)');
+    expect(reducedMotionBlock).toMatch(/\.hud-fade-in\s*\{\s*animation:\s*none;\s*\}/);
+
+    const narrowEnlargedBlock = extractMediaBlock(appCss, '@container hud-viewport (max-inline-size: 16rem)');
+    expect(narrowEnlargedBlock).toMatch(/\.hud-top\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+    expect(narrowEnlargedBlock).toMatch(/\.hud-tools\s*\{[^}]*grid-row:\s*2;/);
+    expect(narrowEnlargedBlock).toMatch(/\.hud-resources\s*\{[^}]*grid-row:\s*3;/);
+  });
 });

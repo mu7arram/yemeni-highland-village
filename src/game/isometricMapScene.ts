@@ -276,6 +276,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly activePointers = new Map<number, ActivePointerState>();
   private dragState: DragState | null = null;
   private pinchState: PinchState | null = null;
+  private villageViewActive = false;
   private sceneReady = false;
 
   constructor(
@@ -886,6 +887,9 @@ export class IsometricMapScene extends Phaser.Scene {
     kind: BuildingKind = PLACEHOLDER_BUILDING_KIND,
   ): void {
     const startOrigin = origin ? clampCell(origin, this.map.size) : this.selectedCell;
+    if (this.villageViewActive) {
+      this.villageViewActive = false;
+    }
     this.selectedVillagerId = null;
     this.selectedCell = startOrigin;
     this.simulation = {
@@ -998,6 +1002,26 @@ export class IsometricMapScene extends Phaser.Scene {
     this.emitSnapshot();
   }
 
+  setVillageViewMode(active: boolean): void {
+    if (active && this.simulation.buildingPlacement.mode.active) {
+      return;
+    }
+    if (this.villageViewActive === active) {
+      return;
+    }
+    this.villageViewActive = active;
+    if (!this.sceneReady) {
+      return;
+    }
+    if (active && this.hoveredCell !== null) {
+      this.hoveredCell = null;
+    }
+    this.syncVillagerVisuals();
+    this.syncWaitingWaterIndicator();
+    this.syncPlacedBuildingVisuals();
+    this.redrawOverlay();
+  }
+
   exportSave(savedAt?: string): VillageSave {
     return serializeVillageSimulation(this.map, this.simulation, savedAt);
   }
@@ -1099,6 +1123,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.activePointers.clear();
     this.dragState = null;
     this.pinchState = null;
+    this.villageViewActive = false;
     for (const sprite of this.villagerSprites.values()) {
       sprite.destroy();
     }
@@ -1256,14 +1281,15 @@ export class IsometricMapScene extends Phaser.Scene {
         sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
       }
 
-      const isSelected = this.selectedVillagerId === entry.id;
+      const isSelected =
+        !this.villageViewActive && this.selectedVillagerId === entry.id;
       const progress = getTaskProgress(
         entry.activeTask,
         this.simulation.buildingPlacement.placedBuildings,
       );
       const progressBucket = Math.floor(progress * 20);
       const hasSprite = sprite !== undefined;
-      const visualKey = `${hasSprite}|${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
+      const visualKey = `${hasSprite}|${this.villageViewActive}|${entry.villager.facing}|${isSelected}|${entry.activity}|${progressBucket}`;
 
       if (this.renderedVillagerKeys.get(entry.id) !== visualKey) {
         this.renderedVillagerKeys.set(entry.id, visualKey);
@@ -1318,7 +1344,7 @@ export class IsometricMapScene extends Phaser.Scene {
       graphics.lineStyle(1.2, 0x5c5344, 0.95);
       graphics.fillRect(facingOffset.x * 9 - 4, -12, 8, 7);
       graphics.strokeRect(facingOffset.x * 9 - 4, -12, 8, 7);
-    } else if (activity === 'waiting-for-water') {
+    } else if (!this.villageViewActive && activity === 'waiting-for-water') {
       graphics.fillStyle(0xf7ecda, 1);
       graphics.lineStyle(1.4, 0x8c5a2b, 0.95);
       graphics.fillCircle(0, barY + 2, 7);
@@ -1339,10 +1365,11 @@ export class IsometricMapScene extends Phaser.Scene {
     }
 
     if (
-      activity === 'gathering-water' ||
-      activity === 'gathering-stone' ||
-      activity === 'tending-plot' ||
-      activity === 'constructing'
+      !this.villageViewActive &&
+      (activity === 'gathering-water' ||
+        activity === 'gathering-stone' ||
+        activity === 'tending-plot' ||
+        activity === 'constructing')
     ) {
       const barWidth = 28;
       const barHeight = 5;
@@ -1846,7 +1873,7 @@ export class IsometricMapScene extends Phaser.Scene {
         return;
       }
 
-      if (!pointer.isDown && !pointer.wasTouch) {
+      if (!this.villageViewActive && !pointer.isDown && !pointer.wasTouch) {
         const candidate = worldToCell(
           screenToWorld({ x: pointer.x, y: pointer.y }, this.getCameraTransform()),
         );
@@ -1900,7 +1927,7 @@ export class IsometricMapScene extends Phaser.Scene {
       this.dragState = result.dragState;
       this.pinchState = result.pinchState;
 
-      if (result.shouldSelect) {
+      if (result.shouldSelect && !this.villageViewActive) {
         const pointerWorld = screenToWorld(
           { x: pointer.x, y: pointer.y },
           this.getCameraTransform(),
@@ -2289,7 +2316,7 @@ export class IsometricMapScene extends Phaser.Scene {
     const waitingVillager = this.simulation.villagers.find(
       (entry) => entry.activity === 'waiting-for-water',
     );
-    if (!waitingVillager) {
+    if (this.villageViewActive || !waitingVillager) {
       this.waitingWaterLabel?.setVisible(false);
       this.waitingWaterBackdrop?.setVisible(false);
       return;
@@ -2730,7 +2757,7 @@ export class IsometricMapScene extends Phaser.Scene {
       const progressBucket = Math.floor(progress * 20);
       const builder = getConstructionSiteBuilder(this.simulation, building.id);
       const hasSprite = sprite !== undefined;
-      const renderKey = `${hasSprite}|${building.kind}|${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
+      const renderKey = `${hasSprite}|${this.villageViewActive}|${building.kind}|${building.status}|${progressBucket}|${builder?.id ?? 'none'}`;
       if (this.renderedBuildingKeys.get(building.id) === renderKey) {
         continue;
       }
@@ -2797,6 +2824,9 @@ export class IsometricMapScene extends Phaser.Scene {
     hasBuilder: boolean,
     barY: number,
   ): void {
+    if (this.villageViewActive) {
+      return;
+    }
     const barWidth = 52;
     const barHeight = 6;
     const barX = localAnchor.x - barWidth / 2;
@@ -3101,6 +3131,10 @@ export class IsometricMapScene extends Phaser.Scene {
     if (!graphics) return;
     graphics.clear();
 
+    if (this.villageViewActive) {
+      return;
+    }
+
     if (this.simulation.buildingPlacement.mode.active) {
       // The land carries on past the village, so show where building is possible.
       graphics.lineStyle(5, 0xfbf9f3, 0.85);
@@ -3121,7 +3155,8 @@ export class IsometricMapScene extends Phaser.Scene {
       const activeTask = entry.activeTask;
       if (!activeTask) continue;
 
-      const isSelected = this.selectedVillagerId === entry.id;
+      const isSelected =
+        !this.villageViewActive && this.selectedVillagerId === entry.id;
       const isStoneTask = activeTask.kind === 'gather-stone';
       const isFoodTask = activeTask.kind === 'tend-plot';
       const isConstructTask = activeTask.kind === 'construct-building';

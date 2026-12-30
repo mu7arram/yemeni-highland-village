@@ -177,6 +177,7 @@ export interface MapController {
   resumeFirstChapter(): void;
   skipSecondChapter(): void;
   resumeSecondChapter(): void;
+  setVillageViewMode(active: boolean): void;
   refreshBounds(): void;
   exportSave(savedAt?: string): VillageSave;
   loadSave(raw: unknown): LoadSaveCommandResult;

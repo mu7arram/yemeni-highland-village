@@ -9,7 +9,7 @@ The game fills the whole browser window with an interactive `16×16` isometric h
 ## Screen layout
 
 - **Top left:** the day and time, water, stone and food, then the current goal. The arrow on the goal card shows or hides its instructions and `Skip guide`.
-- **Top right:** sound on or off, and full screen. The full-screen button is hidden in browsers that do not allow it.
+- **Top right:** sound on or off, full screen (hidden in browsers that do not allow it), and `Hide interface` to enter unobstructed Village View. Village View works independently of browser full-screen availability.
 - **Bottom menu:** `Goals`, `Villagers` (with the number of idle villagers), `Build`, `Day`, and `Menu`. Each opens one panel; press it again, use the close button, or press `Escape` from the HUD or inside the panel to close it and return focus to its menu button. `Menu` holds saving, volume, map tools, and help.
 - **Above the bottom menu:** job buttons appear when a villager is selected, and `Confirm placement` / `Cancel placement` appear while placing a building. Short messages also appear here for a few seconds.
 - **Bottom right:** zoom in, zoom out, and reset. On small screens these hide while the job or placement buttons are showing; pinch, or use the map tools in `Menu`.
@@ -30,7 +30,7 @@ The game fills the whole browser window with an interactive `16×16` isometric h
   - `F`: Assign the repeating `Tend plot` job to the currently selected villager while the single growing-plot work spot is open (switches directly from any other job).
   - `C`: Assign `Build site` to send the currently selected villager to an open unfinished construction site (switches directly from any other job).
   - `B`: Enter or exit building placement mode.
-  - `Escape`: Exit placement mode if active, or deselect the currently selected villager.
+  - `Escape`: Restore the interface from Village View if active; otherwise exit placement mode if active, or deselect the currently selected villager.
   - `ArrowUp` / `ArrowDown` / `ArrowLeft` / `ArrowRight`: Move tile selection north, south, west, or east (or move the building preview while placement mode is active; verified on desktop).
   - `W` / `A` / `S` / `D` or `Shift` + `Arrow` keys: Pan the camera within map bounds.
   - `+` (`=`) / `-`: Zoom in or out (`45%`–`160%`).
@@ -52,6 +52,12 @@ The game fills the whole browser window with an interactive `16×16` isometric h
   - Use the pan (`Pan left`, `Pan up`, `Pan down`, `Pan right`), zoom (`Zoom −`, zoom percentage, `Zoom +`, `Reset view`), and tile-selection (`North`, `West`, `South`, `East`, `Center tile`) buttons under map tools in `Menu`.
   - Open `Menu` and choose `Save village` or `Load saved village`. The single save slot belongs to this browser profile and site. Loading requires a valid save. An invalid save or storage error leaves the current session unchanged. Loading a village does not replay old sounds.
   - The live status panel announces selected-tile changes (coordinates, `Walkable` / `Blocked` status, terrain and terrace band, and any landmark such as `Stone House`, `Growing Plot`, `Village Well`, `Grain Store`, `Highland Tree`, `Limestone Boulder`, or a construction site or finished building).
+- **Village View (unobstructed map):**
+  - Select `Hide interface` (eye-off icon, top right) in one tap or click to temporarily hide the day and supply counters, goal card, warning banners, transient notifications, bottom menu dock, villager action bar, open drawers, zoom controls, sound and full-screen buttons, and map selection/hover overlays.
+  - Only the `Show interface` restore control (eye icon) remains visible in the upper-right corner within mobile safe-area spacing. Hidden controls leave the keyboard tab order and do not intercept map gestures.
+  - While Village View is active, the simulation, villager jobs, day progression, and existing soundscape/preferences continue normally. You can still pan and zoom with mouse drag, scroll wheel, two-finger pinch, or focused-map camera keys (`W`/`A`/`S`/`D`, `Shift` + `Arrow` keys, `+`/`-`, `0`/`Home`). Tapping the map and gameplay shortcuts (`G`, `T`, `F`, `C`, `B`, `V`, `1`–`9`, plain `Arrow` keys, `Enter`, `Space`) are blocked so you do not accidentally change selection, assign jobs, or start building placement.
+  - If building placement is active, Village View entry is deferred (`Hide interface` appears disabled and asks you to confirm or cancel placement first) without canceling placement or losing progress.
+  - Select `Show interface` or press `Escape` to restore the normal HUD, preserving your camera position and zoom, selected villager, ongoing jobs, and keyboard focus without replaying expired notifications. Normal `Escape` behavior for drawers, placement, and villager selection works again after restoring. Village View is temporary UI state: reloading the page starts with the normal HUD visible.
 - **Touch and text-scaling notes:** Touch-specific tap-to-select on the canvas, continuous touch pan, and two-finger pinch zoom are implemented in the map scene; check the verification notes in `docs/PROJECT_STATUS.md` for what was tested in the current browser environment.
 
 ## Growing your village
