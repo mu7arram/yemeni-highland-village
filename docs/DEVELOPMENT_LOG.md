@@ -1,5 +1,14 @@
 # Development log
 
+## 2026-12-31 — Gentle tree movement and drifting leaves (issue #70, in review)
+
+- Branched `feat/issue-70-environmental-motion` from synced `main` (`ca1d45a`, PR #69 merged).
+- Added pure presentation motion module (`src/game/environmentalMotion.ts`: shared breeze state machine with quiet `6–18 s` intervals and `2.5–5.0 s` soft gusts, spatially delayed wave propagation, per-species profiles for `tree-olive`, `tree-juniper-a`, and `tree-juniper-b`, vertical strip vertex solver locking all rows at/below `trunkLockV` to exact `0.000` displacement, fixed `6`-leaf pool, Mulberry32 presentation PRNG, and `100 ms` delta cap) and Phaser adapter (`src/game/environmentalMotionController.ts`: single procedural `32×16` olive-leaf `CanvasTexture`, off-screen culling, `prefers-reduced-motion` live listener, `document.visibilitychange` pause/resume, and full cleanup).
+- Integrated minimally into `src/game/isometricMapScene.ts` using Phaser 4 WebGL vertical `Rope` strips (`16` segments, `Image` fallback when WebGL `Rope` is unavailable, `typeof rendererType === 'number'` guard for mock compatibility) while preserving exact anchors, depth ordering, Village View continuity, and `updateTreeFade` villager transparency. Simulation, saves, audio, HUD themes, and map geometry remain untouched.
+- Added `src/game/environmentalMotion.test.ts` (`11` tests) and `5` WebGL/lifecycle integration tests in `src/game/isometricMapScene.test.ts`.
+- **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (`36` files, `232/232` passed), `npm run build` (`dist/assets/index-DlAUEVDA.js` `1,902.29 kB` / `500.18 kB` gzip, `+12.75 kB` raw / `+4.32 kB` gzip; CSS unchanged; `0` new HTTP asset requests), and `git diff --check` passed. Verified matched desktop `1440×900` `20 s` rAF performance (`8.3 ms` median, `9.8–10.2 ms` p95, `0` frames `> 33.3 ms` across all 5 scenarios), close-up `1.6×` pixel diff (`0 px` trunk/root drift), browser QA across `1440×900`, `1280×800`, `393×695`, `360×740`, and `740×320` (`0` console errors/warnings, `0` failed requests), and captured 4 gameplay `.mp4` recordings plus comparison screenshots outside the repository. **Limitations:** physical Galaxy S9 and iPhone 14 Pro measurements remain to be verified by the owner; live `9`-villager browser run was not re-injected.
+- **Status:** Uncommitted changes on `feat/issue-70-environmental-motion`, stopped for owner review and visual approval.
+
 ## 2026-12-30 — Village Management HUD & appearance themes (issue #68, in review)
 
 - Implemented the approved **Direction C — Village Management HUD** with all six refinements on `feat/issue-68-village-hud-themes` (branched from `b5da9ff`, PR #67 Village View):

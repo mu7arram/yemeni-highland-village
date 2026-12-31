@@ -94,6 +94,85 @@ class MockImage {
     this.texture = { key };
     return this;
   }
+
+  rotation = 0;
+  scaleX = 1;
+  scaleY = 1;
+  tint = 0xffffff;
+  visible = true;
+
+  setRotation(value: number): this {
+    this.rotation = value;
+    return this;
+  }
+
+  setScale(x: number, y = x): this {
+    this.scaleX = x;
+    this.scaleY = y;
+    return this;
+  }
+
+  setTint(value: number): this {
+    this.tint = value;
+    return this;
+  }
+}
+
+class MockRope {
+  name = '';
+  x = 0;
+  y = 0;
+  depth = 0;
+  alpha = 1;
+  scaleX = 1;
+  scaleY = 1;
+  dirty = false;
+  destroyed = false;
+  texture: { key: string };
+  frame: { width: number; height: number };
+  vertices: Float32Array;
+  horizontal: boolean;
+
+  constructor(
+    x: number,
+    y: number,
+    key: string,
+    points: number | readonly unknown[],
+    horizontal: boolean,
+  ) {
+    const pointCount = Array.isArray(points) ? points.length : (points as number);
+    this.x = x;
+    this.y = y;
+    this.texture = { key };
+    this.frame = { width: 512, height: 512 };
+    this.vertices = new Float32Array(pointCount * 4);
+    this.horizontal = horizontal;
+  }
+
+  setName(value: string): this {
+    this.name = value;
+    return this;
+  }
+
+  setDepth(depth: number): this {
+    this.depth = depth;
+    return this;
+  }
+
+  setAlpha(value: number): this {
+    this.alpha = value;
+    return this;
+  }
+
+  setScale(x: number, y = x): this {
+    this.scaleX = x;
+    this.scaleY = y;
+    return this;
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+  }
 }
 
 class MockGraphics {
@@ -244,8 +323,17 @@ vi.mock('phaser', () => {
   class MockScene {
     readonly createdGraphics: MockGraphics[] = [];
     readonly createdImages: MockImage[] = [];
+    readonly createdRopes: MockRope[] = [];
     readonly loadedImages: Array<{ readonly key: string; readonly url: string }> = [];
     readonly loadedTextureKeys = new Set<string>();
+    useWebGLRopeMock = false;
+    readonly sys = {
+      game: {
+        renderer: {
+          type: 0,
+        },
+      },
+    };
     readonly load = {
       image: (key: string, url: string) => {
         this.loadedImages.push({ key, url });
@@ -256,6 +344,27 @@ vi.mock('phaser', () => {
     };
     readonly textures = {
       exists: (key: string) => this.loadedTextureKeys.has(key),
+      createCanvas: (key: string) => {
+        this.loadedTextureKeys.add(key);
+        const noop = () => {};
+        return {
+          getContext: () => ({
+            clearRect: noop,
+            beginPath: noop,
+            moveTo: noop,
+            bezierCurveTo: noop,
+            quadraticCurveTo: noop,
+            closePath: noop,
+            createLinearGradient: () => ({ addColorStop: noop }),
+            fill: noop,
+            stroke: noop,
+            fillStyle: '',
+            strokeStyle: '',
+            lineWidth: 1,
+          }),
+          refresh: noop,
+        };
+      },
     };
     readonly add = {
       graphics: () => {
@@ -267,6 +376,18 @@ vi.mock('phaser', () => {
         const img = new MockImage(x, y, key, frame);
         this.createdImages.push(img);
         return img;
+      },
+      rope: (
+        x: number,
+        y: number,
+        key: string,
+        _frame: unknown,
+        points: number | readonly unknown[] = 2,
+        horizontal = true,
+      ) => {
+        const rope = new MockRope(x, y, key, points, horizontal);
+        this.createdRopes.push(rope);
+        return rope;
       },
     };
     readonly cameras = {
@@ -298,6 +419,7 @@ vi.mock('phaser', () => {
 
   return {
     Scene: MockScene,
+    WEBGL: 2,
     Scale: { Events: { RESIZE: 'resize' } },
     Scenes: { Events: { SHUTDOWN: 'shutdown', DESTROY: 'destroy' } },
     Input: {
@@ -2504,5 +2626,340 @@ describe('IsometricMapScene Village View mode integration', () => {
     scene.setVillageViewMode(false);
     const restoredClear = overlay.calls.map((c) => c.method).lastIndexOf('clear');
     expect(overlay.calls.slice(restoredClear + 1).length).toBeGreaterThan(0);
+  });
+});
+
+describe('environmental motion integration', () => {
+  function enableWebGLRope(scene: IsometricMapScene): void {
+    (
+      scene as unknown as {
+        sys: { game: { renderer: { type: number } } };
+      }
+    ).sys.game.renderer.type = 2;
+  }
+
+  function getCreatedRopes(scene: IsometricMapScene): MockRope[] {
+    return (scene as unknown as { createdRopes: MockRope[] }).createdRopes;
+  }
+
+  function installMediaQueryStub(initialMatches: boolean) {
+    let matches = initialMatches;
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    const addEventListener = vi.fn(
+      (_type: string, cb: (event: { matches: boolean }) => void) => {
+        listeners.add(cb);
+      },
+    );
+    const removeEventListener = vi.fn(
+      (_type: string, cb: (event: { matches: boolean }) => void) => {
+        listeners.delete(cb);
+      },
+    );
+    const originalWindow = globalThis.window;
+    const stubWindow = {
+      matchMedia: () => ({
+        get matches() {
+          return matches;
+        },
+        addEventListener,
+        removeEventListener,
+      }),
+    };
+    Object.defineProperty(globalThis, 'window', {
+      value: stubWindow,
+      configurable: true,
+      writable: true,
+    });
+    return {
+      listenerCount: () => listeners.size,
+      addEventListener,
+      removeEventListener,
+      setMatches(next: boolean) {
+        matches = next;
+        for (const cb of [...listeners]) {
+          cb({ matches: next });
+        }
+      },
+      restore() {
+        Object.defineProperty(globalThis, 'window', {
+          value: originalWindow,
+          configurable: true,
+          writable: true,
+        });
+      },
+    };
+  }
+
+  function installDocumentStub(initialHidden: boolean) {
+    let hidden = initialHidden;
+    const listeners = new Set<() => void>();
+    const addEventListener = vi.fn((_type: string, cb: () => void) => {
+      listeners.add(cb);
+    });
+    const removeEventListener = vi.fn((_type: string, cb: () => void) => {
+      listeners.delete(cb);
+    });
+    const originalDocument = globalThis.document;
+    Object.defineProperty(globalThis, 'document', {
+      value: {
+        get hidden() {
+          return hidden;
+        },
+        addEventListener,
+        removeEventListener,
+      },
+      configurable: true,
+      writable: true,
+    });
+    return {
+      listenerCount: () => listeners.size,
+      setHidden(next: boolean) {
+        hidden = next;
+        for (const cb of [...listeners]) {
+          cb();
+        }
+      },
+      restore() {
+        Object.defineProperty(globalThis, 'document', {
+          value: originalDocument,
+          configurable: true,
+          writable: true,
+        });
+      },
+    };
+  }
+
+  it('creates WebGL Rope trees anchored identically and preserves villager-behind-tree fading', () => {
+    const scene = new IsometricMapScene(createSampleMap(), () => {});
+    enableLoadedVillageTextures(scene);
+    enableWebGLRope(scene);
+    scene.create();
+
+    const ropes = getCreatedRopes(scene);
+    expect(ropes.length).toBeGreaterThanOrEqual(4);
+
+    const upperEast = ropes.find((r) => r.name === 'prop-sprite-tree-upper-east');
+    expect(upperEast).toBeDefined();
+    expect(upperEast!.horizontal).toBe(false);
+    expect(upperEast!.texture.key).toBe('tree-olive');
+
+    // Center matches anchor (12,2) with origin (0.5, 0.85) and display size 200x200
+    const anchor = gridToWorld({ col: 12, row: 2 });
+    expect(upperEast!.x).toBeCloseTo(anchor.x, 5);
+    expect(upperEast!.y).toBeCloseTo(anchor.y - 70, 5);
+    expect(upperEast!.scaleX).toBeCloseTo(200 / 512, 5);
+    expect(upperEast!.scaleY).toBeCloseTo(200 / 512, 5);
+
+    // Villager-behind-tree fade applies smoothly across the Rope tree
+    const internals = scene as unknown as {
+      simulation: ReturnType<typeof createVillageSimulation>;
+      updateTreeFade: (deltaMs: number) => void;
+    };
+    const [first, ...others] = internals.simulation.villagers;
+    internals.simulation = {
+      ...internals.simulation,
+      villagers: [
+        {
+          ...first,
+          villager: { ...first.villager, position: { col: 11, row: 1 } },
+        },
+        ...others,
+      ],
+    };
+    internals.updateTreeFade(100);
+    expect(upperEast!.alpha).toBeCloseTo(0.75);
+    internals.updateTreeFade(1000);
+    expect(upperEast!.alpha).toBe(0.5);
+
+    // Leaves were pre-allocated in a fixed pool of 6
+    const metrics = scene.getEnvironmentalMotionMetrics();
+    expect(metrics?.poolCapacity).toBe(6);
+    expect(metrics?.activeRopeCount).toBe(ropes.length);
+  });
+
+  it('respects prefers-reduced-motion at startup and on live preference changes while preserving tree fade', () => {
+    const mq = installMediaQueryStub(false);
+    try {
+      const scene = new IsometricMapScene(createSampleMap(), () => {});
+      enableLoadedVillageTextures(scene);
+      enableWebGLRope(scene);
+      scene.create();
+
+      const olive = getCreatedRopes(scene).find(
+        (r) => r.name === 'prop-sprite-tree-upper-east',
+      )!;
+      const restTopX = olive.vertices[0];
+      const restBottomX = olive.vertices[olive.vertices.length - 4];
+
+      // Advance several seconds so canopy moves away from exact rest
+      for (let i = 0; i < 120; i += 1) {
+        scene.update(i * 50, 50);
+      }
+      expect(olive.vertices[0]).not.toBe(restTopX);
+      expect(olive.vertices[olive.vertices.length - 4]).toBe(restBottomX);
+
+      // Enable reduced motion live -> canopy resets to exact rest, leaves cleared
+      mq.setMatches(true);
+      expect(scene.getEnvironmentalMotionMetrics()?.reducedMotion).toBe(true);
+      expect(olive.vertices[0]).toBe(restTopX);
+      expect(scene.getEnvironmentalMotionMetrics()?.activeLeafCount).toBe(0);
+
+      // Further updates do not advance breeze while reduced motion is active
+      const frozenElapsed = scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec;
+      for (let i = 0; i < 40; i += 1) {
+        scene.update(i * 50, 50);
+      }
+      expect(scene.getEnvironmentalMotionMetrics()?.breezeElapsedSec).toBe(frozenElapsed);
+
+      // Functional tree transparency still works under reduced motion
+      const internals = scene as unknown as {
+        simulation: ReturnType<typeof createVillageSimulation>;
+        updateTreeFade: (deltaMs: number) => void;
+      };
+      const [first, ...others] = internals.simulation.villagers;
+      internals.simulation = {
+        ...internals.simulation,
+        villagers: [
+          { ...first, villager: { ...first.villager, position: { col: 11, row: 1 } } },
+          ...others,
+        ],
+      };
+      internals.updateTreeFade(1000);
+      expect(olive.alpha).toBe(0.5);
+
+      // Disabling reduced motion resumes cleanly
+      mq.setMatches(false);
+      scene.update(1000, 50);
+      expect(scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec).toBeGreaterThan(
+        frozenElapsed,
+      );
+    } finally {
+      mq.restore();
+    }
+  });
+
+  it('pauses environmental time while document is hidden and resumes without a jump', () => {
+    const doc = installDocumentStub(false);
+    try {
+      const scene = new IsometricMapScene(createSampleMap(), () => {});
+      enableLoadedVillageTextures(scene);
+      enableWebGLRope(scene);
+      scene.create();
+
+      for (let i = 0; i < 30; i += 1) {
+        scene.update(i * 50, 50);
+      }
+      const beforeHide = scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec;
+      expect(beforeHide).toBeGreaterThan(1);
+
+      doc.setHidden(true);
+      expect(scene.getEnvironmentalMotionMetrics()?.paused).toBe(true);
+      for (let i = 0; i < 40; i += 1) {
+        scene.update(i * 50, 50);
+      }
+      expect(scene.getEnvironmentalMotionMetrics()?.breezeElapsedSec).toBe(beforeHide);
+
+      doc.setHidden(false);
+      scene.update(99999, 60_000);
+      const afterResume = scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec;
+      expect(afterResume - beforeHide).toBeCloseTo(0.1, 4);
+    } finally {
+      doc.restore();
+    }
+  });
+
+  it('keeps breeze running uninterrupted across Village View toggles and cleans up listeners/objects across resets', () => {
+    const mq = installMediaQueryStub(false);
+    const doc = installDocumentStub(false);
+    try {
+      const scene = new IsometricMapScene(createSampleMap(), () => {});
+      enableLoadedVillageTextures(scene);
+      enableWebGLRope(scene);
+      scene.create();
+
+      expect(mq.listenerCount()).toBe(1);
+      expect(doc.listenerCount()).toBe(1);
+
+      for (let i = 0; i < 20; i += 1) {
+        scene.update(i * 50, 50);
+      }
+      const elapsedBeforeVV = scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec;
+
+      scene.setVillageViewMode(true);
+      scene.update(1050, 50);
+      expect(scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec).toBeGreaterThan(
+        elapsedBeforeVV,
+      );
+      scene.setVillageViewMode(false);
+      scene.update(1100, 50);
+      expect(scene.getEnvironmentalMotionMetrics()!.breezeElapsedSec).toBeGreaterThan(
+        elapsedBeforeVV + 0.09,
+      );
+
+      // Repeated save/load does not duplicate trees or listeners
+      const save = scene.exportSave('2026-12-31T00:00:00.000Z');
+      const initialTreeCount = scene.getEnvironmentalMotionMetrics()!.treeCount;
+      expect(scene.loadSave(save).ok).toBe(true);
+      expect(scene.loadSave(save).ok).toBe(true);
+      expect(scene.getEnvironmentalMotionMetrics()!.treeCount).toBe(initialTreeCount);
+      expect(mq.listenerCount()).toBe(1);
+      expect(doc.listenerCount()).toBe(1);
+
+      // Shutdown cleans up listeners and leaves, and recreate keeps counts bounded
+      const events = (
+        scene as unknown as { events: { emit: (e: string) => void } }
+      ).events;
+      events.emit('shutdown');
+      expect(mq.listenerCount()).toBe(0);
+      expect(doc.listenerCount()).toBe(0);
+      expect(scene.getEnvironmentalMotionMetrics()).toBeNull();
+
+      scene.create();
+      expect(mq.listenerCount()).toBe(1);
+      expect(doc.listenerCount()).toBe(1);
+      expect(scene.getEnvironmentalMotionMetrics()!.treeCount).toBe(initialTreeCount);
+      events.emit('destroy');
+      expect(mq.listenerCount()).toBe(0);
+      expect(doc.listenerCount()).toBe(0);
+    } finally {
+      mq.restore();
+      doc.restore();
+    }
+  });
+
+  it('produces identical simulation snapshots whether environmental motion is active or reduced', () => {
+    const mq = installMediaQueryStub(false);
+    try {
+      const snapsNormal: MapSnapshot[] = [];
+      const sceneNormal = new IsometricMapScene(createSampleMap(), (s) =>
+        snapsNormal.push(s),
+      );
+      enableLoadedVillageTextures(sceneNormal);
+      enableWebGLRope(sceneNormal);
+      sceneNormal.create();
+
+      for (let i = 0; i < 60; i += 1) {
+        sceneNormal.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      }
+
+      mq.setMatches(true);
+      const snapsReduced: MapSnapshot[] = [];
+      const sceneReduced = new IsometricMapScene(createSampleMap(), (s) =>
+        snapsReduced.push(s),
+      );
+      enableLoadedVillageTextures(sceneReduced);
+      enableWebGLRope(sceneReduced);
+      sceneReduced.create();
+
+      for (let i = 0; i < 60; i += 1) {
+        sceneReduced.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      }
+
+      expect(snapsNormal[snapsNormal.length - 1]).toEqual(
+        snapsReduced[snapsReduced.length - 1],
+      );
+    } finally {
+      mq.restore();
+    }
   });
 });
