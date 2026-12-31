@@ -1,5 +1,6 @@
 # Project status
 
+- **Current branch in review:** `feat/issue-68-village-hud-themes` implements the Direction C Village Management HUD and Light/Dark appearance system ([issue #68](https://github.com/mu7arram/yemeni-highland-village/issues/68)) on top of `b5da9ff` (PR #67 Village View), awaiting owner review.
 - **Current milestone:** [Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3). The [first phone playthrough](BROWSER_PHONE_PLAYTHROUGH.md) is complete ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)), and the first mobile usability fixes have merged ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56)).
 - **Latest gameplay merge:** [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57) improved the mobile HUD and villager task assignment on December 27, 2026 (`f5bc084`).
 - **Repository:** `mu7arram/yemeni-highland-village` (public)

@@ -73,7 +73,19 @@ import {
   performSaveVillage,
   type SaveUiState,
 } from './ui/saveUi';
+import { AppearanceSection } from './ui/AppearanceSection';
 import { HudIcon } from './ui/HudIcon';
+import {
+  deriveResourceCollectionToast,
+  formatVisualToastMessage,
+} from './ui/hudToast';
+import {
+  attachPanelEscapeListener,
+  focusDrawerOnOpen,
+  restoreOpenerFocusAfterClose,
+} from './ui/panelFocus';
+import { useThemePreference } from './ui/useThemePreference';
+import { VillagerActionTray } from './ui/VillagerActionTray';
 import {
   INITIAL_TASK_STATUS_MESSAGE,
   deriveSequentialVillagerTarget,
@@ -253,7 +265,15 @@ export default function App() {
   const sampleMap = useMemo(() => createSampleMap(), []);
   const saveStore = useMemo(() => createIndexedDbVillageSaveStore(), []);
   const gameContainer = useRef<HTMLDivElement>(null);
-  const dockButtonRefs = useRef<Map<HudPanelId, HTMLButtonElement>>(new Map());
+  const panelOpenerRefs = useRef<Map<HudPanelId, HTMLButtonElement>>(new Map());
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerCloseButtonRef = useRef<HTMLButtonElement>(null);
+  const pendingPanelFocusReturnRef = useRef<HudPanelId | null>(null);
+  const {
+    preference: themePreference,
+    resolvedTheme,
+    setPreference: setThemePreference,
+  } = useThemePreference();
   const hideHudButtonRef = useRef<HTMLButtonElement>(null);
   const restoreButtonRef = useRef<HTMLButtonElement>(null);
   const pendingRestoreFocusRef = useRef<VillageViewRestoreFocusTarget | null>(null);
@@ -444,6 +464,11 @@ export default function App() {
       setTaskStatusMessage(nextTaskMessage);
     }
 
+    const collectionToast = deriveResourceCollectionToast(prev, snapshot);
+    if (collectionToast && !isVillageViewActive) {
+      showToast(collectionToast);
+    }
+
     const nextDayCycleMessage = describeDayCycleTransition(prev, snapshot);
     if (nextDayCycleMessage) {
       const isDawnWarning = snapshot.day === prev.day;
@@ -514,7 +539,10 @@ export default function App() {
         !(index === 0 && snapshot.placementActive),
     );
     if (changed) {
-      showToast(changed);
+      const visualToast = formatVisualToastMessage(changed);
+      if (visualToast) {
+        showToast(visualToast);
+      }
     }
   }, [
     placementStatusMessage,
@@ -686,8 +714,6 @@ export default function App() {
     [snapshot.villagers],
   );
 
-  const hasSelectedActiveTask = selectedVillager?.hasActiveTask ?? false;
-
   const openConstructionSitesCount = useMemo(
     () =>
       snapshot.constructionSites.filter(
@@ -715,10 +741,36 @@ export default function App() {
   };
 
   const handleClosePanel = () => {
-    const button = openPanel ? dockButtonRefs.current.get(openPanel) : null;
+    if (openPanel) {
+      pendingPanelFocusReturnRef.current = openPanel;
+    }
     setOpenPanel(null);
-    button?.focus();
   };
+
+  useEffect(() => {
+    if (openPanel) {
+      focusDrawerOnOpen(drawerRef.current, drawerCloseButtonRef.current);
+      return;
+    }
+    const returnPanel = pendingPanelFocusReturnRef.current;
+    if (returnPanel) {
+      pendingPanelFocusReturnRef.current = null;
+      restoreOpenerFocusAfterClose(panelOpenerRefs.current.get(returnPanel));
+    }
+  }, [openPanel]);
+
+  useEffect(() => {
+    if (!openPanel || isVillageViewActive) return;
+    return attachPanelEscapeListener(
+      window,
+      () => openPanel !== null,
+      () => isVillageViewActive,
+      () => {
+        pendingPanelFocusReturnRef.current = openPanel;
+        setOpenPanel(null);
+      },
+    );
+  }, [openPanel, isVillageViewActive]);
 
   const handleToggleFullscreen = () => {
     const change = document.fullscreenElement
@@ -1186,7 +1238,11 @@ export default function App() {
         if (dawnWarning && (!hasChapterCallout || chapterUi.isShortageCallout)) {
           return (
             <p className="dawn-warning-overlay">
-              <span aria-hidden="true">!</span> <span>{dawnWarning}</span>
+              <HudIcon name="alert" size={15} className="warning-icon" />
+              <span className="dawn-warning-full">{dawnWarning}</span>
+              <span className="dawn-warning-compact">
+                {dayCycleUi.compactUpcomingShortageWarning ?? dawnWarning}
+              </span>
             </p>
           );
         }
@@ -1918,6 +1974,12 @@ export default function App() {
       case 'menu':
         return (
           <>
+            <AppearanceSection
+              preference={themePreference}
+              resolvedTheme={resolvedTheme}
+              onChange={setThemePreference}
+            />
+
                 <section
                   className="save-panel"
                   aria-labelledby="save-panel-heading"
@@ -2307,248 +2369,241 @@ export default function App() {
           }}
         >
         <div className="hud-top">
-          <div
-            className="resource-counter day-counter"
-            aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}`}
-          >
-            <svg
-              className="resource-icon day-counter-icon"
-              viewBox="0 0 16 16"
-              width="16"
-              height="16"
-              aria-hidden="true"
-            >
-              {snapshot.dayPhase === 'night' ? (
-                <path
-                  d="M10.8 2.2a5.8 5.8 0 1 0 3 10.6A4.9 4.9 0 0 1 10.8 2.2Z"
-                  fill="currentColor"
-                />
-              ) : (
-                <>
-                  <circle cx="8" cy="8" r="3.4" fill="currentColor" />
-                  <line x1="8" y1="1.5" x2="8" y2="3.2" stroke="currentColor" strokeWidth="1.4" />
-                  <line x1="8" y1="12.8" x2="8" y2="14.5" stroke="currentColor" strokeWidth="1.4" />
-                  <line x1="1.5" y1="8" x2="3.2" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                  <line x1="12.8" y1="8" x2="14.5" y2="8" stroke="currentColor" strokeWidth="1.4" />
-                </>
-              )}
-            </svg>
-            <span>{dayCycleUi.dayLabel} ·</span>
-            <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
-          </div>
-          <div className="hud-resources" role="group" aria-label="Village supplies">
-            <div
-              className={
-                dayCycleUi.hasActiveShortage &&
-                snapshot.isWaterUpkeepActive &&
-                snapshot.waterCount < snapshot.dailyWaterRequired
-                  ? 'resource-counter resource-counter-shortage'
-                  : 'resource-counter'
-              }
-              aria-label={
-                dayCycleUi.waterDaysRemaining !== null
-                  ? `Village water count: ${snapshot.waterCount}, lasts ${dayCycleUi.waterDaysRemaining} ${dayCycleUi.waterDaysRemaining === 1 ? 'day' : 'days'}`
-                  : `Village water count: ${snapshot.waterCount}`
-              }
-            >
-              <svg
-                className="resource-icon"
-                viewBox="0 0 16 16"
-                width="16"
-                height="16"
-                aria-hidden="true"
-              >
-                <path
-                  d="M8 1.5C8 1.5 3.2 7 3.2 10.2a4.8 4.8 0 0 0 9.6 0C12.8 7 8 1.5 8 1.5Z"
-                  fill="currentColor"
-                />
-              </svg>
-              <span>Water:</span>
-              <strong className="resource-value">{snapshot.waterCount}</strong>
-              {dayCycleUi.waterDaysRemaining !== null ? (
-                <span className="resource-days">
-                  ({dayCycleUi.waterDaysRemaining}d)
-                </span>
-              ) : null}
-              {dayCycleUi.hasActiveShortage &&
-              snapshot.isWaterUpkeepActive &&
-              snapshot.waterCount < snapshot.dailyWaterRequired ? (
-                <span className="resource-alert" aria-hidden="true">
-                  !
-                </span>
-              ) : null}
-            </div>
-            <div
-              className="resource-counter resource-counter-stone"
-              aria-label={`Village stone count: ${snapshot.stoneCount}`}
-            >
-              <svg
-                className="resource-icon resource-icon-stone"
-                viewBox="0 0 16 16"
-                width="16"
-                height="16"
-                aria-hidden="true"
-              >
-                <polygon
-                  points="3,11.5 4.5,5.5 9,3.5 13.5,6.5 12,12.5 6.5,13.5"
-                  fill="currentColor"
-                />
-              </svg>
-              <span>Stone:</span>
-              <strong className="resource-value">{snapshot.stoneCount}</strong>
-            </div>
-            <div
-              className={
-                dayCycleUi.hasActiveShortage &&
-                snapshot.foodCount < snapshot.dailyFoodRequired
-                  ? 'resource-counter resource-counter-food resource-counter-shortage'
-                  : 'resource-counter resource-counter-food'
-              }
-              aria-label={`Village food count: ${snapshot.foodCount}, lasts ${dayCycleUi.foodDaysRemaining} ${dayCycleUi.foodDaysRemaining === 1 ? 'day' : 'days'}${
-                dayCycleUi.hasActiveShortage &&
-                snapshot.foodCount < snapshot.dailyFoodRequired
-                  ? ' (food shortage)'
-                  : ''
-              }`}
-            >
-              <svg
-                className="resource-icon resource-icon-food"
-                viewBox="0 0 16 16"
-                width="16"
-                height="16"
-                aria-hidden="true"
-              >
-                <polygon
-                  points="8,2 14,8 8,14 2,8"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.6"
-                />
-                <line
-                  x1="5"
-                  y1="7"
-                  x2="11"
-                  y2="7"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                />
-                <line
-                  x1="5"
-                  y1="9.5"
-                  x2="11"
-                  y2="9.5"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                />
-              </svg>
-              <span>Food:</span>
-              <strong className="resource-value">{snapshot.foodCount}</strong>
-              <span className="resource-days">({dayCycleUi.foodDaysRemaining}d)</span>
-              {dayCycleUi.hasActiveShortage &&
-              snapshot.foodCount < snapshot.dailyFoodRequired ? (
-                <span className="resource-alert" aria-hidden="true">
-                  !
-                </span>
-              ) : null}
-            </div>
-          </div>
-          <div className="hud-tools">
-            <button
-              type="button"
-              className="control-button hud-icon-button"
-              aria-pressed={soundPrefs.enabled}
-              aria-label="Sound"
-              title={soundPrefs.enabled ? 'Sound on' : 'Sound off'}
-              onClick={handleToggleSound}
-            >
-              <HudIcon name={soundPrefs.enabled ? 'sound' : 'muted'} />
-            </button>
-            {canUseFullscreen ? (
+          <div className="hud-top-left">
+            <div className="hud-status-ribbon" role="group" aria-label="Village day and supplies">
               <button
+                ref={(el) => {
+                  if (el) panelOpenerRefs.current.set('day', el);
+                  else panelOpenerRefs.current.delete('day');
+                }}
                 type="button"
-                className="control-button hud-icon-button"
-                aria-label={isFullscreen ? 'Leave full screen' : 'Full screen'}
-                title={isFullscreen ? 'Leave full screen' : 'Full screen'}
-                onClick={handleToggleFullscreen}
+                className={
+                  openPanel === 'day'
+                    ? 'control-button resource-counter day-counter status-day-button status-day-button-open'
+                    : 'control-button resource-counter day-counter status-day-button'
+                }
+                aria-expanded={openPanel === 'day'}
+                aria-controls={openPanel === 'day' ? 'hud-drawer' : undefined}
+                aria-label={`Village day and phase: ${dayCycleUi.dayLabel}, ${dayCycleUi.phaseLabel}. Open day details`}
+                onClick={() => setOpenPanel((prev) => (prev === 'day' ? null : 'day'))}
               >
-                <HudIcon name={isFullscreen ? 'shrink' : 'expand'} />
+                <HudIcon
+                  name={
+                    snapshot.dayPhase === 'night'
+                      ? 'moon'
+                      : snapshot.dayPhase === 'evening'
+                        ? 'eveningSun'
+                        : 'sun'
+                  }
+                  size={17}
+                  className="resource-icon day-counter-icon"
+                />
+                <span>{dayCycleUi.dayLabel} ·</span>
+                <strong className="resource-value">{dayCycleUi.phaseLabel}</strong>
+                <HudIcon
+                  name={openPanel === 'day' ? 'up' : 'down'}
+                  size={14}
+                  className="day-counter-chevron"
+                />
               </button>
-            ) : null}
-            <button
-              ref={hideHudButtonRef}
-              type="button"
-              className="control-button hud-icon-button"
-              aria-label={villageViewControl.label}
-              title={villageViewControl.title}
-              aria-disabled={villageViewControl.ariaDisabled || undefined}
-              onClick={handleEnterVillageView}
-            >
-              <HudIcon name="eyeOff" />
-            </button>
-          </div>
-        </div>
-
-        <div className="hud-goal">
-          <section className="chapter-banner" aria-labelledby="chapter-banner-heading">
-            <div className="chapter-banner-header">
-              <div className="chapter-banner-identity">
-                <span className={`status-badge ${goalCard.badgeClass}`}>
-                  <span aria-hidden="true">{goalCard.badgeIcon}</span>
-                  <span>{goalCard.badgeText}</span>
-                </span>
-                {goalCard.activeStep ? (
-                  <span className="chapter-active-progress">
-                    {goalCard.activeStep.progressLabel}
-                  </span>
-                ) : null}
-              </div>
-              <button
-                type="button"
-                className="control-button goal-toggle"
-                aria-expanded={goalExpanded}
-                aria-controls="goal-details"
-                aria-label="Goal details"
-                onClick={() => setGoalExpanded((prev) => !prev)}
-              >
-                <HudIcon name={goalExpanded ? 'up' : 'down'} />
-              </button>
-            </div>
-            <h2 id="chapter-banner-heading" className="chapter-banner-title">
-              {goalCard.activeStep
-                ? `Goal ${goalCard.activeStep.stepNumber}: ${goalCard.activeStep.title}`
-                : goalCard.chapterTitle}
-            </h2>
-            <div id="goal-details" className="goal-details" hidden={!goalExpanded}>
-              <p className="chapter-instruction">
-                {goalCard.activeStep ? goalCard.activeStep.instruction : goalCard.summary}
-              </p>
-              {goalCard.mode === 'active' ? (
-                <button type="button" className="control-button" onClick={goalCard.onSkip}>
-                  Skip guide
-                </button>
-              ) : goalCard.mode === 'skipped' ? (
-                <button
-                  type="button"
-                  className="control-button control-button-primary"
-                  onClick={goalCard.onResume}
+              <div className="hud-resources" role="group" aria-label="Village supplies">
+                <div
+                  className={
+                    dayCycleUi.hasActiveShortage &&
+                    snapshot.isWaterUpkeepActive &&
+                    snapshot.waterCount < snapshot.dailyWaterRequired
+                      ? 'resource-counter resource-counter-shortage'
+                      : 'resource-counter'
+                  }
+                  aria-label={
+                    dayCycleUi.waterDaysRemaining !== null
+                      ? `Village water count: ${snapshot.waterCount}, lasts ${dayCycleUi.waterDaysRemaining} ${dayCycleUi.waterDaysRemaining === 1 ? 'day' : 'days'}${
+                          dayCycleUi.hasActiveShortage &&
+                          snapshot.isWaterUpkeepActive &&
+                          snapshot.waterCount < snapshot.dailyWaterRequired
+                            ? ' (water shortage)'
+                            : ''
+                        }`
+                      : `Village water count: ${snapshot.waterCount}`
+                  }
                 >
-                  Resume guide
-                </button>
-              ) : null}
+                  <HudIcon
+                    name="waterVessel"
+                    size={17}
+                    className="resource-icon resource-icon-water"
+                  />
+                  <span className="resource-name">Water:</span>
+                  <strong className="resource-value">{snapshot.waterCount}</strong>
+                  {dayCycleUi.waterDaysRemaining !== null ? (
+                    <span className="resource-days">
+                      ({dayCycleUi.waterDaysRemaining}d)
+                    </span>
+                  ) : null}
+                  {dayCycleUi.hasActiveShortage &&
+                  snapshot.isWaterUpkeepActive &&
+                  snapshot.waterCount < snapshot.dailyWaterRequired ? (
+                    <HudIcon name="alert" size={14} className="resource-alert" />
+                  ) : null}
+                </div>
+                <div
+                  className="resource-counter resource-counter-stone"
+                  aria-label={`Village stone count: ${snapshot.stoneCount}`}
+                >
+                  <HudIcon
+                    name="stoneBlocks"
+                    size={17}
+                    className="resource-icon resource-icon-stone"
+                  />
+                  <span className="resource-name">Stone:</span>
+                  <strong className="resource-value">{snapshot.stoneCount}</strong>
+                </div>
+                <div
+                  className={
+                    dayCycleUi.hasActiveShortage &&
+                    snapshot.foodCount < snapshot.dailyFoodRequired
+                      ? 'resource-counter resource-counter-food resource-counter-shortage'
+                      : 'resource-counter resource-counter-food'
+                  }
+                  aria-label={`Village food count: ${snapshot.foodCount}, lasts ${dayCycleUi.foodDaysRemaining} ${dayCycleUi.foodDaysRemaining === 1 ? 'day' : 'days'}${
+                    dayCycleUi.hasActiveShortage &&
+                    snapshot.foodCount < snapshot.dailyFoodRequired
+                      ? ' (food shortage)'
+                      : ''
+                  }`}
+                >
+                  <HudIcon
+                    name="grainSheaf"
+                    size={17}
+                    className="resource-icon resource-icon-food"
+                  />
+                  <span className="resource-name">Food:</span>
+                  <strong className="resource-value">{snapshot.foodCount}</strong>
+                  <span className="resource-days">({dayCycleUi.foodDaysRemaining}d)</span>
+                  {dayCycleUi.hasActiveShortage &&
+                  snapshot.foodCount < snapshot.dailyFoodRequired ? (
+                    <HudIcon name="alert" size={14} className="resource-alert" />
+                  ) : null}
+                </div>
+              </div>
             </div>
-          </section>
-          {renderMapCallout()}
+          </div>
         </div>
 
-        {toast ? (
-          <p key={toast.sequence} className="hud-toast" aria-hidden="true">
-            {toast.message}
-          </p>
-        ) : null}
+        <div className="hud-left-edge">
+          <div className="hud-left-row">
+            <button
+              ref={(el) => {
+                if (el) panelOpenerRefs.current.set('goals', el);
+                else panelOpenerRefs.current.delete('goals');
+              }}
+              type="button"
+              className={
+                openPanel === 'goals'
+                  ? 'edge-tile edge-tile-active'
+                  : 'edge-tile'
+              }
+              aria-expanded={openPanel === 'goals'}
+              aria-controls={openPanel === 'goals' ? 'hud-drawer' : undefined}
+              aria-label={`Goals: ${goalCard.badgeText}`}
+              onClick={() => setOpenPanel((prev) => (prev === 'goals' ? null : 'goals'))}
+            >
+              <HudIcon name="scrollGoal" size={23} />
+              <span className="edge-tile-label">Goals</span>
+              <span className="edge-badge edge-badge-goal">
+                {secondChapterUi.visible
+                  ? `${secondChapterUi.completedCount}/${secondChapterUi.totalCount}`
+                  : chapterUi.mode === 'completed'
+                    ? '✓'
+                    : `${chapterUi.completedCount}/${chapterUi.totalCount}`}
+              </span>
+            </button>
 
-        <div className="hud-bottom">
+            {goalCard.mode === 'active' && goalCard.activeStep ? (
+              <section
+                className={
+                  goalExpanded
+                    ? 'chapter-banner objective-chip objective-chip-expanded'
+                    : 'chapter-banner objective-chip'
+                }
+                aria-labelledby="chapter-banner-heading"
+              >
+                <div className="chapter-banner-header">
+                  <h2 id="chapter-banner-heading" className="chapter-banner-title">
+                    {goalCard.activeStep.title}
+                  </h2>
+                  <button
+                    type="button"
+                    className="control-button hud-icon-button goal-toggle"
+                    aria-expanded={goalExpanded}
+                    aria-controls="goal-details"
+                    aria-label="Goal details"
+                    onClick={() => setGoalExpanded((prev) => !prev)}
+                  >
+                    <HudIcon name={goalExpanded ? 'up' : 'down'} size={16} />
+                  </button>
+                </div>
+                <div id="goal-details" className="goal-details" hidden={!goalExpanded}>
+                  <p className="chapter-active-progress">
+                    <span aria-hidden="true">{goalCard.badgeIcon}</span>{' '}
+                    <span>{`Goal ${goalCard.activeStep.stepNumber}`}</span> ·{' '}
+                    <span>{goalCard.badgeText}</span> ·{' '}
+                    <span>{goalCard.activeStep.progressLabel}</span>
+                  </p>
+                  <p className="chapter-instruction">{goalCard.activeStep.instruction}</p>
+                  <button type="button" className="control-button" onClick={goalCard.onSkip}>
+                    Skip guide
+                  </button>
+                </div>
+              </section>
+            ) : null}
+          </div>
+
+          <div className="hud-left-row hud-left-row-villagers">
+            <button
+              ref={(el) => {
+                if (el) panelOpenerRefs.current.set('villagers', el);
+                else panelOpenerRefs.current.delete('villagers');
+              }}
+              type="button"
+              className={
+                openPanel === 'villagers'
+                  ? 'edge-tile edge-tile-active'
+                  : 'edge-tile'
+              }
+              aria-expanded={openPanel === 'villagers'}
+              aria-controls={openPanel === 'villagers' ? 'hud-drawer' : undefined}
+              aria-label={
+                idleVillagerCount > 0
+                  ? `Villagers, ${idleVillagerCount} idle`
+                  : 'Villagers'
+              }
+              onClick={() =>
+                setOpenPanel((prev) => (prev === 'villagers' ? null : 'villagers'))
+              }
+            >
+              <HudIcon name="villagerPortrait" size={23} />
+              <span className="edge-tile-label">Villagers</span>
+              {idleVillagerCount > 0 ? (
+                <span className="edge-badge">
+                  {idleVillagerCount}
+                  <span className="sr-only"> idle</span>
+                </span>
+              ) : null}
+            </button>
+
+            <div className="hud-goal-callout">{renderMapCallout()}</div>
+          </div>
+        </div>
+
+        <div className="hud-bottom-center">
+          {toast ? (
+            <p key={toast.sequence} className="hud-toast" aria-hidden="true">
+              {toast.message}
+            </p>
+          ) : null}
+
           {snapshot.placementActive ? (
-            <section className="action-bar" aria-label="Building placement">
+            <section className="action-bar placement-bar" aria-label="Building placement">
               <p
                 id="placement-bar-status"
                 className={
@@ -2560,7 +2615,7 @@ export default function App() {
                 <strong>{BUILDING_SPECS[snapshot.placementKind].shortName}:</strong>{' '}
                 {snapshot.placementPreview?.message ?? placementStatusMessage}
               </p>
-              <div className="action-buttons">
+              <div className="action-buttons placement-bar-actions">
                 <button
                   type="button"
                   className="control-button control-button-primary"
@@ -2580,154 +2635,146 @@ export default function App() {
               </div>
             </section>
           ) : selectedVillager ? (
-            <section className="action-bar" aria-label="Villager task controls">
-              <div className="action-bar-header">
-                <div className="action-bar-identity">
-                  <span
-                    className={`villager-swatch villager-swatch-villager-${selectedSwatchIndex}`}
-                    aria-hidden="true"
-                  />
-                  <p className="villager-activity">
-                    <strong>{selectedVillager.label}</strong>{' '}
-                    <span className="action-bar-status">
-                      {formatActivityLabel(selectedVillager)}
-                    </span>
-                  </p>
-                </div>
-                <div className="action-bar-header-controls">
-                  {sequentialTarget.nextVillagerId !== null ? (
-                    <button
-                      type="button"
-                      className="control-button action-bar-next"
-                      aria-label={
-                        sequentialTarget.isIdleTarget
-                          ? `Select next idle villager (${sequentialTarget.otherIdleCount} idle)`
-                          : 'Select next villager'
-                      }
-                      onClick={handleSelectNextVillager}
-                    >
-                      {sequentialTarget.isIdleTarget
-                        ? `Next idle (${sequentialTarget.otherIdleCount})`
-                        : 'Next villager'}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="control-button hud-icon-button"
-                    aria-label="Deselect villager"
-                    title="Deselect villager"
-                    onClick={() => controllerRef.current?.deselectVillager()}
-                  >
-                    <HudIcon name="close" />
-                  </button>
-                </div>
-              </div>
-              <div className="action-buttons">
-                <button
-                  type="button"
-                  className={
-                    selectedVillager.activeTaskKind === 'gather-water'
-                      ? 'control-button control-button-primary action-button-active'
-                      : 'control-button control-button-primary'
-                  }
-                  aria-pressed={selectedVillager.activeTaskKind === 'gather-water'}
-                  onClick={handleAssignGatherWater}
-                >
-                  {selectedVillager.activeTaskKind === 'gather-water' ? (
-                    <span aria-hidden="true">✓ </span>
-                  ) : null}
-                  Gather water
-                </button>
-                <button
-                  type="button"
-                  className={
-                    selectedVillager.activeTaskKind === 'gather-stone'
-                      ? 'control-button control-button-primary action-button-active'
-                      : 'control-button control-button-primary'
-                  }
-                  aria-pressed={selectedVillager.activeTaskKind === 'gather-stone'}
-                  onClick={handleAssignGatherStone}
-                >
-                  {selectedVillager.activeTaskKind === 'gather-stone' ? (
-                    <span aria-hidden="true">✓ </span>
-                  ) : null}
-                  Gather stone
-                </button>
-                <button
-                  type="button"
-                  className={
-                    selectedVillager.activeTaskKind === 'tend-plot'
-                      ? 'control-button control-button-primary action-button-active'
-                      : 'control-button control-button-primary'
-                  }
-                  aria-pressed={selectedVillager.activeTaskKind === 'tend-plot'}
-                  onClick={handleAssignTendPlot}
-                >
-                  {selectedVillager.activeTaskKind === 'tend-plot' ? (
-                    <span aria-hidden="true">✓ </span>
-                  ) : null}
-                  Tend plot
-                </button>
-                <button
-                  type="button"
-                  className={
-                    selectedVillager.activeTaskKind === 'construct-building'
-                      ? 'control-button control-button-primary action-button-active'
-                      : 'control-button control-button-primary'
-                  }
-                  aria-pressed={selectedVillager.activeTaskKind === 'construct-building'}
-                  onClick={() => handleAssignConstructSite()}
-                >
-                  {selectedVillager.activeTaskKind === 'construct-building' ? (
-                    <span aria-hidden="true">✓ </span>
-                  ) : null}
-                  Build site
-                </button>
-                {hasSelectedActiveTask ? (
-                  <button type="button" className="control-button" onClick={handleStopWorking}>
-                    Stop working
-                  </button>
-                ) : null}
-              </div>
-            </section>
+            <VillagerActionTray
+              villager={selectedVillager}
+              swatchIndex={selectedSwatchIndex}
+              sequentialTarget={sequentialTarget}
+              onGatherWater={handleAssignGatherWater}
+              onGatherStone={handleAssignGatherStone}
+              onTendPlot={handleAssignTendPlot}
+              onBuildSite={() => handleAssignConstructSite()}
+              onStopWorking={handleStopWorking}
+              onSelectNext={handleSelectNextVillager}
+              onDeselect={() => controllerRef.current?.deselectVillager()}
+            />
           ) : null}
+        </div>
 
-          <nav className="hud-dock" aria-label="Village menu">
-            {HUD_PANELS.map((panel) => (
+        <div className="hud-bottom-right">
+          <button
+            ref={(el) => {
+              if (el) panelOpenerRefs.current.set('build', el);
+              else panelOpenerRefs.current.delete('build');
+            }}
+            type="button"
+            className={openPanel === 'build' ? 'build-fab build-fab-active' : 'build-fab'}
+            aria-expanded={openPanel === 'build'}
+            aria-controls={openPanel === 'build' ? 'hud-drawer' : undefined}
+            aria-label="Build highland structures"
+            onClick={() => setOpenPanel((prev) => (prev === 'build' ? null : 'build'))}
+          >
+            <HudIcon name="towerHouse" size={30} />
+            <span className="build-fab-label">Build</span>
+          </button>
+        </div>
+
+        <div className="hud-top-right">
+          <button
+            ref={(el) => {
+              if (el) panelOpenerRefs.current.set('menu', el);
+              else panelOpenerRefs.current.delete('menu');
+            }}
+            type="button"
+            className={
+              openPanel === 'menu'
+                ? 'control-button hud-icon-button hud-menu-button hud-menu-button-open'
+                : 'control-button hud-icon-button hud-menu-button'
+            }
+            aria-expanded={openPanel === 'menu'}
+            aria-controls={openPanel === 'menu' ? 'hud-drawer' : undefined}
+            aria-label="Menu"
+            title="Menu"
+            onClick={() => setOpenPanel((prev) => (prev === 'menu' ? null : 'menu'))}
+          >
+            <HudIcon name="menu" size={20} />
+          </button>
+        </div>
+
+        <div className="hud-right-edge">
+          <div className="hud-tools" role="group" aria-label="View and audio controls">
+            <button
+              type="button"
+              className="control-button hud-icon-button"
+              aria-pressed={soundPrefs.enabled}
+              aria-label="Sound"
+              title={soundPrefs.enabled ? 'Sound on' : 'Sound off'}
+              onClick={handleToggleSound}
+            >
+              <HudIcon name={soundPrefs.enabled ? 'sound' : 'muted'} />
+            </button>
+            <button
+              ref={hideHudButtonRef}
+              type="button"
+              className="control-button hud-icon-button"
+              aria-label={villageViewControl.label}
+              title={villageViewControl.title}
+              aria-disabled={villageViewControl.ariaDisabled || undefined}
+              onClick={handleEnterVillageView}
+            >
+              <HudIcon name="eyeOff" />
+            </button>
+            {canUseFullscreen ? (
               <button
-                key={panel.id}
-                ref={(el) => {
-                  if (el) dockButtonRefs.current.set(panel.id, el);
-                  else dockButtonRefs.current.delete(panel.id);
-                }}
                 type="button"
-                className="dock-button"
-                aria-expanded={openPanel === panel.id}
-                aria-controls={openPanel === panel.id ? 'hud-drawer' : undefined}
-                onClick={() => setOpenPanel((prev) => (prev === panel.id ? null : panel.id))}
+                className="control-button hud-icon-button"
+                aria-label={isFullscreen ? 'Leave full screen' : 'Full screen'}
+                title={isFullscreen ? 'Leave full screen' : 'Full screen'}
+                onClick={handleToggleFullscreen}
               >
-                <HudIcon name={panel.id} />
-                <span>{panel.label}</span>
-                {panel.id === 'villagers' && idleVillagerCount > 0 ? (
-                  <span className="dock-count">
-                    {idleVillagerCount}
-                    <span className="sr-only"> idle</span>
-                  </span>
-                ) : null}
+                <HudIcon name={isFullscreen ? 'shrink' : 'expand'} />
               </button>
-            ))}
-          </nav>
+            ) : null}
+          </div>
+
+          <div className="hud-zoom" role="group" aria-label="Zoom">
+            <button
+              type="button"
+              className="control-button hud-icon-button"
+              aria-label="Zoom in"
+              title="Zoom in"
+              disabled={isAtMaxZoom}
+              onClick={() => controllerRef.current?.zoomIn()}
+            >
+              <HudIcon name="plus" />
+            </button>
+            <button
+              type="button"
+              className="control-button hud-icon-button"
+              aria-label="Zoom out"
+              title="Zoom out"
+              disabled={isAtMinZoom}
+              onClick={() => controllerRef.current?.zoomOut()}
+            >
+              <HudIcon name="minus" />
+            </button>
+            <button
+              type="button"
+              className="control-button hud-icon-button"
+              aria-label="Reset view"
+              title="Reset view"
+              onClick={() => controllerRef.current?.resetView()}
+            >
+              <HudIcon name="center" />
+            </button>
+          </div>
         </div>
 
         {openPanel ? (
           <aside
+            ref={drawerRef}
             id="hud-drawer"
-            className="hud-drawer"
+            tabIndex={-1}
+            className={
+              openPanel === 'goals' || openPanel === 'villagers' || openPanel === 'day'
+                ? 'hud-drawer hud-drawer-left'
+                : 'hud-drawer hud-drawer-right'
+            }
             aria-label={HUD_PANELS.find((panel) => panel.id === openPanel)?.label}
           >
             <div className="drawer-header">
               <h2>{HUD_PANELS.find((panel) => panel.id === openPanel)?.label}</h2>
               <button
+                ref={drawerCloseButtonRef}
                 type="button"
                 className="control-button hud-icon-button"
                 aria-label="Close panel"
@@ -2742,38 +2789,6 @@ export default function App() {
             </div>
           </aside>
         ) : null}
-
-        <div className="hud-zoom" role="group" aria-label="Zoom">
-          <button
-            type="button"
-            className="control-button hud-icon-button"
-            aria-label="Zoom in"
-            title="Zoom in"
-            disabled={isAtMaxZoom}
-            onClick={() => controllerRef.current?.zoomIn()}
-          >
-            <HudIcon name="plus" />
-          </button>
-          <button
-            type="button"
-            className="control-button hud-icon-button"
-            aria-label="Zoom out"
-            title="Zoom out"
-            disabled={isAtMinZoom}
-            onClick={() => controllerRef.current?.zoomOut()}
-          >
-            <HudIcon name="minus" />
-          </button>
-          <button
-            type="button"
-            className="control-button hud-icon-button"
-            aria-label="Reset view"
-            title="Reset view"
-            onClick={() => controllerRef.current?.resetView()}
-          >
-            <HudIcon name="center" />
-          </button>
-        </div>
       </div>
       )}
 

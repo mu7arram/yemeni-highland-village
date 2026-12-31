@@ -12,6 +12,7 @@ export interface DayCycleUiState {
   readonly foodDaysRemaining: number;
   readonly waterDaysRemaining: number | null;
   readonly upcomingShortageWarning: string | null;
+  readonly compactUpcomingShortageWarning: string | null;
   readonly upkeepBadgeTone: 'walkable' | 'warning' | 'inactive';
   readonly upkeepBadgeIcon: '✓' | '!' | '○';
   readonly upkeepBadgeText:
@@ -128,6 +129,33 @@ export function deriveUpcomingShortageWarning(snapshot: MapSnapshot): string | n
   return `Dawn warning: Day ${nextDay} will be short by ${foodGap} food. Assign Tend plot (F).`;
 }
 
+/**
+ * Builds a concise pre-dawn warning for compact/touch HUD presentation,
+ * preserving exact shortage quantities and recommended actions without keyboard hints.
+ */
+export function deriveCompactUpcomingShortageWarning(snapshot: MapSnapshot): string | null {
+  if (snapshot.dayPhase !== 'evening' && snapshot.dayPhase !== 'night') {
+    return null;
+  }
+
+  const foodGap = Math.max(0, snapshot.dailyFoodRequired - snapshot.foodCount);
+  const waterGap = snapshot.isWaterUpkeepActive
+    ? Math.max(0, snapshot.dailyWaterRequired - snapshot.waterCount)
+    : 0;
+
+  if (foodGap === 0 && waterGap === 0) {
+    return null;
+  }
+
+  if (foodGap > 0 && waterGap > 0) {
+    return `${foodGap} food & ${waterGap} water needed by dawn · Tend plot & Gather water`;
+  }
+  if (waterGap > 0) {
+    return `${waterGap} water needed by dawn · Gather water`;
+  }
+  return `${foodGap} food needed by dawn · Tend plot`;
+}
+
 /** Derives accessible badges, labels, and upkeep status summary for the daily rhythm panel. */
 export function deriveDayCycleUiState(snapshot: MapSnapshot): DayCycleUiState {
   const phaseLabel = formatDayPhaseLabel(snapshot.dayPhase);
@@ -136,6 +164,7 @@ export function deriveDayCycleUiState(snapshot: MapSnapshot): DayCycleUiState {
   const foodDaysRemaining = getFoodDaysRemaining(snapshot);
   const waterDaysRemaining = getWaterDaysRemaining(snapshot);
   const upcomingShortageWarning = deriveUpcomingShortageWarning(snapshot);
+  const compactUpcomingShortageWarning = deriveCompactUpcomingShortageWarning(snapshot);
   const upkeepRuleLabel = snapshot.isWaterUpkeepActive
     ? `${snapshot.dailyFoodRequired} food + ${snapshot.dailyWaterRequired} water / day`
     : `${snapshot.dailyFoodRequired} food / day (drinking starts after goals 1–6)`;
@@ -155,6 +184,7 @@ export function deriveDayCycleUiState(snapshot: MapSnapshot): DayCycleUiState {
       foodDaysRemaining,
       waterDaysRemaining,
       upcomingShortageWarning,
+      compactUpcomingShortageWarning,
       upkeepBadgeTone: 'inactive',
       upkeepBadgeIcon: '○',
       upkeepBadgeText: 'Upkeep pending',
@@ -180,6 +210,7 @@ export function deriveDayCycleUiState(snapshot: MapSnapshot): DayCycleUiState {
       foodDaysRemaining,
       waterDaysRemaining,
       upcomingShortageWarning,
+      compactUpcomingShortageWarning,
       upkeepBadgeTone: 'warning',
       upkeepBadgeIcon: '!',
       upkeepBadgeText: detail.badgeText,
@@ -203,6 +234,7 @@ export function deriveDayCycleUiState(snapshot: MapSnapshot): DayCycleUiState {
     foodDaysRemaining,
     waterDaysRemaining,
     upcomingShortageWarning,
+    compactUpcomingShortageWarning,
     upkeepBadgeTone: 'walkable',
     upkeepBadgeIcon: '✓',
     upkeepBadgeText: 'Upkeep met',
