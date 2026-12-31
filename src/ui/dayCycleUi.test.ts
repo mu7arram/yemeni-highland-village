@@ -12,6 +12,7 @@ import {
 import { MAX_ZOOM, MIN_ZOOM } from '../world/iso';
 import { DEFAULT_SELECTED_CELL } from '../world/sampleMap';
 import {
+  deriveCompactUpcomingShortageWarning,
   deriveDayCycleUiState,
   deriveUpcomingShortageWarning,
   describeDayCycleTransition,
@@ -347,6 +348,42 @@ describe('dayCycleUi helpers', () => {
       },
     });
     expect(describeDayCycleTransition(day3Shortage, loaded)).toBeNull();
+
+    // Compact dawn warnings omit keyboard shortcut hints while preserving exact quantities
+    expect(
+      deriveCompactUpcomingShortageWarning(
+        makeSnapshot({ dayPhase: 'morning', foodCount: 0, dailyFoodRequired: 3 }),
+      ),
+    ).toBeNull();
+    expect(
+      deriveCompactUpcomingShortageWarning(
+        makeSnapshot({ dayPhase: 'evening', foodCount: 0, dailyFoodRequired: 3, isWaterUpkeepActive: false }),
+      ),
+    ).toBe('3 food needed by dawn · Tend plot');
+    expect(
+      deriveCompactUpcomingShortageWarning(
+        makeSnapshot({
+          dayPhase: 'night',
+          foodCount: 3,
+          dailyFoodRequired: 3,
+          waterCount: 1,
+          dailyWaterRequired: 3,
+          isWaterUpkeepActive: true,
+        }),
+      ),
+    ).toBe('2 water needed by dawn · Gather water');
+    expect(
+      deriveCompactUpcomingShortageWarning(
+        makeSnapshot({
+          dayPhase: 'evening',
+          foodCount: 1,
+          dailyFoodRequired: 3,
+          waterCount: 0,
+          dailyWaterRequired: 3,
+          isWaterUpkeepActive: true,
+        }),
+      ),
+    ).toBe('2 food & 3 water needed by dawn · Tend plot & Gather water');
 
     // Evening pre-dawn warning is announced once when it first appears, not again when amounts change
     const middayLow = makeSnapshot({ day: 5, dayPhase: 'midday', foodCount: 0 });

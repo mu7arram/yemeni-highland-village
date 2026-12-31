@@ -1,5 +1,15 @@
 # Development log
 
+## 2026-12-30 — Village Management HUD & appearance themes (issue #68, in review)
+
+- Implemented the approved **Direction C — Village Management HUD** with all six refinements on `feat/issue-68-village-hud-themes` (branched from `b5da9ff`, PR #67 Village View):
+  - Replaced the permanent bottom navigation dock with perimeter-anchored zones: top-left single interactive `Day N · Phase` button + illustrated supplies (`waterVessel`, `stoneBlocks`, `grainSheaf`), left-edge `Goals` (with progress badge + collapsible onboarding objective chip during active guided chapters) and `Villagers` (idle badge), top-right `Menu`, right-edge grouped view (`Sound`, `Village View`, `Fullscreen`) and zoom rails, bottom-right warm clay `Build` button (highland tower house SVG), and bottom-center contextual trays (empty when idle).
+  - Extracted focused modules: `src/ui/themePreferences.ts`, `src/ui/useThemePreference.ts`, `src/ui/AppearanceSection.tsx` (`System` default, `Light`, `Dark`, independent of village saves and the day cycle), and `src/ui/VillagerActionTray.tsx` (compact desktop horizontal layout, explicit visible `Stop working` on both desktop and mobile, `Next idle`, and `>= 44×44` targets).
+  - Extended `src/ui/HudIcon.tsx` with original inline Yemeni highland SVGs (zero emoji) and converted `src/App.css` to semantic Light & Dark custom properties with zero continuous `backdrop-filter: blur()`.
+  - Updated `docs/PLAYER_GUIDE.md`, `docs/DESIGN_SYSTEM.md`, `docs/UI_UX_GUIDELINES.md`, and `docs/PROJECT_STATUS.md`.
+- **Verification:** `npm run typecheck`, `npm run lint`, `npm test` (`35` files, `215` tests including `themePreferences.test.ts`, `panelFocus.test.ts`, `hudToast.test.ts`, compact dawn warning tests in `dayCycleUi.test.ts`, and updated `hudLayout.test.ts`), `npm run build` (`39.22 kB` CSS / `7.38 kB` gzip; `1,889.53 kB` JS / `495.86 kB` gzip), `git diff --check`, and headless Chrome CDP QA across all required viewports (`1440×900`, `1280×714`, `393×695`, `360×740`, `320×667`, `320×568`, `740×320`) in both Light and Dark (`0` console/page/network errors, `0` overflow, `44×44` minimum touch targets, `20/20` panel keyboard-focus and `Escape` restoration passes across `1440×900`, `393×695`, `320×568`, and `740×320`). Density refinement cut mobile villager tray height from `159px` to `103px` (`-56px`), desktop tray from `78px` to `53px` (`-25px`), and mobile dawn warning from `68px` to `45px` (`-23px`), raising visible map area with simultaneous objective + warning from `48.13%` to `65.59%` (`+17.46 pp`) on mobile portrait and `46.00%` to `57.72%` (`+11.72 pp`) in landscape. **Limitations:** `200%` text scaling used simulated CSS root scaling (native Firefox text-only zoom and physical iPhone 14 Pro / Galaxy S9 checks remain).
+- **Status:** Uncommitted changes on `feat/issue-68-village-hud-themes`, stopped for owner review.
+
 ## 2026-12-07 — Cycle 0 started
 
 - Connected the local workspace to the private GitHub repository and synchronized `main`.
