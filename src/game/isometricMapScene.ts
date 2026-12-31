@@ -131,6 +131,15 @@ import {
   getCameraPadding,
   getMinZoomForViewport,
 } from './surroundings';
+import {
+  TREE_STRIP_POINT_COUNT,
+  computeRopeCenterForAnchor,
+  isAnimatedTreeAssetKey,
+} from './environmentalMotion';
+import {
+  EnvironmentalMotionController,
+  type EnvironmentalMotionMetrics,
+} from './environmentalMotionController';
 
 export const DAY_PHASE_LIGHTING: Record<
   DayPhase,
@@ -227,7 +236,7 @@ function getVillagerPalette(villagerId: string): VillagerVisualPalette {
 }
 
 interface TreeVisual {
-  readonly sprite: Phaser.GameObjects.Image;
+  readonly sprite: { readonly alpha: number; setAlpha(value: number): unknown };
   readonly assetKey: VillageAssetKey;
   readonly displayWidth: number;
   readonly anchorWorld: WorldPoint;
@@ -261,8 +270,9 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly placedBuildingGraphics = new Map<string, Phaser.GameObjects.Graphics>();
   private readonly placedBuildingSprites = new Map<string, Phaser.GameObjects.Image>();
   private readonly renderedBuildingKeys = new Map<string, string>();
-  private readonly propSprites: Phaser.GameObjects.Image[] = [];
+  private readonly propSprites: Array<Phaser.GameObjects.Image | Phaser.GameObjects.Rope> = [];
   private readonly treeVisuals: TreeVisual[] = [];
+  private environmentalMotion: EnvironmentalMotionController | null = null;
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
   private foodPlotSprite: Phaser.GameObjects.Image | null = null;
   private waitingWaterLabel: Phaser.GameObjects.Text | null = null;
@@ -326,6 +336,8 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedBuildingKeys.clear();
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
+    this.environmentalMotion?.destroy();
+    this.environmentalMotion = new EnvironmentalMotionController(this);
     this.foodPlotGraphics = null;
     this.foodPlotSprite = null;
     this.waitingWaterLabel = null;
@@ -396,6 +408,7 @@ export class IsometricMapScene extends Phaser.Scene {
       }
     }
     this.updateTreeFade(delta);
+    this.environmentalMotion?.update(delta, this.cameras?.main?.worldView);
   }
 
   panDirection(direction: PanDirection): void {
@@ -1101,6 +1114,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.syncWaitingWaterIndicator();
     this.renderedDayPhase = null;
     this.syncDaylightVisual();
+    this.environmentalMotion?.clearActiveLeaves();
 
     this.redrawOverlay();
     this.emitSnapshot();
@@ -1141,6 +1155,8 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
+    this.environmentalMotion?.destroy();
+    this.environmentalMotion = null;
     this.foodPlotGraphics = null;
     if (this.foodPlotSprite) {
       this.foodPlotSprite.destroy();
@@ -1167,6 +1183,73 @@ export class IsometricMapScene extends Phaser.Scene {
 
   private hasLoadedTexture(key: VillageAssetKey): boolean {
     return typeof this.textures?.exists === 'function' && this.textures.exists(key);
+  }
+
+  private canUseWebGLRope(): boolean {
+    const rendererType = this.sys?.game?.renderer?.type;
+    return (
+      typeof rendererType === 'number' &&
+      rendererType === Phaser.WEBGL &&
+      typeof this.add?.rope === 'function'
+    );
+  }
+
+  /**
+   * Adds a tree picture using a WebGL vertical Rope strip for gentle canopy
+   * movement when available, or falls back to a standard Image.
+   */
+  private addTreePicture(
+    spec: VillageAssetSpec,
+    anchor: WorldPoint,
+    depth: number,
+    name: string,
+    displayWidth = spec.displayWidth,
+  ): Phaser.GameObjects.Image | Phaser.GameObjects.Rope | null {
+    if (!isAnimatedTreeAssetKey(spec.key)) {
+      return this.addPicture(spec, anchor, depth, name, displayWidth);
+    }
+
+    if (this.canUseWebGLRope() && this.hasLoadedTexture(spec.key)) {
+      const displayHeight = (displayWidth * spec.displayHeight) / spec.displayWidth;
+      const center = computeRopeCenterForAnchor(
+        anchor,
+        displayWidth,
+        displayHeight,
+        spec.originX,
+        spec.originY,
+      );
+      const initialPoints = Array.from({ length: TREE_STRIP_POINT_COUNT }, (_, i) => ({
+        x: 0,
+        y: (i / (TREE_STRIP_POINT_COUNT - 1) - 0.5) * spec.pixelHeight,
+      }));
+      const rope = this.add.rope(
+        center.x,
+        center.y,
+        spec.key,
+        undefined,
+        initialPoints,
+        false,
+      );
+      rope.setName(name);
+      rope.setDepth(depth);
+      const frameWidth = rope.frame?.width ?? spec.pixelWidth;
+      const frameHeight = rope.frame?.height ?? spec.pixelHeight;
+      rope.setScale(displayWidth / frameWidth, displayHeight / frameHeight);
+      this.propSprites.push(rope);
+      this.environmentalMotion?.registerTree(spec.key, spec, anchor, displayWidth, rope);
+      return rope;
+    }
+
+    const fallbackSprite = this.addPicture(spec, anchor, depth, name, displayWidth);
+    if (fallbackSprite) {
+      this.environmentalMotion?.registerTree(spec.key, spec, anchor, displayWidth, null);
+    }
+    return fallbackSprite;
+  }
+
+  /** Exposes read-only environmental motion diagnostics for testing and profiling. */
+  getEnvironmentalMotionMetrics(): EnvironmentalMotionMetrics | null {
+    return this.environmentalMotion?.getMetrics() ?? null;
   }
 
   /** Adds a picture at its ground anchor, or returns null so the caller can draw its fallback. */
@@ -2080,13 +2163,14 @@ export class IsometricMapScene extends Phaser.Scene {
 
     for (const item of SURROUNDING_ITEMS) {
       const anchor = gridToWorld(item);
-      this.addPicture(
-        VILLAGE_ASSET_BY_KEY[item.assetKey],
-        anchor,
-        getDepthKey(anchor, 1),
-        `surrounding-${item.assetKey}`,
-        item.displayWidth,
-      );
+      const spec = VILLAGE_ASSET_BY_KEY[item.assetKey];
+      const depth = getDepthKey(anchor, 1);
+      const name = `surrounding-${item.assetKey}`;
+      if (isAnimatedTreeAssetKey(spec.key)) {
+        this.addTreePicture(spec, anchor, depth, name, item.displayWidth);
+      } else {
+        this.addPicture(spec, anchor, depth, name, item.displayWidth);
+      }
     }
   }
 
@@ -2244,15 +2328,25 @@ export class IsometricMapScene extends Phaser.Scene {
       const depth = getDepthKey(anchorWorld, 1);
 
       const picture = getPropPicture(prop);
+      const propSpec = picture ? VILLAGE_ASSET_BY_KEY[picture.assetKey] : null;
       const sprite =
         picture &&
-        this.addPicture(
-          VILLAGE_ASSET_BY_KEY[picture.assetKey],
-          anchorWorld,
-          depth,
-          `prop-sprite-${prop.id}`,
-          picture.displayWidth,
-        );
+        propSpec &&
+        (isAnimatedTreeAssetKey(propSpec.key)
+          ? this.addTreePicture(
+              propSpec,
+              anchorWorld,
+              depth,
+              `prop-sprite-${prop.id}`,
+              picture.displayWidth,
+            )
+          : this.addPicture(
+              propSpec,
+              anchorWorld,
+              depth,
+              `prop-sprite-${prop.id}`,
+              picture.displayWidth,
+            ));
       if (sprite) {
         if (prop.kind === 'terrace-tree') {
           this.treeVisuals.push({ sprite, ...picture, anchorWorld });

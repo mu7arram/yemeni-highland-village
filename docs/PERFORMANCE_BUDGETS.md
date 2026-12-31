@@ -2,6 +2,37 @@
 
 This document tracks reproducible performance baselines, build artifact sizes, and proposed targets. **Build artifact sizes**, **measured runtime results**, and **proposed targets** are kept separate.
 
+## Issue #70 — Environmental motion desktop comparison (in review, NOT physical mobile)
+
+- **Baseline commit (`BEFORE`):** `ca1d45a` (merged `main`, PR #69)
+- **Feature branch (`AFTER`):** `feat/issue-70-environmental-motion` (uncommitted working tree, pending owner review)
+- **Preview setup:** `npx vite preview --host 127.0.0.1 --port 4180 --strictPort` (isolated context `issue-70-qa`, Chrome DevTools MCP)
+- **Viewport / display:** Desktop `1440×900` (`deviceScaleFactor: 1`, `120 Hz` display refresh), WebGL1 renderer, `20 s` `requestAnimationFrame` samples (~`2,401` frames per scenario)
+
+### Build artifact comparison (`BEFORE` vs `AFTER`)
+
+| Artifact | `BEFORE` (`ca1d45a`) | `AFTER` (Issue #70) | Delta |
+| --- | ---: | ---: | ---: |
+| `dist/index.html` | `0.94 kB` (`0.55 kB` gzip) | `0.94 kB` (`0.55 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.css` | `39.22 kB` (`7.38 kB` gzip) | `39.22 kB` (`7.38 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.js` | `1,889.54 kB` (`495.86 kB` gzip) | `1,902.29 kB` (`500.18 kB` gzip) | `+12.75 kB` raw (`+4.32 kB` gzip) |
+| New runtime HTTP asset requests | `0` | `0` (`40` total requests matched) | `0` |
+
+*(Vite continues to emit the pre-existing `> 500 kB` chunk warning from the monolithic Phaser bundle.)*
+
+### Desktop frame-interval comparison (`1440×900`, `20 s` rAF samples)
+
+| Scenario | `BEFORE` median / p95 / max | `BEFORE` `> 33.3 ms` | `AFTER` median / p95 / max | `AFTER` `> 33.3 ms` |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh village (`3` idle villagers) | `8.3 / 10.0 / 10.4 ms` | `0` | `8.3 / 9.8 / 10.4 ms` | `0` |
+| Active village (`3` working: water, stone, food) | `8.3 / 10.0 / 10.4 ms` | `0` | `8.3 / 10.2 / 10.4 ms` | `0` |
+| Camera pan & zoom sequence | `8.3 / 10.0 / 85.0 ms` | `1` | `8.3 / 10.0 / 10.4 ms` | `0` |
+| Village View (`3` idle villagers) | `8.3 / 9.3 / 9.4 ms` | `0` | `8.3 / 10.2 / 10.4 ms` | `0` |
+| Reduced motion (`prefers-reduced-motion: reduce`) | `8.3 / 10.0 / 10.4 ms` | `0` | `8.3 / 10.2 / 10.4 ms` | `0` |
+
+- **Decorative object counts:** Fixed pool of `6` reusable olive-leaf sprites (`1` procedural `32×16` `CanvasTexture`); existing tree sprites converted in place to WebGL vertical `Rope` strips (`16` vertical segments / `17` vertex pairs each), culled off-screen when outside camera bounds + `140 px` margin. Repeated `loadSave()` and `create()`/`shutdown()`/`destroy()` cycles verified bounded counts with zero listener leaks in unit tests.
+- **Limitations:** Physical Galaxy S9 (and physical iPhone 14 Pro) frame timing for Issue #70 was **not measured** in this desktop session; desktop viewport emulation does not represent mobile GPU/CPU performance. The `9`-villager live browser scenario was not re-injected into IndexedDB during this desktop pass.
+
 ## Mobile performance baseline (Issue #59 — LAN baseline)
 
 - **Build commit:** `2698f01` (`2698f01efabb021a6bba2a36548b1473f9544e15`, merged `main`)
