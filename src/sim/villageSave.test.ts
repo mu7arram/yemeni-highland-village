@@ -683,7 +683,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
   it('migrates version 1 saves preserving resources, buildings, construction, and villager tasks while initializing food to 0', () => {
     const map = createSampleMap();
     const options = {
-      ticksPerCell: 3,
+      ticksPerCell: 35,
       workTicksRequired: 40,
       stoneWorkTicksRequired: 4,
       constructionWorkTicksRequired: 120,
@@ -699,7 +699,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       'villager-2',
       'placeholder-building-1',
     ).state;
-    for (let i = 0; i < 200; i += 1) {
+    for (let i = 0; i < 600; i += 1) {
       state = advanceVillageTicks(state, 1);
       if (
         state.completedBuildings === 1 &&
@@ -716,7 +716,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       'placeholder-building-2',
     ).state;
     state = assignGatherStoneTask(map, state, 'villager-3').state;
-    for (let i = 0; i < 60; i += 1) {
+    for (let i = 0; i < 300; i += 1) {
       state = advanceVillageTicks(state, 1);
       if (state.villagers.find((v) => v.id === 'villager-1')?.activity === 'constructing') {
         break;
@@ -864,7 +864,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     const map = createSampleMap();
     const v1Map = withoutMapProp(map, FOOD_PLOT_PROP_ID);
     const options = {
-      ticksPerCell: 2,
+      ticksPerCell: 35,
       workTicksRequired: 4,
       stoneWorkTicksRequired: 4,
       foodWorkTicksRequired: 10,
@@ -1015,7 +1015,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     ).toContain('occupied-prop');
 
     // Finish active tasks, switch villager-3 to tend the relocated plot mid-way, save, reload, and harvest +2 food
-    let progressed = advanceVillageTicks(v2Reloaded.state, 100);
+    let progressed = advanceVillageTicks(v2Reloaded.state, 600);
     expect(getVillagerById(progressed, 'villager-3')?.activity).toBe('gathering-stone');
     expect(progressed.completedBuildings).toBe(2);
 
@@ -1023,7 +1023,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(assignedFood.ok).toBe(true);
     if (!assignedFood.ok) return;
     progressed = assignedFood.state;
-    for (let i = 0; i < 120; i += 1) {
+    for (let i = 0; i < 800; i += 1) {
       progressed = advanceVillageTicks(progressed, 1);
       const v3 = getVillagerById(progressed, 'villager-3')!;
       if (
@@ -1416,7 +1416,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     const map = createSampleMap();
     const options = {
       ticksPerDay: 20,
-      ticksPerCell: 2,
+      ticksPerCell: 35,
       foodWorkTicksRequired: 6,
       initialFood: 5,
     };
@@ -3263,6 +3263,158 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (newV1.activeTask?.kind === 'gather-water' && oldV1.activeTask?.kind === 'gather-water') {
       expect(newV1.activeTask.workTicksElapsed).toBe(oldV1.activeTask.workTicksElapsed);
       expect(newV1.activeTask.workTicksRequired).toBe(oldV1.activeTask.workTicksRequired);
+    }
+  });
+
+  it('migrates v7 saves from legacy 35 ticks/cell even when options specify a custom target pace', () => {
+    const map = createSampleMap();
+    const legacySim = advanceVillageTicks(
+      createVillageSimulation(map, { ticksPerCell: 35 }),
+      34,
+      map,
+    );
+    expect(legacySim.villagers.every((v) => v.villager.segmentTick === 34)).toBe(true);
+
+    const v7Payload = {
+      ...serializeVillageSimulation(map, legacySim, '2027-01-01T10:30:00.000Z'),
+      schemaVersion: 7 as const,
+    };
+
+    const idleCases: Array<{
+      readonly label: string;
+      readonly options: { readonly ticksPerCell?: number };
+      readonly expectedSegmentTick: number;
+      readonly expectedTicksPerCell: number;
+    }> = [
+      {
+        label: 'omitted target defaults to 47',
+        options: {},
+        expectedSegmentTick: 46,
+        expectedTicksPerCell: 47,
+      },
+      {
+        label: 'explicit 47 target',
+        options: { ticksPerCell: 47 },
+        expectedSegmentTick: 46,
+        expectedTicksPerCell: 47,
+      },
+      {
+        label: 'explicit custom 2 target',
+        options: { ticksPerCell: 2 },
+        expectedSegmentTick: 1,
+        expectedTicksPerCell: 2,
+      },
+      {
+        label: 'explicit 35 target preserves tick',
+        options: { ticksPerCell: 35 },
+        expectedSegmentTick: 34,
+        expectedTicksPerCell: 35,
+      },
+    ];
+
+    for (const testCase of idleCases) {
+      const hydrated = validateAndHydrateVillageSave(map, v7Payload, testCase.options);
+      expect(hydrated.ok, `${testCase.label}: ${hydrated.ok ? '' : hydrated.message}`).toBe(
+        true,
+      );
+      if (!hydrated.ok) continue;
+
+      expect(hydrated.migratedFromVersion, testCase.label).toBe(7);
+      expect(hydrated.save.schemaVersion, testCase.label).toBe(8);
+      for (const v of hydrated.state.villagers) {
+        expect(v.villager.ticksPerCell, testCase.label).toBe(testCase.expectedTicksPerCell);
+        expect(v.villager.segmentTick, testCase.label).toBe(testCase.expectedSegmentTick);
+      }
+
+      // v8 save/reload at the same target pace must not rescale or drift
+      const reloaded = validateAndHydrateVillageSave(
+        map,
+        JSON.parse(JSON.stringify(hydrated.save)) as unknown,
+        testCase.options,
+      );
+      expect(reloaded.ok, testCase.label).toBe(true);
+      if (!reloaded.ok) continue;
+      expect(reloaded.migratedFromVersion, testCase.label).toBeNull();
+      expect(reloaded.state, testCase.label).toEqual(hydrated.state);
+    }
+
+    // Reject v7 segmentTick === 35 even when explicit target is 47
+    const invalidV7At35 = {
+      ...v7Payload,
+      villagers: v7Payload.villagers.map((v, i) => (i === 0 ? { ...v, segmentTick: 35 } : v)),
+    };
+    const rejected = validateAndHydrateVillageSave(map, invalidV7At35, { ticksPerCell: 47 });
+    expect(rejected.ok).toBe(false);
+    if (!rejected.ok) {
+      expect(rejected.code).toBe('invalid-villagers');
+    }
+
+    // Custom-target task travel and return routes from a genuine 35-tick v7 simulation
+    let taskSim = advanceVillageTicks(
+      createVillageSimulation(map, {
+        ticksPerCell: 35,
+        initialWater: 4,
+        initialStone: 5,
+        initialFood: 3,
+      }),
+      34,
+      map,
+    );
+    taskSim = assignGatherStoneTask(map, taskSim, 'villager-2').state;
+    taskSim = assignTendPlotTask(map, taskSim, 'villager-3').state;
+    taskSim = advanceVillageTicks(taskSim, 35 * 2 + 34, map);
+    taskSim = stopVillagerTask(taskSim, 'villager-3', map).state;
+    taskSim = advanceVillageTicks(taskSim, 34, map);
+
+    const v2Old = getVillagerById(taskSim, 'villager-2')!;
+    const v3Old = getVillagerById(taskSim, 'villager-3')!;
+    expect(v2Old.activity).toBe('moving-to-stone');
+    expect(v2Old.activeTask?.segmentTick).toBeGreaterThan(0);
+    expect(v3Old.activity).toBe('returning-to-route');
+    expect(v3Old.returnState?.segmentTick).toBeGreaterThan(0);
+
+    const v7TaskPayload = {
+      ...serializeVillageSimulation(map, taskSim, '2027-01-01T10:35:00.000Z'),
+      schemaVersion: 7 as const,
+    };
+
+    for (const targetTicksPerCell of [47, 2, 35] as const) {
+      const migratedTask = validateAndHydrateVillageSave(map, v7TaskPayload, {
+        ticksPerCell: targetTicksPerCell,
+      });
+      expect(
+        migratedTask.ok,
+        `target=${targetTicksPerCell}: ${migratedTask.ok ? '' : migratedTask.message}`,
+      ).toBe(true);
+      if (!migratedTask.ok) continue;
+
+      const v2New = getVillagerById(migratedTask.state, 'villager-2')!;
+      const v3New = getVillagerById(migratedTask.state, 'villager-3')!;
+      const expectedTick = (oldTick: number): number =>
+        Math.min(
+          targetTicksPerCell - 1,
+          Math.max(0, Math.round((oldTick * targetTicksPerCell) / 35)),
+        );
+
+      expect(v2New.villager.ticksPerCell).toBe(targetTicksPerCell);
+      expect(v2New.villager.segmentTick).toBe(expectedTick(v2Old.villager.segmentTick));
+      expect(v2New.activeTask?.segmentTick).toBe(expectedTick(v2Old.activeTask!.segmentTick));
+      expect(v3New.villager.ticksPerCell).toBe(targetTicksPerCell);
+      expect(v3New.villager.segmentTick).toBe(expectedTick(v3Old.villager.segmentTick));
+      expect(v3New.returnState?.segmentTick).toBe(
+        expectedTick(v3Old.returnState!.segmentTick),
+      );
+
+      // v8 reload at the same target pace does not rescale or drift
+      const reloadedTask = validateAndHydrateVillageSave(
+        map,
+        JSON.parse(JSON.stringify(migratedTask.save)) as unknown,
+        { ticksPerCell: targetTicksPerCell },
+      );
+      expect(reloadedTask.ok).toBe(true);
+      if (!reloadedTask.ok) continue;
+      expect(reloadedTask.migratedFromVersion).toBeNull();
+      expect(reloadedTask.state).toEqual(migratedTask.state);
     }
   });
 });

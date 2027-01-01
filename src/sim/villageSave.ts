@@ -1911,7 +1911,7 @@ export function validateAndHydrateVillageSave(
     const idleRoute = baselineEntry.villager.route;
     const ticksPerCell = baselineEntry.villager.ticksPerCell;
     const sourceTicksPerCell =
-      sourceVersion < VILLAGE_SAVE_SCHEMA_VERSION && options.ticksPerCell === undefined
+      sourceVersion < VILLAGE_SAVE_SCHEMA_VERSION
         ? LEGACY_DEFAULT_TICKS_PER_CELL
         : ticksPerCell;
 
