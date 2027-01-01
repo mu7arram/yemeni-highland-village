@@ -113,7 +113,7 @@ Record important decisions here. Statuses distinguish approved choices from ques
 
 ## D-015 — Villager 1 walk atlas, 47 ticks/cell pace, and save schema v8 migration
 
-- **Status:** In local review (`feat/issue-74-villager-walking`, [issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74))
+- **Status:** Approved and released ([issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74), [PR #75](https://github.com/mu7arram/yemeni-highland-village/pull/75), `7c44a0c`)
 - **Date:** 2027-01-01
 - **Decision:** Integrate Villager 1's accepted Revision 3 Variant B 128 px walk atlas (`public/assets/village/villager-1-walk-atlas.webp` + minimal Phaser JSON metadata) strictly for `villager-1` (`villager-2`..`villager-9` remain static), set `DEFAULT_TICKS_PER_CELL = 47` (`940 ms`/cell at `20 ms`/tick) for all walkers and arriving families, and raise the save schema from `v7` to **v8** with an explicit one-time migration rescaling legacy `35`-tick `segmentTick` values (`Math.round(old * 47 / 35)`) while keeping work counters, inventories, day ticks, and chapters unchanged.
 - **Reason:** Owner preferred `47` ticks/cell and `128 px` atlas resolution on both iPhone 14 Pro and Galaxy S9 during Issue #73 preview testing; explicit v8 migration prevents existing v1–v7 saves from jumping backward inside their current tile.
@@ -123,3 +123,17 @@ Record important decisions here. Statuses distinguish approved choices from ques
 
 - Future production-art automation or provider workflow (revisit when production volume needs and provider terms warrant it).
 - Music source, rights, and cultural fit (left out until separately decided).
+
+### Pre-rendered character animation
+
+**Future recommendation pending evaluation and owner approval.** Hybrid 2D remains the current production technique. Ideally evaluate this option before substantial investment in additional character or animal animation sets. The study needs separate approval. This record authorizes no 3D implementation, engine migration, artwork replacement or change to the current cycle.
+
+**Proposed workflow.** Create original stylized Yemeni characters and animals in Blender with hand-painted textures. Use skeletal rigs, animation blending and inverse kinematics for natural movement and planted feet. Render multiple isometric directions through an orthographic camera and export optimized transparent sprite atlases for Phaser. Retain editable models, rigs and textures for reuse and possible future real-time 3D or 2.5D rendering.
+
+**Isolated comparison.** Limit the proposed study to one villager. Compare the Blender renders with the shipped Villager 1 atlas from D-015 on identical routes at 47 ticks per cell, matching camera, display size and zoom. Include walking, turns, stops and work arrivals. Keep the experiment outside production.
+
+- Review anatomy, foot contact, directional transitions and consistency of clothing, lighting and accessories. Preserve Yemeni cultural identity and the village’s hand-painted style.
+- Compare authoring and revision time, reuse of rigs and motion, and the effort to extend each technique to additional characters and animals.
+- Compare download size, decoded texture memory and frame times on the iPhone 14 Pro and Galaxy S9 at normal and maximum zoom.
+
+Present the trade-offs for owner review before any adoption decision.

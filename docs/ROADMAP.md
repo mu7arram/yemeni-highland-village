@@ -35,7 +35,7 @@ Build a compact isometric highland scene with a small villager group, core resou
 - Redesigned the HUD with persistent Light/Dark themes ([issue #68](https://github.com/mu7arram/yemeni-highland-village/issues/68), [PR #69](https://github.com/mu7arram/yemeni-highland-village/pull/69), `ca1d45a`).
 - Added gentle tree canopy movement with drifting olive leaves ([issue #70](https://github.com/mu7arram/yemeni-highland-village/issues/70), [PR #71](https://github.com/mu7arram/yemeni-highland-village/pull/71), `a56230a`).
 - Completed Villager 1 walk-cycle art study ([issue #72](https://github.com/mu7arram/yemeni-highland-village/issues/72)) and local walking/pace evaluation preview ([issue #73](https://github.com/mu7arram/yemeni-highland-village/issues/73)).
-- Pending in local review on branch `feat/issue-74-villager-walking` ([issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74)): Villager 1 128 px walking animation, smoother corner and arrival turns, `47` ticks/cell default travel pace, and save schema v8 migration (not merged or released yet).
+- Released Villager 1’s hybrid 2D walk and turns using a 128 px atlas, with a default pace of 47 ticks per cell for all villagers and save format v8 ([issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74), [PR #75](https://github.com/mu7arram/yemeni-highland-village/pull/75), `7c44a0c`).
 
 ## Ideas for later review
 
@@ -43,7 +43,8 @@ Each idea below needs separate scope approval.
 
 - **Clearer, calmer menus.** Try calmer panel colors and modest transparency where text stays readable over the map. Use familiar icons for common actions and keep labels where meaning is unclear. Consider a dark theme as a separate design choice.
 - **A village built into the mountains.** Sketch a slope where houses step up the hillside and fields follow the contours in stone-walled terraces. Start with an isometric concept showing how paths and field edges read. Review changes to walkable elevation separately because they can affect routing, placement and saves.
-- **More movement in the village.** Try a short walk or work animation for a villager, then review small details such as arm, leg, head and cloth movement. Consider animal art and motion, swaying grass, moving leaves and flowing water as later studies. Explore 3D separately if it offers a clear benefit for the look or animation of the game.
+- **More movement in the village.** Continue with hybrid 2D for current animation work. Consider work poses, animal motion, swaying grass and flowing water as later studies.
+- **Future recommendation pending evaluation and owner approval.** Ideally before substantial investment in new character or animal animation sets, compare one villager pre-rendered in Blender with the shipped hybrid 2D Villager 1 in an isolated study. Review [the proposed comparison](DECISIONS.md#pre-rendered-character-animation) for artistic fit, motion quality, production effort and mobile performance. This is an unscheduled idea with no milestone or dependency on the current cycle.
 
 ## Mobile packaging — Later
 
