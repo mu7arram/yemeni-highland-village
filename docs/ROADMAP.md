@@ -19,12 +19,23 @@ Build a compact isometric highland scene with a small villager group, core resou
 - Show the village full screen with keyboard-accessible panels ([issue #51](https://github.com/mu7arram/yemeni-highland-village/issues/51), [PR #52](https://github.com/mu7arram/yemeni-highland-village/pull/52), `3ed0e14`).
 - Bring the village to life with a peaceful soundscape ([issue #53](https://github.com/mu7arram/yemeni-highland-village/issues/53), [PR #54](https://github.com/mu7arram/yemeni-highland-village/pull/54), `3749630`).
 
-## Browser polish and release — In progress
+## Browser polish and release
 
 [Browser Polish and Release](https://github.com/mu7arram/yemeni-highland-village/milestone/3) covers responsive controls, accessibility, performance, and browser release readiness.
 
 - Completed the [first browser playthrough on real phones](BROWSER_PHONE_PLAYTHROUGH.md) ([issue #55](https://github.com/mu7arram/yemeni-highland-village/issues/55)) on iPhone 14 Pro and Galaxy S9.
 - Improved the portrait resource layout, addressed HUD overlap in short landscape viewports, and made it easier to assign jobs to several villagers ([issue #56](https://github.com/mu7arram/yemeni-highland-village/issues/56), [PR #57](https://github.com/mu7arram/yemeni-highland-village/pull/57), `f5bc084`).
+- Recorded the LAN mobile performance baseline ([issue #59](https://github.com/mu7arram/yemeni-highland-village/issues/59), [PR #60](https://github.com/mu7arram/yemeni-highland-village/pull/60), `3efc7d7`) and fixed enlarged-text HUD overflow ([issue #62](https://github.com/mu7arram/yemeni-highland-village/issues/62), [PR #63](https://github.com/mu7arram/yemeni-highland-village/pull/63), `598971d`).
+
+## Village Atmosphere — In progress
+
+[Village Atmosphere](https://github.com/mu7arram/yemeni-highland-village/milestone/5) covers visual calm, environmental motion, and Villager 1 walking.
+
+- Added immersive Village View ([issue #66](https://github.com/mu7arram/yemeni-highland-village/issues/66), [PR #67](https://github.com/mu7arram/yemeni-highland-village/pull/67), `b5da9ff`).
+- Redesigned the HUD with persistent Light/Dark themes ([issue #68](https://github.com/mu7arram/yemeni-highland-village/issues/68), [PR #69](https://github.com/mu7arram/yemeni-highland-village/pull/69), `ca1d45a`).
+- Added gentle tree canopy movement with drifting olive leaves ([issue #70](https://github.com/mu7arram/yemeni-highland-village/issues/70), [PR #71](https://github.com/mu7arram/yemeni-highland-village/pull/71), `a56230a`).
+- Completed Villager 1 walk-cycle art study ([issue #72](https://github.com/mu7arram/yemeni-highland-village/issues/72)) and local walking/pace evaluation preview ([issue #73](https://github.com/mu7arram/yemeni-highland-village/issues/73)).
+- Pending in local review on branch `feat/issue-74-villager-walking` ([issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74)): Villager 1 128 px walking animation, smoother corner and arrival turns, `47` ticks/cell default travel pace, and save schema v8 migration (not merged or released yet).
 
 ## Ideas for later review
 

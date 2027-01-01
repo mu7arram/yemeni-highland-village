@@ -32,13 +32,20 @@ class MockImage {
   displayHeight = 0;
   depth = 0;
   alpha = 1;
-  frame: number | undefined;
+  frame: number | { name: string } | undefined;
+  frameName = '__BASE';
   flipX = false;
   destroyed = false;
   texture: { key: string };
 
-  constructor(x: number, y: number, key: string, frame?: number) {
-    this.frame = frame;
+  constructor(x: number, y: number, key: string, frame?: number | string) {
+    if (typeof frame === 'string') {
+      this.frame = { name: frame };
+      this.frameName = frame;
+    } else {
+      this.frame = frame;
+      this.frameName = frame === undefined ? '__BASE' : String(frame);
+    }
     this.x = x;
     this.y = y;
     this.texture = { key };
@@ -90,8 +97,15 @@ class MockImage {
     return this;
   }
 
-  setTexture(key: string): this {
+  setTexture(key: string, frame?: string | number): this {
     this.texture = { key };
+    if (typeof frame === 'string') {
+      this.frame = { name: frame };
+      this.frameName = frame;
+    } else {
+      this.frame = frame;
+      this.frameName = frame === undefined ? '__BASE' : String(frame);
+    }
     return this;
   }
 
@@ -325,7 +339,13 @@ vi.mock('phaser', () => {
     readonly createdImages: MockImage[] = [];
     readonly createdRopes: MockRope[] = [];
     readonly loadedImages: Array<{ readonly key: string; readonly url: string }> = [];
+    readonly loadedAtlases: Array<{
+      readonly key: string;
+      readonly textureUrl: string;
+      readonly atlasUrl: string;
+    }> = [];
     readonly loadedTextureKeys = new Set<string>();
+    readonly loadedAtlasFrames = new Map<string, Set<string>>();
     useWebGLRopeMock = false;
     readonly sys = {
       game: {
@@ -341,9 +361,16 @@ vi.mock('phaser', () => {
       spritesheet: (key: string, url: string) => {
         this.loadedImages.push({ key, url });
       },
+      atlas: (key: string, textureUrl: string, atlasUrl: string) => {
+        this.loadedAtlases.push({ key, textureUrl, atlasUrl });
+      },
     };
     readonly textures = {
       exists: (key: string) => this.loadedTextureKeys.has(key),
+      get: (key: string) => ({
+        has: (frameName: string) =>
+          this.loadedAtlasFrames.get(key)?.has(frameName) ?? false,
+      }),
       createCanvas: (key: string) => {
         this.loadedTextureKeys.add(key);
         const noop = () => {};
@@ -1249,7 +1276,7 @@ describe('IsometricMapScene local save export and load integration', () => {
     const loadResult = targetScene.loadSave(JSON.parse(JSON.stringify(saved)));
     expect(loadResult.ok).toBe(true);
     expect(loadResult.summary).toEqual({
-      schemaVersion: 7,
+      schemaVersion: 8,
       savedAt: '2026-12-13T18:15:00.000Z',
       water: sourceSnap.waterCount,
       stone: sourceSnap.stoneCount,
@@ -2960,6 +2987,251 @@ describe('environmental motion integration', () => {
       );
     } finally {
       mq.restore();
+    }
+  });
+});
+
+describe('IsometricMapScene Villager 1 walk atlas integration', () => {
+  const KNOWN_ATLAS_FRAMES = [
+    'front_idle',
+    'front_antic_0',
+    'front_antic_1',
+    ...Array.from({ length: 8 }, (_, i) => `front_step0_${i}`),
+    ...Array.from({ length: 20 }, (_, i) => `front_walk_${String(i).padStart(2, '0')}`),
+    ...Array.from({ length: 8 }, (_, i) => `turn_se_ne_${i}`),
+    'rear_ne_idle',
+    ...Array.from({ length: 20 }, (_, i) => `rear_ne_walk_${String(i).padStart(2, '0')}`),
+    ...Array.from({ length: 8 }, (_, i) => `turn_ne_nw_${i}`),
+    'rear_nw_idle',
+    ...Array.from({ length: 20 }, (_, i) => `rear_nw_walk_${String(i).padStart(2, '0')}`),
+    ...Array.from({ length: 8 }, (_, i) => `rear_nw_stop_${i}`),
+    ...Array.from({ length: 3 }, (_, i) => `rear_nw_settle_${i}`),
+  ];
+
+  function setupAtlasScene(
+    frames: readonly string[] = KNOWN_ATLAS_FRAMES,
+    options?: ConstructorParameters<typeof IsometricMapScene>[2],
+  ) {
+    let latest: MapSnapshot | null = null;
+    const scene = new IsometricMapScene(
+      createSampleMap(),
+      (s) => {
+        latest = s;
+      },
+      options,
+    );
+    const mockScene = scene as unknown as {
+      loadedTextureKeys: Set<string>;
+      loadedAtlasFrames: Map<string, Set<string>>;
+      loadedAtlases: Array<{ key: string; textureUrl: string; atlasUrl: string }>;
+      createdImages: MockImage[];
+    };
+    mockScene.loadedTextureKeys.add('villager-1');
+    mockScene.loadedTextureKeys.add('villager-2');
+    mockScene.loadedTextureKeys.add('villager-3');
+    mockScene.loadedTextureKeys.add('villager-1-walk-atlas');
+    mockScene.loadedAtlasFrames.set('villager-1-walk-atlas', new Set(frames));
+    scene.preload();
+    scene.create();
+    return {
+      scene,
+      mockScene,
+      getLatest: () => latest!,
+      getSprite: (id: string) =>
+        mockScene.createdImages.find((img) => img.name === `villager-sprite-${id}` && !img.destroyed),
+    };
+  }
+
+  it('loads the walk atlas once and animates only villager-1 while keeping others static', () => {
+    const { scene, mockScene, getSprite } = setupAtlasScene();
+    expect(mockScene.loadedAtlases).toEqual([
+      {
+        key: 'villager-1-walk-atlas',
+        textureUrl: '/assets/village/villager-1-walk-atlas.webp',
+        atlasUrl: '/assets/village/villager-1-walk-atlas.json',
+      },
+    ]);
+
+    const seenFrames = new Set<string>();
+    const seenFlips = new Set<boolean>();
+    for (let i = 0; i < 420; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      const v1 = getSprite('villager-1')!;
+      expect(v1.texture.key).toBe('villager-1-walk-atlas');
+      expect(v1.displayWidth).toBe(54);
+      expect(v1.displayHeight).toBe(54);
+      expect(v1.originX).toBe(0.504);
+      expect(v1.originY).toBe(0.895);
+      seenFrames.add(v1.frameName);
+      seenFlips.add(v1.flipX);
+
+      // Villager 2 & 3 must stay strictly static on their standalone WebP textures
+      expect(getSprite('villager-2')!.texture.key).toBe('villager-2');
+      expect(getSprite('villager-3')!.texture.key).toBe('villager-3');
+    }
+
+    // Idle loop traverses east -> south -> west -> north
+    expect([...seenFrames].some((f) => f.startsWith('front_step0_') || f.startsWith('front_walk_'))).toBe(true);
+    expect([...seenFrames].some((f) => f.startsWith('rear_nw_walk_'))).toBe(true);
+    expect([...seenFrames].some((f) => f.startsWith('rear_ne_walk_'))).toBe(true);
+    expect(seenFlips.has(true)).toBe(true);
+    expect(seenFlips.has(false)).toBe(true);
+
+    // Camera pan and zoom must NOT change villager-1's frame
+    const frameBeforeCam = getSprite('villager-1')!.frameName;
+    scene.panDirection('right');
+    scene.zoomIn();
+    scene.zoomOut();
+    scene.resetView();
+    expect(getSprite('villager-1')!.frameName).toBe(frameBeforeCam);
+  });
+
+  it('animates villager-1 through water->stone and keeps arrived villager-4 and villager-7 static', () => {
+    const { scene, getSprite } = setupAtlasScene();
+    scene.selectVillager('villager-1');
+    expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
+    for (let i = 0; i < 260; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(scene.assignGatherStoneTask('villager-1').ok).toBe(true);
+    const seen = new Set<string>();
+    for (let i = 0; i < 400; i += 1) {
+      scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      seen.add(getSprite('villager-1')!.frameName);
+    }
+    expect([...seen].some((f) => f.startsWith('turn_se_ne_') || f.startsWith('rear_ne_walk_'))).toBe(true);
+
+    // Build a 9-villager save and load it; verify villager-4 & villager-7 stay static on 'villager-1'
+    const map = createSampleMap();
+    const opts = {
+      ticksPerCell: 2,
+      workTicksRequired: 2,
+      stoneWorkTicksRequired: 2,
+      foodWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 2,
+      ticksPerDay: 120,
+      initialStone: 20,
+      initialFood: 50,
+      initialWater: 50,
+    };
+    const fast = setupAtlasScene(KNOWN_ATLAS_FRAMES, opts);
+    fast.scene.assignGatherWaterTask('villager-1');
+    fast.scene.assignGatherStoneTask('villager-2');
+    fast.scene.assignTendPlotTask('villager-3');
+    for (let i = 0; i < 40; i += 1) fast.scene.update(i * 20, 20);
+    for (const origin of [
+      { col: 10, row: 8 },
+      { col: 1, row: 1 },
+      { col: 1, row: 8 },
+    ]) {
+      fast.scene.enterPlacementMode(origin);
+      expect(fast.scene.confirmPlacement().ok).toBe(true);
+      const sites = fast.getLatest().constructionSites;
+      const latestId = sites[sites.length - 1].id;
+      fast.scene.assignConstructBuildingTask('villager-2', latestId);
+      for (let i = 0; i < 80; i += 1) {
+        fast.scene.update(i * 20, 20);
+        if (
+          fast.getLatest().constructionSites.find((s) => s.id === latestId)?.status ===
+          'completed'
+        ) {
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < 500; i += 1) {
+      fast.scene.update(i * 20, 20);
+      if (fast.getLatest().villagers.length === 9) break;
+    }
+    expect(fast.getLatest().villagers).toHaveLength(9);
+    const v4 = fast.getSprite('villager-4');
+    const v7 = fast.getSprite('villager-7');
+    expect(v4?.texture.key).toBe('villager-1');
+    expect(v7?.texture.key).toBe('villager-1');
+    // Load save round-trip resets animator without error
+    const saved = fast.scene.exportSave('2027-01-01T11:00:00.000Z');
+    expect(fast.scene.loadSave(saved).ok).toBe(true);
+    expect(fast.getSprite('villager-4')?.texture.key).toBe('villager-1');
+    expect(fast.getSprite('villager-7')?.texture.key).toBe('villager-1');
+    expect(map.size.cols).toBe(16);
+  });
+
+  it('falls back cleanly to static villager-1 texture with original static flip rules when atlas or frame is missing', () => {
+    // Missing atlas entirely: verify east/north unflipped and south/west flipped
+    const noAtlas = setupAtlasScene([]);
+    noAtlas.mockScene.loadedTextureKeys.delete('villager-1-walk-atlas');
+    const seenByFacing = new Map<string, boolean>();
+    for (let i = 0; i < 420; i += 1) {
+      noAtlas.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      const v1Snap = noAtlas.getLatest().villagers.find((v) => v.id === 'villager-1')!;
+      const v1Sprite = noAtlas.getSprite('villager-1')!;
+      expect(v1Sprite.texture.key).toBe('villager-1');
+      expect(v1Sprite.displayWidth).toBe(54);
+      expect(v1Sprite.displayHeight).toBe(54);
+      expect(v1Sprite.originX).toBe(0.504);
+      expect(v1Sprite.originY).toBe(0.895);
+      const expectedFlip = v1Snap.facing === 'west' || v1Snap.facing === 'south';
+      expect(v1Sprite.flipX, `missing atlas facing=${v1Snap.facing}`).toBe(expectedFlip);
+      seenByFacing.set(v1Snap.facing, v1Sprite.flipX);
+    }
+    expect(seenByFacing.get('east')).toBe(false);
+    expect(seenByFacing.get('north')).toBe(false);
+    expect(seenByFacing.get('south')).toBe(true);
+    expect(seenByFacing.get('west')).toBe(true);
+
+    // Individual missing frame: falls back with static flip rules, then resumes atlas when frame exists
+    const partial = setupAtlasScene(['front_idle']);
+    partial.scene.update(20, 20);
+    const partialSprite = partial.getSprite('villager-1')!;
+    expect(partialSprite.texture.key).toBe('villager-1');
+    expect(partialSprite.flipX).toBe(false);
+    expect(partialSprite.displayWidth).toBe(54);
+    expect(partialSprite.originX).toBe(0.504);
+    expect(partialSprite.originY).toBe(0.895);
+
+    const frameSet = partial.mockScene.loadedAtlasFrames.get('villager-1-walk-atlas')!;
+    for (const f of KNOWN_ATLAS_FRAMES) frameSet.add(f);
+    partial.scene.update(40, 20);
+    expect(partial.getSprite('villager-1')!.texture.key).toBe('villager-1-walk-atlas');
+  });
+
+  it('respects live prefers-reduced-motion toggle while keeping simulation moving', () => {
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        matchMedia: () => ({
+          matches: false,
+          addEventListener: (_t: string, cb: (event: { matches: boolean }) => void) => {
+            listeners.add(cb);
+          },
+          removeEventListener: (_t: string, cb: (event: { matches: boolean }) => void) => {
+            listeners.delete(cb);
+          },
+        }),
+      },
+    });
+    try {
+      const { scene, getSprite, getLatest } = setupAtlasScene();
+      scene.update(20, 20);
+      const startCol = getLatest().villagers.find((v) => v.id === 'villager-1')!.currentCell.col;
+      for (const cb of listeners) cb({ matches: true });
+      for (let i = 0; i < 60; i += 1) {
+        scene.update((i + 2) * 20, 20);
+      }
+      const v1 = getSprite('villager-1')!;
+      expect(v1.frameName.endsWith('_idle')).toBe(true);
+      expect(
+        getLatest().villagers.find((v) => v.id === 'villager-1')!.currentCell.col,
+      ).not.toBe(startCol);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: originalWindow,
+      });
     }
   });
 });

@@ -30,6 +30,8 @@ import {
 } from './construction';
 import { findShortestWalkableRoute } from './pathfinding';
 import {
+  DEFAULT_TICKS_PER_CELL,
+  LEGACY_DEFAULT_TICKS_PER_CELL,
   getCardinalDirectionBetween,
   interpolateSegmentPosition,
 } from './villagerMovement';
@@ -76,7 +78,7 @@ import {
   type VillagerTask,
 } from './waterGathering';
 
-export const VILLAGE_SAVE_SCHEMA_VERSION = 7 as const;
+export const VILLAGE_SAVE_SCHEMA_VERSION = 8 as const;
 
 export const VILLAGE_SAVE_MAP_ID = 'sample-highland-village-16x16' as const;
 
@@ -435,6 +437,28 @@ export interface SavedSecondChapterState {
 }
 
 export interface VillageSaveV7 {
+  readonly schemaVersion: 7;
+  readonly savedAt: string;
+  readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
+  readonly mapSize: MapSize;
+  readonly resources: VillageResources;
+  readonly completedWaterTasks: number;
+  readonly completedStoneTasks: number;
+  readonly completedFoodTasks: number;
+  readonly completedBuildings: number;
+  readonly nextBuildingNumber: number;
+  readonly nextCompletedSequence: number;
+  readonly foodPlot?: SavedFoodPlotPlacement;
+  readonly dayCycle: SavedDayCycleState;
+  readonly firstChapter: SavedFirstChapterState;
+  readonly secondChapter?: SavedSecondChapterState;
+  readonly fieldStates: Readonly<Record<string, FieldWorkState>>;
+  readonly arrivedFamilies: readonly SavedArrivedFamily[];
+  readonly placedBuildings: readonly SavedPlacedBuilding[];
+  readonly villagers: readonly SavedVillagerState[];
+}
+
+export interface VillageSaveV8 {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
   readonly savedAt: string;
   readonly mapId: typeof VILLAGE_SAVE_MAP_ID;
@@ -456,7 +480,7 @@ export interface VillageSaveV7 {
   readonly villagers: readonly SavedVillagerState[];
 }
 
-export type VillageSave = VillageSaveV7;
+export type VillageSave = VillageSaveV8;
 
 export interface VillageSaveSummary {
   readonly schemaVersion: typeof VILLAGE_SAVE_SCHEMA_VERSION;
@@ -489,9 +513,9 @@ export type SaveValidationIssueCode =
 export type VillageSaveParseResult =
   | {
       readonly ok: true;
-      readonly save: VillageSaveV7;
+      readonly save: VillageSaveV8;
       readonly state: VillageSimulationState;
-      readonly migratedFromVersion: 1 | 2 | 3 | 4 | 5 | 6 | null;
+      readonly migratedFromVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | null;
     }
   | {
       readonly ok: false;
@@ -676,12 +700,28 @@ function fail(
   return { ok: false, code, message };
 }
 
+/**
+ * Converts a validated legacy segment tick from its original pace into the
+ * target pace, preserving fractional progress with nearest-tick rounding.
+ */
+function migrateLegacySegmentTick(
+  rawSegmentTick: number,
+  sourceTicksPerCell: number,
+  targetTicksPerCell: number,
+): number {
+  if (sourceTicksPerCell === targetTicksPerCell || rawSegmentTick === 0) {
+    return normalizeZero(rawSegmentTick);
+  }
+  const scaled = Math.round((rawSegmentTick * targetTicksPerCell) / sourceTicksPerCell);
+  return normalizeZero(Math.min(targetTicksPerCell - 1, Math.max(0, scaled)));
+}
+
 /** Serializes durable village simulation state into a versioned JSON-safe save payload. */
 export function serializeVillageSimulation(
   map: SampleMap,
   state: VillageSimulationState,
   savedAt = new Date().toISOString(),
-): VillageSaveV7 {
+): VillageSaveV8 {
   const defaultPlotProp = findFoodPlotProp(map, state.foodPlotPropId);
   const defaultPlotCell = defaultPlotProp
     ? { col: defaultPlotProp.footprint.col, row: defaultPlotProp.footprint.row }
@@ -783,7 +823,7 @@ export function serializeVillageSimulation(
 }
 
 /** Summarizes a validated save record for UI availability and confirmation displays. */
-export function summarizeVillageSave(save: VillageSaveV7): VillageSaveSummary {
+export function summarizeVillageSave(save: VillageSaveV8): VillageSaveSummary {
   let unfinishedSiteCount = 0;
   let completedBuildingCount = 0;
 
@@ -812,7 +852,8 @@ export function summarizeVillageSave(save: VillageSaveV7): VillageSaveSummary {
 }
 
 /**
- * Validates an untrusted save payload against schema v6 (or migrates schema v1–v5)
+ * Validates an untrusted save payload against schema v8 (or migrates schema v1–v7,
+ * rescaling legacy 35-tick segment progress once into the current 47-tick default)
  * and map invariants before hydrating state.
  */
 export function validateAndHydrateVillageSave(
@@ -834,6 +875,7 @@ export function validateAndHydrateVillageSave(
     raw.schemaVersion !== 4 &&
     raw.schemaVersion !== 5 &&
     raw.schemaVersion !== 6 &&
+    raw.schemaVersion !== 7 &&
     raw.schemaVersion !== VILLAGE_SAVE_SCHEMA_VERSION
   ) {
     const versionDetail =
@@ -845,7 +887,7 @@ export function validateAndHydrateVillageSave(
       `Saved village data uses an unsupported save format${versionDetail}. Your current session was left unchanged.`,
     );
   }
-  const sourceVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 = raw.schemaVersion;
+  const sourceVersion: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 = raw.schemaVersion;
 
   if (raw.mapId !== VILLAGE_SAVE_MAP_ID || !isPlainObject(raw.mapSize)) {
     return fail(
@@ -1769,7 +1811,8 @@ export function validateAndHydrateVillageSave(
   }));
 
   if (sourceVersion >= 7) {
-    const defaultTicksPerCell = baseline.villagers[0]?.villager.ticksPerCell ?? 35;
+    const defaultTicksPerCell =
+      baseline.villagers[0]?.villager.ticksPerCell ?? DEFAULT_TICKS_PER_CELL;
     const seenNewcomerHomeKeys = new Set<string>();
     for (const fam of arrivedFamilies) {
       const memberList = fam.villagerIds;
@@ -1867,12 +1910,16 @@ export function validateAndHydrateVillageSave(
     const rawVillager = savedVillagersById.get(baselineEntry.id)!;
     const idleRoute = baselineEntry.villager.route;
     const ticksPerCell = baselineEntry.villager.ticksPerCell;
+    const sourceTicksPerCell =
+      sourceVersion < VILLAGE_SAVE_SCHEMA_VERSION
+        ? LEGACY_DEFAULT_TICKS_PER_CELL
+        : ticksPerCell;
 
     if (
       !isNonNegativeInt(rawVillager.routeIndex) ||
       rawVillager.routeIndex >= idleRoute.length ||
       !isNonNegativeInt(rawVillager.segmentTick) ||
-      rawVillager.segmentTick >= ticksPerCell ||
+      rawVillager.segmentTick >= sourceTicksPerCell ||
       !isNonNegativeInt(rawVillager.tickCount)
     ) {
       return fail(
@@ -1882,7 +1929,11 @@ export function validateAndHydrateVillageSave(
     }
 
     const routeIndex = normalizeZero(rawVillager.routeIndex);
-    const segmentTick = normalizeZero(rawVillager.segmentTick);
+    const segmentTick = migrateLegacySegmentTick(
+      rawVillager.segmentTick,
+      sourceTicksPerCell,
+      ticksPerCell,
+    );
     const tickCount = normalizeZero(rawVillager.tickCount);
 
     let workSubTick: 0 | 1 = 0;
@@ -1965,7 +2016,7 @@ export function validateAndHydrateVillageSave(
         !isNonNegativeInt(rawReturn.routeIndex) ||
         rawReturn.routeIndex >= returnRoute.length - 1 ||
         !isNonNegativeInt(rawReturn.segmentTick) ||
-        rawReturn.segmentTick >= ticksPerCell ||
+        rawReturn.segmentTick >= sourceTicksPerCell ||
         (rawReturn.taskKind !== 'gather-water' &&
           rawReturn.taskKind !== 'gather-stone' &&
           rawReturn.taskKind !== 'construct-building' &&
@@ -1998,7 +2049,11 @@ export function validateAndHydrateVillageSave(
       }
 
       const returnRouteIndex = normalizeZero(rawReturn.routeIndex);
-      const returnSegmentTick = normalizeZero(rawReturn.segmentTick);
+      const returnSegmentTick = migrateLegacySegmentTick(
+        rawReturn.segmentTick,
+        sourceTicksPerCell,
+        ticksPerCell,
+      );
       const from = returnRoute[returnRouteIndex];
       const to = returnRoute[returnRouteIndex + 1];
       position = interpolateSegmentPosition(from, to, returnSegmentTick, ticksPerCell);
@@ -2105,6 +2160,7 @@ export function validateAndHydrateVillageSave(
           expectedPhase === 'gathering',
           rawTask.routeIndex,
           rawTask.segmentTick,
+          sourceTicksPerCell,
           ticksPerCell,
         );
         if (!taskState) {
@@ -2167,6 +2223,7 @@ export function validateAndHydrateVillageSave(
           expectedPhase === 'gathering',
           rawTask.routeIndex,
           rawTask.segmentTick,
+          sourceTicksPerCell,
           ticksPerCell,
         );
         if (!taskState) {
@@ -2244,6 +2301,7 @@ export function validateAndHydrateVillageSave(
           atWorkSpot,
           rawTask.routeIndex,
           rawTask.segmentTick,
+          sourceTicksPerCell,
           ticksPerCell,
         );
         if (!taskState) {
@@ -2319,6 +2377,7 @@ export function validateAndHydrateVillageSave(
           expectedPhase === 'constructing',
           rawTask.routeIndex,
           rawTask.segmentTick,
+          sourceTicksPerCell,
           ticksPerCell,
         );
         if (!taskState) {
@@ -2840,7 +2899,7 @@ export function validateAndHydrateVillageSave(
     cellsEqual(resolvedFoodPlotCell, baseline.foodPlotCell) &&
     cellsEqual(resolvedFoodWorkCell, baseline.foodWorkCell);
 
-  const canonicalSave: VillageSaveV7 = {
+  const canonicalSave: VillageSaveV8 = {
     schemaVersion: VILLAGE_SAVE_SCHEMA_VERSION,
     savedAt,
     mapId: VILLAGE_SAVE_MAP_ID,
@@ -2916,7 +2975,8 @@ function parseTaskMotionState(
   atWorkSpot: boolean,
   rawRouteIndex: unknown,
   rawSegmentTick: unknown,
-  ticksPerCell: number,
+  sourceTicksPerCell: number,
+  targetTicksPerCell: number,
 ): {
   readonly routeIndex: number;
   readonly segmentTick: number;
@@ -2947,16 +3007,25 @@ function parseTaskMotionState(
     !isNonNegativeInt(rawRouteIndex) ||
     rawRouteIndex >= route.length - 1 ||
     !isNonNegativeInt(rawSegmentTick) ||
-    rawSegmentTick >= ticksPerCell
+    rawSegmentTick >= sourceTicksPerCell
   ) {
     return null;
   }
 
   const routeIndex = normalizeZero(rawRouteIndex);
-  const segmentTick = normalizeZero(rawSegmentTick);
+  const segmentTick = migrateLegacySegmentTick(
+    rawSegmentTick,
+    sourceTicksPerCell,
+    targetTicksPerCell,
+  );
   const from = route[routeIndex];
   const to = route[routeIndex + 1];
-  const position = interpolateSegmentPosition(from, to, segmentTick, ticksPerCell);
+  const position = interpolateSegmentPosition(
+    from,
+    to,
+    segmentTick,
+    targetTicksPerCell,
+  );
   return {
     routeIndex,
     segmentTick,

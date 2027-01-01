@@ -209,6 +209,37 @@ export const VILLAGE_ASSET_SPECS: readonly VillageAssetSpec[] = [
   },
 ];
 
+export const VILLAGER_1_WALK_ATLAS_KEY = 'villager-1-walk-atlas' as const;
+
+export interface VillageAtlasSpec {
+  readonly key: typeof VILLAGER_1_WALK_ATLAS_KEY;
+  readonly texturePath: string;
+  readonly atlasPath: string;
+  readonly displayWidth: number;
+  readonly displayHeight: number;
+  readonly originX: number;
+  readonly originY: number;
+  readonly pixelWidth: number;
+  readonly pixelHeight: number;
+  readonly frameSize: number;
+  readonly frameCount: number;
+}
+
+/** Approved Villager 1 walking atlas (100 frames, 128 px per frame, 2 px gutter). */
+export const VILLAGER_1_WALK_ATLAS_SPEC: VillageAtlasSpec = {
+  key: VILLAGER_1_WALK_ATLAS_KEY,
+  texturePath: 'assets/village/villager-1-walk-atlas.webp',
+  atlasPath: 'assets/village/villager-1-walk-atlas.json',
+  displayWidth: 54,
+  displayHeight: 54,
+  originX: 0.504,
+  originY: 0.895,
+  pixelWidth: 1302,
+  pixelHeight: 1302,
+  frameSize: 128,
+  frameCount: 100,
+};
+
 export const VILLAGE_ASSET_BY_KEY = Object.fromEntries(
   VILLAGE_ASSET_SPECS.map((spec) => [spec.key, spec]),
 ) as Record<VillageAssetKey, VillageAssetSpec>;

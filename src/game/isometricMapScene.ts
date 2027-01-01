@@ -116,6 +116,8 @@ import {
 import {
   VILLAGE_ASSET_BY_KEY,
   VILLAGE_ASSET_SPECS,
+  VILLAGER_1_WALK_ATLAS_KEY,
+  VILLAGER_1_WALK_ATLAS_SPEC,
   getBuildingAssetSpec,
   getPropPicture,
   getVillagerAssetKey,
@@ -126,6 +128,12 @@ import {
   type VillageAssetKey,
   type VillageAssetSpec,
 } from './villageAssets';
+import {
+  VILLAGER_1_ENTITY_ID,
+  Villager1Animator,
+  deriveVillager1MotionContext,
+} from './villager1Animator';
+import { SIMULATION_TICK_MS } from '../sim/villagerMovement';
 import {
   SURROUNDING_ITEMS,
   getCameraPadding,
@@ -273,6 +281,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly propSprites: Array<Phaser.GameObjects.Image | Phaser.GameObjects.Rope> = [];
   private readonly treeVisuals: TreeVisual[] = [];
   private environmentalMotion: EnvironmentalMotionController | null = null;
+  private readonly villager1Animator = new Villager1Animator();
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
   private foodPlotSprite: Phaser.GameObjects.Image | null = null;
   private waitingWaterLabel: Phaser.GameObjects.Text | null = null;
@@ -321,6 +330,13 @@ export class IsometricMapScene extends Phaser.Scene {
         this.load.image(spec.key, url);
       }
     }
+    if (typeof this.load?.atlas === 'function') {
+      this.load.atlas(
+        VILLAGER_1_WALK_ATLAS_SPEC.key,
+        resolveVillageAssetUrl(VILLAGER_1_WALK_ATLAS_SPEC.texturePath),
+        resolveVillageAssetUrl(VILLAGER_1_WALK_ATLAS_SPEC.atlasPath),
+      );
+    }
   }
 
   create(): void {
@@ -336,8 +352,13 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedBuildingKeys.clear();
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
+    this.villager1Animator.reset();
     this.environmentalMotion?.destroy();
-    this.environmentalMotion = new EnvironmentalMotionController(this);
+    this.environmentalMotion = new EnvironmentalMotionController(this, undefined, () => {
+      if (this.sceneReady) {
+        this.syncVillagerVisuals(0);
+      }
+    });
     this.foodPlotGraphics = null;
     this.foodPlotSprite = null;
     this.waitingWaterLabel = null;
@@ -393,7 +414,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.tickAccumulatorMs = step.accumulatorMs;
     if (step.ticksAdvanced > 0) {
       this.simulation = step.state;
-      this.syncVillagerVisuals();
+      this.syncVillagerVisuals(step.ticksAdvanced * SIMULATION_TICK_MS);
       this.syncWaitingWaterIndicator();
       this.syncPlacedBuildingVisuals();
       this.syncDaylightVisual();
@@ -1110,6 +1131,7 @@ export class IsometricMapScene extends Phaser.Scene {
       }
     }
     this.renderedVillagerKeys.clear();
+    this.villager1Animator.reset();
     this.syncVillagerVisuals();
     this.syncWaitingWaterIndicator();
     this.renderedDayPhase = null;
@@ -1155,6 +1177,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
+    this.villager1Animator.reset();
     this.environmentalMotion?.destroy();
     this.environmentalMotion = null;
     this.foodPlotGraphics = null;
@@ -1325,7 +1348,65 @@ export class IsometricMapScene extends Phaser.Scene {
     this.syncVillagerVisuals();
   }
 
-  private syncVillagerVisuals(): void {
+  private hasLoadedAtlasFrame(frameName: string): boolean {
+    if (
+      typeof this.textures?.exists !== 'function' ||
+      !this.textures.exists(VILLAGER_1_WALK_ATLAS_KEY) ||
+      typeof this.textures?.get !== 'function'
+    ) {
+      return false;
+    }
+    const texture = this.textures.get(VILLAGER_1_WALK_ATLAS_KEY);
+    return typeof texture?.has === 'function' && texture.has(frameName);
+  }
+
+  private applyVillager1Visual(
+    entry: VillageVillagerState,
+    sprite: Phaser.GameObjects.Image,
+    animDeltaMs: number,
+  ): void {
+    const context = deriveVillager1MotionContext(this.simulation, entry);
+    const out = this.villager1Animator.step({
+      worldPos: gridToWorld(entry.villager.position),
+      facing: entry.villager.facing,
+      isStationary: context.isStationary,
+      deltaMs: animDeltaMs,
+      reducedMotion: this.environmentalMotion?.isReducedMotion() ?? false,
+      documentHidden: this.environmentalMotion?.isDocumentHidden() ?? false,
+      upcomingCorner: context.upcomingCorner,
+      anticLeadInRemainingMs: context.anticLeadInRemainingMs,
+      remainingWestWorkApproachWorldPx: context.remainingWestWorkApproachWorldPx,
+    });
+
+    if (this.hasLoadedAtlasFrame(out.frameName)) {
+      if (
+        sprite.texture?.key !== VILLAGER_1_WALK_ATLAS_KEY ||
+        sprite.frame?.name !== out.frameName
+      ) {
+        sprite.setTexture(VILLAGER_1_WALK_ATLAS_KEY, out.frameName);
+      }
+      sprite.setOrigin(
+        VILLAGER_1_WALK_ATLAS_SPEC.originX,
+        VILLAGER_1_WALK_ATLAS_SPEC.originY,
+      );
+      sprite.setDisplaySize(
+        VILLAGER_1_WALK_ATLAS_SPEC.displayWidth,
+        VILLAGER_1_WALK_ATLAS_SPEC.displayHeight,
+      );
+      sprite.setFlipX(out.flipX);
+      return;
+    }
+
+    const staticSpec = VILLAGE_ASSET_BY_KEY['villager-1'];
+    if (sprite.texture?.key !== staticSpec.key) {
+      sprite.setTexture(staticSpec.key);
+    }
+    sprite.setOrigin(staticSpec.originX, staticSpec.originY);
+    sprite.setDisplaySize(staticSpec.displayWidth, staticSpec.displayHeight);
+    sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
+  }
+
+  private syncVillagerVisuals(animDeltaMs = 0): void {
     const activeIds = new Set(this.simulation.villagers.map((entry) => entry.id));
     for (const [id, sprite] of this.villagerSprites.entries()) {
       if (!activeIds.has(id)) {
@@ -1361,7 +1442,11 @@ export class IsometricMapScene extends Phaser.Scene {
       if (sprite) {
         sprite.setPosition(worldPos.x, worldPos.y);
         sprite.setDepth(depth);
-        sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
+        if (entry.id === VILLAGER_1_ENTITY_ID) {
+          this.applyVillager1Visual(entry, sprite, animDeltaMs);
+        } else {
+          sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
+        }
       }
 
       const isSelected =

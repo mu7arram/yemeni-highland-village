@@ -1,8 +1,11 @@
 import { describe, expect, it } from 'vitest';
+import atlasJson from '../../public/assets/village/villager-1-walk-atlas.json';
 import { createSampleMap } from '../world/sampleMap';
 import {
   VILLAGE_ASSET_BY_KEY,
   VILLAGE_ASSET_SPECS,
+  VILLAGER_1_WALK_ATLAS_KEY,
+  VILLAGER_1_WALK_ATLAS_SPEC,
   getBuildingAssetSpec,
   getPropPicture,
   getVillagerAssetKey,
@@ -97,5 +100,67 @@ describe('villageAssets catalog', () => {
     expect(behind(0, -160)).toBe(false);
     expect(behind(0, 32)).toBe(false);
     expect(isVillagerBehindTree('boulder', 150, tree, { x: 0, y: -10 })).toBe(false);
+  });
+
+  it('registers the promoted Villager 1 walk atlas with clean metadata and valid frame bounds', () => {
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.key).toBe(VILLAGER_1_WALK_ATLAS_KEY);
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.texturePath).toBe(
+      'assets/village/villager-1-walk-atlas.webp',
+    );
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.atlasPath).toBe(
+      'assets/village/villager-1-walk-atlas.json',
+    );
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.displayWidth).toBe(54);
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.displayHeight).toBe(54);
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.originX).toBe(0.504);
+    expect(VILLAGER_1_WALK_ATLAS_SPEC.originY).toBe(0.895);
+
+    expect(atlasJson.meta).toEqual({
+      image: 'villager-1-walk-atlas.webp',
+      format: 'RGBA8888',
+      size: { w: 1302, h: 1302 },
+      scale: '1',
+    });
+
+    const frames = Object.entries(atlasJson.frames);
+    expect(frames).toHaveLength(VILLAGER_1_WALK_ATLAS_SPEC.frameCount);
+    const frameSet = new Set(frames.map(([name]) => name));
+    for (const required of [
+      'front_idle',
+      'front_antic_0',
+      'front_antic_1',
+      'front_step0_0',
+      'front_step0_7',
+      'front_walk_00',
+      'front_walk_19',
+      'turn_se_ne_0',
+      'turn_se_ne_7',
+      'rear_ne_idle',
+      'rear_ne_walk_00',
+      'rear_ne_walk_19',
+      'turn_ne_nw_0',
+      'turn_ne_nw_7',
+      'rear_nw_idle',
+      'rear_nw_walk_00',
+      'rear_nw_walk_19',
+      'rear_nw_stop_0',
+      'rear_nw_stop_7',
+      'rear_nw_settle_0',
+      'rear_nw_settle_2',
+    ]) {
+      expect(frameSet.has(required), required).toBe(true);
+    }
+
+    for (const [name, entry] of frames) {
+      const { x, y, w, h } = entry.frame;
+      expect(x, `${name}.x`).toBeGreaterThanOrEqual(0);
+      expect(y, `${name}.y`).toBeGreaterThanOrEqual(0);
+      expect(w, `${name}.w`).toBe(128);
+      expect(h, `${name}.h`).toBe(128);
+      expect(x + w, `${name}.right`).toBeLessThanOrEqual(1302);
+      expect(y + h, `${name}.bottom`).toBeLessThanOrEqual(1302);
+      expect(entry.pivot, `${name}.pivot`).toEqual({ x: 0.504, y: 0.895 });
+      expect('meta' in entry, `${name} should not contain study meta`).toBe(false);
+    }
   });
 });
