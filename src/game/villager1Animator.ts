@@ -15,6 +15,17 @@ import type {
 } from '../sim/waterGathering';
 
 export const VILLAGER_1_ENTITY_ID = 'villager-1' as const;
+/** Entity IDs approved to reuse the shared 128 px Villager 1 hybrid 2D walk atlas. */
+export const WALK_ATLAS_ELIGIBLE_ENTITY_IDS: ReadonlySet<string> = new Set([
+  'villager-1',
+  'villager-4',
+  'villager-7',
+]);
+
+/** Returns true when a villager entity ID is approved for the shared walk atlas. */
+export function isWalkAtlasEligibleVillager(villagerId: string): boolean {
+  return WALK_ATLAS_ELIGIBLE_ENTITY_IDS.has(villagerId);
+}
 export const VILLAGER_1_STRIDE_WORLD_PX = 36.0;
 export const VILLAGER_1_OPEN_HALF_STEP_WORLD_PX = 9.0;
 export const VILLAGER_1_TURN_SPAN_WORLD_PX = 24.0;
@@ -399,7 +410,7 @@ function computeAnticLeadInRemainingMs(
   return remainingTicks * SIMULATION_TICK_MS;
 }
 
-/** Derives pure animation context for Villager 1 from durable simulation state. */
+/** Derives pure animation context for a walk-atlas-eligible villager from durable simulation state. */
 export function deriveVillager1MotionContext(
   sim: VillageSimulationState,
   entry: VillageVillagerState,
@@ -886,8 +897,9 @@ function renderActiveTurn(
 }
 
 /**
- * Displacement-driven walk animator for Villager 1 using the approved 128 px
- * Revision 3 Variant B atlas. Pure TypeScript with zero Phaser/React dependencies.
+ * Displacement-driven walk animator using the approved 128 px Revision 3
+ * Variant B atlas. Each eligible villager owns an isolated instance. Pure
+ * TypeScript with zero Phaser/React dependencies.
  */
 export class Villager1Animator {
   private state: AnimatorState = this.createEmptyState();

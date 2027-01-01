@@ -20,6 +20,7 @@ import {
   VILLAGER_1_STRIDE_WORLD_PX,
   Villager1Animator,
   deriveVillager1MotionContext,
+  isWalkAtlasEligibleVillager,
 } from './villager1Animator';
 
 describe('Villager1Animator', () => {
@@ -641,5 +642,64 @@ describe('Villager1Animator', () => {
       documentHidden: false,
     });
     expect(wSettle.frameName).toBe('rear_nw_settle_0');
+  });
+
+  it('approves only villager-1, villager-4, and villager-7 for the shared walk atlas', () => {
+    for (const id of ['villager-1', 'villager-4', 'villager-7']) {
+      expect(isWalkAtlasEligibleVillager(id), id).toBe(true);
+    }
+    for (const id of [
+      'villager-2',
+      'villager-3',
+      'villager-5',
+      'villager-6',
+      'villager-8',
+      'villager-9',
+      'villager-10',
+      'villager-0',
+      'villager-1-extra',
+      '',
+    ]) {
+      expect(isWalkAtlasEligibleVillager(id), id).toBe(false);
+    }
+  });
+
+  it('does not advance walk, turn, or stop settle state on zero-time refreshes and isolates instances', () => {
+    const walker = new Villager1Animator();
+    const control = new Villager1Animator();
+    let x = 0;
+
+    // Opening step
+    walker.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    control.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    x += 4;
+    const beforeZero = walker.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    const controlOpen = control.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    expect(beforeZero).toEqual(controlOpen);
+
+    // Multiple zero-time refreshes leave state identical
+    for (let i = 0; i < 5; i += 1) {
+      const refreshed = walker.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 0, reducedMotion: false, documentHidden: false });
+      expect(refreshed).toEqual(beforeZero);
+    }
+
+    // Interleave an independent animator turning/stopping; walker must still match control
+    const other = new Villager1Animator();
+    other.step({ worldPos: { x: 0, y: 0 }, facing: 'west', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    other.step({ worldPos: { x: 10, y: 0 }, facing: 'north', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    other.step({ worldPos: { x: 10, y: 0 }, facing: 'west', isStationary: true, deltaMs: 20, reducedMotion: false, documentHidden: false });
+
+    x += 6;
+    const afterStep = walker.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    const controlAfterStep = control.step({ worldPos: { x, y: 0 }, facing: 'east', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    expect(afterStep).toEqual(controlAfterStep);
+
+    // Zero-time refresh during west stop settle does not advance settle timer
+    other.step({ worldPos: { x: 20, y: 0 }, facing: 'west', isStationary: false, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    const settleStart = other.step({ worldPos: { x: 20, y: 0 }, facing: 'west', isStationary: true, deltaMs: 20, reducedMotion: false, documentHidden: false });
+    for (let i = 0; i < 10; i += 1) {
+      const settleHold = other.step({ worldPos: { x: 20, y: 0 }, facing: 'west', isStationary: true, deltaMs: 0, reducedMotion: false, documentHidden: false });
+      expect(settleHold).toEqual(settleStart);
+    }
   });
 });
