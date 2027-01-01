@@ -4,8 +4,11 @@ import { getCellAt, type SampleMap } from '../world/sampleMap';
 /** Fixed duration of one simulation tick in milliseconds (50 Hz). */
 export const SIMULATION_TICK_MS = 20;
 
-/** Default number of fixed ticks spent traversing one grid cell. */
-export const DEFAULT_TICKS_PER_CELL = 35;
+/** Legacy default ticks spent traversing one grid cell prior to save schema v8. */
+export const LEGACY_DEFAULT_TICKS_PER_CELL = 35;
+
+/** Default number of fixed ticks spent traversing one grid cell (940 ms at 20 ms/tick). */
+export const DEFAULT_TICKS_PER_CELL = 47;
 
 /** Upper bound on per-frame elapsed time so background pauses do not cause large catch-up bursts. */
 export const MAX_FRAME_DELTA_MS = 100;

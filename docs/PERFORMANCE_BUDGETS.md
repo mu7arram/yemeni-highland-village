@@ -2,7 +2,27 @@
 
 This document tracks reproducible performance baselines, build artifact sizes, and proposed targets. **Build artifact sizes**, **measured runtime results**, and **proposed targets** are kept separate.
 
-## Issue #70 — Environmental motion desktop comparison (in review, NOT physical mobile)
+## Issue #74 — Villager 1 walk atlas desktop check (in review, NOT physical mobile)
+
+- **Baseline commit (`BEFORE`):** `a56230a` (merged `main`, PR #71)
+- **Feature branch (`AFTER`):** `feat/issue-74-villager-walking` (uncommitted working tree, pending owner review & physical device retest)
+- **Preview setup:** `npx vite preview --host 127.0.0.1 --port 4181 --strictPort` (isolated Chrome context `issue-74-qa`)
+
+### Build artifact & transfer comparison (`a56230a` vs Issue #74)
+
+| Artifact | `BEFORE` (`a56230a`) | `AFTER` (Issue #74) | Delta |
+| --- | ---: | ---: | ---: |
+| `dist/index.html` | `0.94 kB` (`0.55 kB` gzip) | `0.94 kB` (`0.55 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.css` | `39.22 kB` (`7.38 kB` gzip) | `39.22 kB` (`7.38 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.js` | `1,902.29 kB` (`500.18 kB` gzip) | `1,916.12 kB` (`503.92 kB` gzip) | `+13.83 kB` raw (`+3.74 kB` gzip) |
+| `villager-1-walk-atlas.webp` | `0 B` | `332,298 B` (`332,598 B` transfer) | `+332,298 B` (`~6.47 MiB` est. decoded RGBA) |
+| `villager-1-walk-atlas.json` | `0 B` | `41,154 B` raw / `1,054 B` gzip (`1,354 B` transfer) | `+1,054 B` gzipped transfer |
+
+- **Measured desktop startup & frame pacing (`1440×707`, WebGL):** `2,791,235 B` total transfer before first tap (`0` audio fetches before gesture, `1` atlas WebP + `1` JSON request); warmed `2 s` `rAF` sample (`241` frames): `8.3 ms` median, `9.3 ms` p95, `9.4 ms` max, `0` frames `> 33.3 ms`.
+- **Emulated mobile viewports:** `390×844` (DPR 3, reduced motion) and `320×667` (DPR 2) passed with `0` console errors and `0` horizontal overflow.
+- **Limitations:** Physical iPhone 14 Pro and Galaxy S9 retest of the integrated build is **pending** (only the earlier `#73` preview was tested on physical phones). Decoded RGBA (`~6.47 MiB`) is an arithmetic estimate (`1302 × 1302 × 4`), not directly GPU-measured.
+
+## Issue #70 — Environmental motion desktop comparison (merged PR #71, `a56230a`)
 
 - **Baseline commit (`BEFORE`):** `ca1d45a` (merged `main`, PR #69)
 - **Feature branch (`AFTER`):** `feat/issue-70-environmental-motion` (uncommitted working tree, pending owner review)

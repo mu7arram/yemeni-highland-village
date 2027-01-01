@@ -144,9 +144,15 @@ export class EnvironmentalMotionController {
   private mediaQuery: MediaQueryList | null = null;
   private handleMediaChange: ((event: MediaQueryListEvent) => void) | null = null;
   private handleVisibilityChange: (() => void) | null = null;
+  private readonly onReducedMotionChange?: (enabled: boolean) => void;
 
-  constructor(scene: Phaser.Scene, seed?: number) {
+  constructor(
+    scene: Phaser.Scene,
+    seed?: number,
+    onReducedMotionChange?: (enabled: boolean) => void,
+  ) {
     this.scene = scene;
+    this.onReducedMotionChange = onReducedMotionChange;
     this.rng = createPresentationRng(seed);
     this.breeze = createBreezeState(this.rng);
     this.leafPool = createLeafPool(MAX_ACTIVE_LEAVES, this.rng);
@@ -270,6 +276,15 @@ export class EnvironmentalMotionController {
       this.resetAllTreesToRest();
       this.clearActiveLeaves();
     }
+    this.onReducedMotionChange?.(enabled);
+  }
+
+  isReducedMotion(): boolean {
+    return this.reducedMotion;
+  }
+
+  isDocumentHidden(): boolean {
+    return this.documentHidden;
   }
 
   setDocumentHidden(hidden: boolean): void {

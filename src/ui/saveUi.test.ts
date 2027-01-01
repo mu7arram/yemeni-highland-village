@@ -184,7 +184,7 @@ describe('saveUi state inspection, save/load flows, and view-model derivation', 
     };
     const migratedV4State = await inspectStoredVillageSave(v4Store, map);
     expect(migratedV4State.availability).toBe('available');
-    expect(migratedV4State.summary?.schemaVersion).toBe(7);
+    expect(migratedV4State.summary?.schemaVersion).toBe(8);
     expect(migratedV4State.summary?.chapterMode).toBe('skipped');
 
     const invalidStore: VillageSaveStore = {

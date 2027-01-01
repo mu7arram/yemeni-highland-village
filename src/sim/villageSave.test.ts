@@ -370,8 +370,8 @@ describe('villageSave schema serialization, validation, and hydration', () => {
       { label: 'null root', payload: null, expectedCode: 'invalid-root' },
       { label: 'array root', payload: [], expectedCode: 'invalid-root' },
       {
-        label: 'unsupported version 7',
-        payload: { ...validSave, schemaVersion: 8 },
+        label: 'unsupported version 9',
+        payload: { ...validSave, schemaVersion: 9 },
         expectedCode: 'unsupported-version',
       },
       {
@@ -749,7 +749,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!migrated.ok) return;
 
     expect(migrated.migratedFromVersion).toBe(1);
-    expect(migrated.save.schemaVersion).toBe(7);
+    expect(migrated.save.schemaVersion).toBe(8);
     expect(migrated.state.firstChapter.mode).toBe('active');
     expect(migrated.state.firstChapter.villagerSelected).toBe(true);
     expect(migrated.state.resources).toEqual({
@@ -1525,7 +1525,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV2.ok).toBe(true);
     if (!migratedV2.ok) return;
     expect(migratedV2.migratedFromVersion).toBe(2);
-    expect(migratedV2.save.schemaVersion).toBe(7);
+    expect(migratedV2.save.schemaVersion).toBe(8);
     expect(migratedV2.state.resources).toEqual(v3Template.resources);
     expect(migratedV2.state.completedFoodTasks).toBe(v3Template.completedFoodTasks);
     expect(migratedV2.state.villagers).toEqual(state.villagers);
@@ -1885,7 +1885,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV4Completed.ok).toBe(true);
     if (!migratedV4Completed.ok) return;
     expect(migratedV4Completed.migratedFromVersion).toBe(4);
-    expect(migratedV4Completed.save.schemaVersion).toBe(7);
+    expect(migratedV4Completed.save.schemaVersion).toBe(8);
     expect(migratedV4Completed.state.dayCycle.isTired).toBe(false);
     expect(migratedV4Completed.state.firstChapter).toEqual({
       mode: 'completed',
@@ -1909,7 +1909,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV4Goal7.ok).toBe(true);
     if (!migratedV4Goal7.ok) return;
     expect(migratedV4Goal7.migratedFromVersion).toBe(4);
-    expect(migratedV4Goal7.save.schemaVersion).toBe(7);
+    expect(migratedV4Goal7.save.schemaVersion).toBe(8);
     expect(migratedV4Goal7.state.firstChapter).toEqual({
       mode: 'active',
       villagerSelected: true,
@@ -1933,7 +1933,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(migratedV3Shortage.ok).toBe(true);
     if (!migratedV3Shortage.ok) return;
     expect(migratedV3Shortage.migratedFromVersion).toBe(3);
-    expect(migratedV3Shortage.save.schemaVersion).toBe(7);
+    expect(migratedV3Shortage.save.schemaVersion).toBe(8);
     expect(migratedV3Shortage.state.firstChapter).toEqual({
       mode: 'active',
       villagerSelected: true,
@@ -2703,7 +2703,7 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     expect(hydratedFresh.ok, hydratedFresh.ok ? '' : hydratedFresh.message).toBe(true);
     if (!hydratedFresh.ok) return;
     expect(hydratedFresh.migratedFromVersion).toBe(6);
-    expect(hydratedFresh.save.schemaVersion).toBe(7);
+    expect(hydratedFresh.save.schemaVersion).toBe(8);
     expect(hydratedFresh.state.secondChapter.mode).toBe('locked');
     expect(hydratedFresh.state.villagers).toHaveLength(3);
 
@@ -3062,6 +3062,207 @@ describe('villageSave schema serialization, validation, and hydration', () => {
     if (!sharedRes.ok) {
       expect(sharedRes.message).toMatch(/already used by another new villager/i);
       expect(sharedRes.message).toMatch(/unchanged/i);
+    }
+  });
+
+  it('migrates v7 saves from legacy 35 ticks/cell to v8 at 47 ticks/cell within half a tick rounding error and without drift', () => {
+    const map = createSampleMap();
+    const legacyOpts = { ticksPerCell: 35 };
+
+    // 1. Idle moving snapshots at 0, 17, 34 of 35
+    for (const [legacyTick, expectedNewTick] of [
+      [0, 0],
+      [17, Math.round((17 * 47) / 35)], // 23
+      [34, Math.round((34 * 47) / 35)], // 46
+    ] as const) {
+      const legacySim = advanceVillageTicks(
+        createVillageSimulation(map, legacyOpts),
+        legacyTick,
+        map,
+      );
+      const v7Payload = {
+        ...serializeVillageSimulation(map, legacySim, '2027-01-01T10:30:00.000Z'),
+        schemaVersion: 7 as const,
+      };
+      const migrated = validateAndHydrateVillageSave(map, v7Payload);
+      expect(migrated.ok, migrated.ok ? '' : migrated.message).toBe(true);
+      if (!migrated.ok) return;
+
+      expect(migrated.migratedFromVersion).toBe(7);
+      expect(migrated.save.schemaVersion).toBe(8);
+      for (let i = 0; i < legacySim.villagers.length; i += 1) {
+        const oldV = legacySim.villagers[i];
+        const newV = migrated.state.villagers[i];
+        expect(newV.villager.ticksPerCell).toBe(47);
+        expect(newV.villager.segmentTick).toBe(expectedNewTick);
+        expect(newV.villager.routeIndex).toBe(oldV.villager.routeIndex);
+        expect(newV.villager.facing).toBe(oldV.villager.facing);
+        expect(newV.villager.tickCount).toBe(oldV.villager.tickCount);
+        const posDelta =
+          Math.abs(newV.villager.position.col - oldV.villager.position.col) +
+          Math.abs(newV.villager.position.row - oldV.villager.position.row);
+        expect(posDelta).toBeLessThanOrEqual(0.5 / 47 + 1e-9);
+      }
+
+      // Reloading the migrated v8 save must NOT rescale again
+      const reloaded = validateAndHydrateVillageSave(
+        map,
+        JSON.parse(JSON.stringify(migrated.save)) as unknown,
+      );
+      expect(reloaded.ok).toBe(true);
+      if (!reloaded.ok) return;
+      expect(reloaded.migratedFromVersion).toBeNull();
+      expect(reloaded.state).toEqual(migrated.state);
+      const thirdSave = serializeVillageSimulation(
+        map,
+        reloaded.state,
+        '2027-01-01T10:31:00.000Z',
+      );
+      expect(thirdSave.villagers.map((v) => v.segmentTick)).toEqual(
+        migrated.save.villagers.map((v) => v.segmentTick),
+      );
+    }
+
+    // 2. Active task travel (with nonzero paused idle-loop segmentTick) + returning-to-route
+    let taskSim = advanceVillageTicks(
+      createVillageSimulation(map, { ...legacyOpts, initialWater: 4, initialStone: 5, initialFood: 3 }),
+      14,
+      map,
+    );
+    taskSim = assignGatherWaterTask(map, taskSim, 'villager-1').state;
+    taskSim = assignGatherStoneTask(map, taskSim, 'villager-2').state;
+    taskSim = assignTendPlotTask(map, taskSim, 'villager-3').state;
+    taskSim = advanceVillageTicks(taskSim, 35 * 3 + 10, map);
+    taskSim = stopVillagerTask(taskSim, 'villager-3', map).state;
+    taskSim = advanceVillageTicks(taskSim, 17, map);
+
+    const v7TaskSave = {
+      ...serializeVillageSimulation(map, taskSim, '2027-01-01T10:30:00.000Z'),
+      schemaVersion: 7 as const,
+    };
+    const migratedTask = validateAndHydrateVillageSave(map, v7TaskSave);
+    expect(migratedTask.ok, migratedTask.ok ? '' : migratedTask.message).toBe(true);
+    if (!migratedTask.ok) return;
+
+    expect(migratedTask.state.resources).toEqual(taskSim.resources);
+    expect(migratedTask.state.dayCycle.tickInDay).toBe(taskSim.dayCycle.tickInDay);
+    expect(migratedTask.state.firstChapter).toEqual(taskSim.firstChapter);
+
+    const v2Old = getVillagerById(taskSim, 'villager-2')!;
+    const v2New = getVillagerById(migratedTask.state, 'villager-2')!;
+    expect(v2New.villager.ticksPerCell).toBe(47);
+    expect(v2New.villager.segmentTick).toBe(
+      Math.round((v2Old.villager.segmentTick * 47) / 35),
+    );
+    expect(v2New.activeTask?.segmentTick).toBe(
+      Math.round((v2Old.activeTask!.segmentTick * 47) / 35),
+    );
+    expect(
+      Math.abs(v2New.villager.position.col - v2Old.villager.position.col) +
+        Math.abs(v2New.villager.position.row - v2Old.villager.position.row),
+    ).toBeLessThanOrEqual(0.5 / 47 + 1e-9);
+
+    const v3Old = getVillagerById(taskSim, 'villager-3')!;
+    const v3New = getVillagerById(migratedTask.state, 'villager-3')!;
+    expect(v3New.activity).toBe('returning-to-route');
+    expect(v3New.villager.segmentTick).toBe(
+      Math.round((v3Old.villager.segmentTick * 47) / 35),
+    );
+    expect(v3New.returnState?.segmentTick).toBe(
+      Math.round((v3Old.returnState!.segmentTick * 47) / 35),
+    );
+    expect(
+      Math.abs(v3New.villager.position.col - v3Old.villager.position.col) +
+        Math.abs(v3New.villager.position.row - v3Old.villager.position.row),
+    ).toBeLessThanOrEqual(0.5 / 47 + 1e-9);
+
+    // Mid-trip reassignment after migration uses 47 t/cell cleanly
+    const reassigned = assignGatherWaterTask(map, migratedTask.state, 'villager-3');
+    expect(reassigned.ok).toBe(true);
+    if (!reassigned.ok) return;
+    expect(getVillagerById(reassigned.state, 'villager-3')?.villager.ticksPerCell).toBe(47);
+
+    // 3. Boundary validation: reject legacy 35/35, accept v8 46/47 without rescaling, reject v8 47/47 & v9
+    const baseV7 = {
+      ...serializeVillageSimulation(map, createVillageSimulation(map, legacyOpts), '2027-01-01T10:30:00.000Z'),
+      schemaVersion: 7 as const,
+    };
+    const invalidV7 = {
+      ...baseV7,
+      villagers: baseV7.villagers.map((v, i) => (i === 0 ? { ...v, segmentTick: 35 } : v)),
+    };
+    expect(validateAndHydrateVillageSave(map, invalidV7).ok).toBe(false);
+
+    const baseV8 = serializeVillageSimulation(map, createVillageSimulation(map), '2027-01-01T10:30:00.000Z');
+    const validV8At46 = {
+      ...baseV8,
+      villagers: baseV8.villagers.map((v, i) => (i === 0 ? { ...v, segmentTick: 46 } : v)),
+    };
+    const loaded46 = validateAndHydrateVillageSave(map, validV8At46);
+    expect(loaded46.ok).toBe(true);
+    if (loaded46.ok) {
+      expect(loaded46.migratedFromVersion).toBeNull();
+      expect(loaded46.state.villagers[0].villager.segmentTick).toBe(46);
+      expect(loaded46.state.villagers[0].villager.ticksPerCell).toBe(47);
+    }
+
+    const invalidV8At47 = {
+      ...baseV8,
+      villagers: baseV8.villagers.map((v, i) => (i === 0 ? { ...v, segmentTick: 47 } : v)),
+    };
+    expect(validateAndHydrateVillageSave(map, invalidV8At47).ok).toBe(false);
+
+    expect(
+      validateAndHydrateVillageSave(map, { ...baseV8, schemaVersion: 9 }).ok,
+    ).toBe(false);
+  });
+
+  it('migrates arrived families and stationary workers cleanly to 47 ticks/cell while preserving work counters', () => {
+    const map = createSampleMap();
+    const legacyOpts = {
+      ticksPerCell: 35,
+      initialWater: 20,
+      initialStone: 20,
+      initialFood: 20,
+    };
+    let sim = createVillageSimulation(map, legacyOpts);
+    sim = assignGatherWaterTask(map, sim, 'villager-1').state;
+    sim = assignTendPlotTask(map, sim, 'villager-3').state;
+    sim = advanceVillageTicks(sim, 35 * 14 + 30, map);
+    sim = placeVillageBuildingAt(map, sim, { col: 10, row: 8 }).state;
+    sim = assignConstructBuildingTask(map, sim, 'villager-2', 'placeholder-building-1').state;
+    for (let i = 0; i < 1000; i += 1) {
+      sim = advanceVillageTicks(sim, 1, map);
+      if (sim.completedBuildings >= 1 && sim.arrivedFamilies.length >= 1) break;
+    }
+    expect(sim.villagers.length).toBe(5);
+    expect(sim.villagers[3].villager.ticksPerCell).toBe(35);
+
+    // Pause villager-1 stationary while gathering water with partial elapsed ticks
+    const v7 = {
+      ...serializeVillageSimulation(map, sim, '2027-01-01T10:30:00.000Z'),
+      schemaVersion: 7 as const,
+    };
+    const migrated = validateAndHydrateVillageSave(map, v7);
+    expect(migrated.ok, migrated.ok ? '' : migrated.message).toBe(true);
+    if (!migrated.ok) return;
+
+    expect(migrated.migratedFromVersion).toBe(7);
+    expect(migrated.save.schemaVersion).toBe(8);
+    expect(migrated.state.villagers).toHaveLength(5);
+    for (const v of migrated.state.villagers) {
+      expect(v.villager.ticksPerCell).toBe(47);
+    }
+    expect(migrated.state.completedBuildings).toBe(sim.completedBuildings);
+    expect(migrated.state.completedWaterTasks).toBe(sim.completedWaterTasks);
+    expect(migrated.state.resources).toEqual(sim.resources);
+    expect(migrated.state.dayCycle).toEqual(sim.dayCycle);
+    const oldV1 = getVillagerById(sim, 'villager-1')!;
+    const newV1 = getVillagerById(migrated.state, 'villager-1')!;
+    expect(newV1.activeTask?.kind === 'gather-water' && oldV1.activeTask?.kind === 'gather-water').toBe(true);
+    if (newV1.activeTask?.kind === 'gather-water' && oldV1.activeTask?.kind === 'gather-water') {
+      expect(newV1.activeTask.workTicksElapsed).toBe(oldV1.activeTask.workTicksElapsed);
+      expect(newV1.activeTask.workTicksRequired).toBe(oldV1.activeTask.workTicksRequired);
     }
   });
 });

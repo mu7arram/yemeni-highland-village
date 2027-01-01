@@ -111,6 +111,14 @@ Record important decisions here. Statuses distinguish approved choices from ques
 - **Reason:** The map was a small box in a long page, so players had to scroll between the village and its controls.
 - **Consequence:** New features need a place in an existing panel or the bar above the menu, not a new page section. Land outside the `16×16` map is scenery only. A larger playable map is a separate decision, because it affects routes and saves.
 
+## D-015 — Villager 1 walk atlas, 47 ticks/cell pace, and save schema v8 migration
+
+- **Status:** In local review (`feat/issue-74-villager-walking`, [issue #74](https://github.com/mu7arram/yemeni-highland-village/issues/74))
+- **Date:** 2027-01-01
+- **Decision:** Integrate Villager 1's accepted Revision 3 Variant B 128 px walk atlas (`public/assets/village/villager-1-walk-atlas.webp` + minimal Phaser JSON metadata) strictly for `villager-1` (`villager-2`..`villager-9` remain static), set `DEFAULT_TICKS_PER_CELL = 47` (`940 ms`/cell at `20 ms`/tick) for all walkers and arriving families, and raise the save schema from `v7` to **v8** with an explicit one-time migration rescaling legacy `35`-tick `segmentTick` values (`Math.round(old * 47 / 35)`) while keeping work counters, inventories, day ticks, and chapters unchanged.
+- **Reason:** Owner preferred `47` ticks/cell and `128 px` atlas resolution on both iPhone 14 Pro and Galaxy S9 during Issue #73 preview testing; explicit v8 migration prevents existing v1–v7 saves from jumping backward inside their current tile.
+- **Consequence:** Transient animation state stays out of saves. `villager-1.webp` remains for static fallback and shared characters (`villager-4`, `villager-7`). Southbound movement mirrors front-facing frames horizontally (swapping satchel side and upper-left lighting). No economy rebalancing is included; frequent-swap stress tests amplify travel overhead at `47` ticks/cell (`18/6/15` → `4/0/7` at `600`-tick swaps; `0` shortages at `1200`-tick swaps).
+
 ## Open decisions
 
 - Future production-art automation or provider workflow (revisit when production volume needs and provider terms warrant it).
