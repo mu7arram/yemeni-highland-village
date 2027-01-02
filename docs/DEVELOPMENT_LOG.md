@@ -1,5 +1,14 @@
 # Development log
 
+## 2027-01-01 — Independent walking for Villagers 1, 4 and 7 (issue #77, in review)
+
+- Branched `feat/issue-77-independent-walking` from clean `main` at `a96e95a` (PR #76 merged, including PR #75 Villager 1 animation & save v8).
+- Added explicit allowlist `WALK_ATLAS_ELIGIBLE_ENTITY_IDS` (`villager-1`, `villager-4`, `villager-7`) and `isWalkAtlasEligibleVillager()` in `src/game/villager1Animator.ts` without coupling to `getVillagerAssetKey()`'s 3-design cycle.
+- Replaced the single `villager1Animator` field in `src/game/isometricMapScene.ts` with a per-entity `villagerWalkAnimators: Map<string, Villager1Animator>` sharing the single shipped 128 px atlas texture and metadata (`villager-1-walk-atlas`). Each eligible villager keeps completely isolated phase, opening, turn, arrival, stop/settle, and idle state. Cleared on `create()`, successful `loadSave()` (failed loads preserve current motion), and `cleanup()` (`SHUTDOWN`/`DESTROY`); pruned removed entities in `syncVillagerVisuals()`.
+- Preserved `47` ticks/cell default, `20 ms` ticks, simulation, v8 saves (zero animation state saved), UI, input, accessibility, Village View, reduced motion, hidden-tab pause, static `shouldFlipVillagerSprite` fallback when atlas/frame is missing, frame recovery, and drawn fallback when static `villager-1` art is unavailable. The six other villagers (`2`, `3`, `5`, `6`, `8`, `9`) remain static on their cycled textures.
+- **Verification:** `npm run typecheck`, `npm run lint`, `./node_modules/.bin/vitest run src/` (**38/38 files, 255/255 tests**), `npm test` (**40/40 files, 267/267 tests**, including 2 local `art-workbench/issue-73/` files / 12 tests), `npm run build` (`dist/assets/index-D1mYTamM.js` `1,919.78 kB` / `504.50 kB` gzip, `+0.28 kB` raw / `+0.07 kB` gzip vs `a96e95a`), and `git diff --check` passed. Loopback QA (`127.0.0.1:4187`, isolated contexts, identical valid v8 9-villager fixture `art-workbench/issue-77/nine-villagers-save.json`) confirmed `1` atlas WebP + `1` JSON on fresh load, `0` console errors, warmed `5 s` `rAF` `8.3 ms` median / `9.3 ms` p95 / `9.4 ms` max / `0` `> 33.3 ms` (matching baseline `8.3 / 9.3 / 16.7 ms / 0`), max zoom stability (`8.3 / 9.2 ms / 0`), Village View, keyboard `1`/`4`/`7`, save/load round-trip, and `0` horizontal overflow at `1440×714`, `390×844` (DPR 3), and `320×667` (DPR 2).
+- **Status:** Uncommitted on `feat/issue-77-independent-walking`; stopped for independent review and physical iPhone 14 Pro / Galaxy S9 preview retest. Historical #74 scope and pending Blender recommendation preserved.
+
 ## 2027-01-01 — Villager 1 walking, smoother turns, 47 ticks/cell pace & save v8 (issue #74, in review)
 
 - Branched `feat/issue-74-villager-walking` from clean `main` at `a56230a` (PR #71 merged).

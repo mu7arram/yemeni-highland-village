@@ -2,6 +2,26 @@
 
 This document tracks reproducible performance baselines, build artifact sizes, and proposed targets. **Build artifact sizes**, **measured runtime results**, and **proposed targets** are kept separate.
 
+## Issue #77 — Independent walking for Villagers 1, 4 and 7 (desktop 9-villager check, NOT physical mobile)
+
+- **Baseline commit (`BEFORE`):** `a96e95a` (clean `main`, PR #76)
+- **Feature branch (`AFTER`):** `feat/issue-77-independent-walking` (uncommitted working tree, pending independent review & physical device retest)
+- **Preview & fixture:** `npx vite preview --host 127.0.0.1 --port 4187 --strictPort`, isolated contexts (`issue-77-baseline` / `issue-77-after`), identical valid v8 9-villager fixture (`art-workbench/issue-77/nine-villagers-save.json`: `villager-1` moving to well, `villager-4` moving to stone, `villager-7` resting at home, default `47` ticks/cell, `75%` default zoom, `1440×714` inner viewport, DPR `2`, `500 ms` warmup + `5000 ms` `rAF` sample).
+
+| Metric | `BEFORE` (`a96e95a`) | `AFTER` (Issue #77) | Delta |
+| --- | ---: | ---: | ---: |
+| `dist/index.html` | `0.94 kB` (`0.55 kB` gzip) | `0.94 kB` (`0.55 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.css` | `39.22 kB` (`7.38 kB` gzip) | `39.22 kB` (`7.38 kB` gzip) | `0.00 kB` |
+| `dist/assets/index-*.js` | `1,919.50 kB` (`504.43 kB` gzip) | `1,919.78 kB` (`504.50 kB` gzip) | `+0.28 kB` raw (`+0.07 kB` gzip) |
+| Atlas HTTP requests (fresh load) | `1` WebP + `1` JSON | `1` WebP + `1` JSON | `0` |
+| Median frame interval (`600` frames) | `8.3 ms` | `8.3 ms` | `0.0 ms` |
+| p95 frame interval | `9.3 ms` | `9.3 ms` | `0.0 ms` |
+| Max frame interval | `16.7 ms` | `9.4 ms` | `-7.3 ms` |
+| Frames `> 33.3 ms` | `0` | `0` | `0` |
+
+- **Additional checks:** Max zoom (`180` frames): `8.3 ms` median, `9.2 ms` p95, `0` frames `> 33.3 ms`, `0` horizontal overflow. Emulated mobile viewports `390×844` (DPR 3, touch) and `320×667` (DPR 2, touch) passed with `0` console errors and `0` horizontal overflow.
+- **Limitations:** Physical iPhone 14 Pro and Galaxy S9 preview testing with 9 villagers is **pending** owner review.
+
 ## Issue #74 — Villager 1 walk atlas desktop check (in review, NOT physical mobile)
 
 - **Baseline commit (`BEFORE`):** `a56230a` (merged `main`, PR #71)

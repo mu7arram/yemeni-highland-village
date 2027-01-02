@@ -3086,7 +3086,7 @@ describe('IsometricMapScene Villager 1 walk atlas integration', () => {
     expect(getSprite('villager-1')!.frameName).toBe(frameBeforeCam);
   });
 
-  it('animates villager-1 through water->stone and keeps arrived villager-4 and villager-7 static', () => {
+  it('animates villager-1 through water->stone and animates arrived villager-4 and villager-7 independently on the shared atlas', () => {
     const { scene, getSprite } = setupAtlasScene();
     scene.selectVillager('villager-1');
     expect(scene.assignGatherWaterTask('villager-1').ok).toBe(true);
@@ -3101,7 +3101,7 @@ describe('IsometricMapScene Villager 1 walk atlas integration', () => {
     }
     expect([...seen].some((f) => f.startsWith('turn_se_ne_') || f.startsWith('rear_ne_walk_'))).toBe(true);
 
-    // Build a 9-villager save and load it; verify villager-4 & villager-7 stay static on 'villager-1'
+    // Build a 9-villager village with fast simulation ticks to trigger natural family arrivals.
     const map = createSampleMap();
     const opts = {
       ticksPerCell: 2,
@@ -3144,15 +3144,59 @@ describe('IsometricMapScene Villager 1 walk atlas integration', () => {
       if (fast.getLatest().villagers.length === 9) break;
     }
     expect(fast.getLatest().villagers).toHaveLength(9);
-    const v4 = fast.getSprite('villager-4');
-    const v7 = fast.getSprite('villager-7');
-    expect(v4?.texture.key).toBe('villager-1');
-    expect(v7?.texture.key).toBe('villager-1');
-    // Load save round-trip resets animator without error
+
+    // Only one atlas load occurs regardless of population size.
+    expect(fast.mockScene.loadedAtlases).toHaveLength(1);
+
+    // Newly arrived villager-4 and villager-7 animate on the shared atlas while the other six stay static.
+    expect(fast.getSprite('villager-1')?.texture.key).toBe('villager-1-walk-atlas');
+    expect(fast.getSprite('villager-4')?.texture.key).toBe('villager-1-walk-atlas');
+    expect(fast.getSprite('villager-7')?.texture.key).toBe('villager-1-walk-atlas');
+    expect(fast.getSprite('villager-2')?.texture.key).toBe('villager-2');
+    expect(fast.getSprite('villager-3')?.texture.key).toBe('villager-3');
+    expect(fast.getSprite('villager-5')?.texture.key).toBe('villager-2');
+    expect(fast.getSprite('villager-6')?.texture.key).toBe('villager-3');
+    expect(fast.getSprite('villager-8')?.texture.key).toBe('villager-2');
+    expect(fast.getSprite('villager-9')?.texture.key).toBe('villager-3');
+
+    // Load save round-trip resets animators cleanly and keeps 1, 4, 7 on the atlas.
     const saved = fast.scene.exportSave('2027-01-01T11:00:00.000Z');
     expect(fast.scene.loadSave(saved).ok).toBe(true);
-    expect(fast.getSprite('villager-4')?.texture.key).toBe('villager-1');
-    expect(fast.getSprite('villager-7')?.texture.key).toBe('villager-1');
+    for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+      const sprite = fast.getSprite(id)!;
+      expect(sprite.texture.key).toBe('villager-1-walk-atlas');
+      expect(sprite.displayWidth).toBe(54);
+      expect(sprite.displayHeight).toBe(54);
+      expect(sprite.originX).toBe(0.504);
+      expect(sprite.originY).toBe(0.895);
+    }
+
+    // Stagger different assignments across 1, 4 and 7; each progresses frames independently.
+    const seenByWalker = new Map<string, Set<string>>([
+      ['villager-1', new Set()],
+      ['villager-4', new Set()],
+      ['villager-7', new Set()],
+    ]);
+    fast.scene.stopWorkingTask('villager-1');
+    fast.scene.stopWorkingTask('villager-3');
+    expect(fast.scene.assignGatherStoneTask('villager-1').ok).toBe(true);
+    for (let i = 0; i < 6; i += 1) {
+      fast.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(fast.scene.assignGatherWaterTask('villager-4').ok).toBe(true);
+    for (let i = 6; i < 12; i += 1) {
+      fast.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+    }
+    expect(fast.scene.assignTendPlotTask('villager-7').ok).toBe(true);
+    for (let i = 12; i < 120; i += 1) {
+      fast.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+        seenByWalker.get(id)!.add(fast.getSprite(id)!.frameName);
+      }
+    }
+    expect(seenByWalker.get('villager-1')!.size).toBeGreaterThan(1);
+    expect(seenByWalker.get('villager-4')!.size).toBeGreaterThan(1);
+    expect(seenByWalker.get('villager-7')!.size).toBeGreaterThan(1);
     expect(map.size.cols).toBe(16);
   });
 
@@ -3226,6 +3270,280 @@ describe('IsometricMapScene Villager 1 walk atlas integration', () => {
       expect(
         getLatest().villagers.find((v) => v.id === 'villager-1')!.currentCell.col,
       ).not.toBe(startCol);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        configurable: true,
+        writable: true,
+        value: originalWindow,
+      });
+    }
+  });
+
+  function buildNineVillagerSave() {
+    const opts = {
+      ticksPerCell: 2,
+      workTicksRequired: 2,
+      stoneWorkTicksRequired: 2,
+      foodWorkTicksRequired: 2,
+      constructionWorkTicksRequired: 2,
+      ticksPerDay: 120,
+      initialStone: 20,
+      initialFood: 50,
+      initialWater: 50,
+    };
+    const fast = setupAtlasScene(KNOWN_ATLAS_FRAMES, opts);
+    fast.scene.assignGatherWaterTask('villager-1');
+    fast.scene.assignGatherStoneTask('villager-2');
+    fast.scene.assignTendPlotTask('villager-3');
+    for (let i = 0; i < 40; i += 1) fast.scene.update(i * 20, 20);
+    for (const origin of [
+      { col: 10, row: 8 },
+      { col: 1, row: 1 },
+      { col: 1, row: 8 },
+    ]) {
+      fast.scene.enterPlacementMode(origin);
+      expect(fast.scene.confirmPlacement().ok).toBe(true);
+      const sites = fast.getLatest().constructionSites;
+      const latestId = sites[sites.length - 1].id;
+      fast.scene.assignConstructBuildingTask('villager-2', latestId);
+      for (let i = 0; i < 80; i += 1) {
+        fast.scene.update(i * 20, 20);
+        if (
+          fast.getLatest().constructionSites.find((s) => s.id === latestId)?.status ===
+          'completed'
+        ) {
+          break;
+        }
+      }
+    }
+    for (let i = 0; i < 500; i += 1) {
+      fast.scene.update(i * 20, 20);
+      if (fast.getLatest().villagers.length === 9) break;
+    }
+    expect(fast.getLatest().villagers).toHaveLength(9);
+    // Leave villagers 1, 4, and 7 idle on their routes so paired production-pace tests control them cleanly.
+    fast.scene.stopWorkingTask('villager-1');
+    fast.scene.stopWorkingTask('villager-2');
+    fast.scene.stopWorkingTask('villager-3');
+    return fast.scene.exportSave('2027-01-01T12:00:00.000Z');
+  }
+
+  it('isolates villager-1, villager-4, and villager-7 at production pace across assignments, turns, selection, Village View, and failed loads', () => {
+    const nineSave = buildNineVillagerSave();
+    const threeSave = setupAtlasScene().scene.exportSave('2027-01-01T12:05:00.000Z');
+
+    // Paired production-pace scenes (default 47 ticks/cell, 20 ms ticks).
+    const testRun = setupAtlasScene();
+    const controlRun = setupAtlasScene();
+    expect(testRun.scene.loadSave(nineSave).ok).toBe(true);
+    expect(controlRun.scene.loadSave(nineSave).ok).toBe(true);
+
+    // Ensure no animation state leaked into exported save JSON.
+    const exportedJson = JSON.stringify(testRun.scene.exportSave('2027-01-01T12:10:00.000Z'));
+    expect(exportedJson).not.toContain('walkDistance');
+    expect(exportedJson).not.toContain('activeTurn');
+    expect(exportedJson).not.toContain('openingProgress');
+    expect(exportedJson).not.toContain('frameName');
+
+    // Confirm production pace and simultaneous assignments across distinct routes.
+    expect(testRun.scene.assignGatherStoneTask('villager-1').ok).toBe(true);
+    expect(controlRun.scene.assignGatherStoneTask('villager-1').ok).toBe(true);
+    expect(testRun.scene.assignGatherWaterTask('villager-4').ok).toBe(true);
+    expect(controlRun.scene.assignGatherWaterTask('villager-4').ok).toBe(true);
+    expect(testRun.scene.assignTendPlotTask('villager-7').ok).toBe(true);
+    expect(controlRun.scene.assignTendPlotTask('villager-7').ok).toBe(true);
+
+    const staticExpectations: Array<readonly [string, string]> = [
+      ['villager-2', 'villager-2'],
+      ['villager-3', 'villager-3'],
+      ['villager-5', 'villager-2'],
+      ['villager-6', 'villager-3'],
+      ['villager-8', 'villager-2'],
+      ['villager-9', 'villager-3'],
+    ];
+
+    const v1FramesWalk = new Set<string>();
+    const v4FramesWalk = new Set<string>();
+    const v7FramesWalk = new Set<string>();
+    for (let i = 0; i < 90; i += 1) {
+      testRun.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      controlRun.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      v1FramesWalk.add(testRun.getSprite('villager-1')!.frameName);
+      v4FramesWalk.add(testRun.getSprite('villager-4')!.frameName);
+      v7FramesWalk.add(testRun.getSprite('villager-7')!.frameName);
+    }
+    expect(v1FramesWalk.size).toBeGreaterThan(1);
+    expect(v4FramesWalk.size).toBeGreaterThan(1);
+    expect(v7FramesWalk.size).toBeGreaterThan(1);
+
+    // Zero-time selection refresh and Village View toggle must not advance any walk.
+    const beforeRefresh = (['villager-1', 'villager-4', 'villager-7'] as const).map((id) => ({
+      id,
+      frame: testRun.getSprite(id)!.frameName,
+      flipX: testRun.getSprite(id)!.flipX,
+    }));
+    testRun.scene.selectVillager('villager-4');
+    testRun.scene.setVillageViewMode(true);
+    testRun.scene.setVillageViewMode(false);
+    testRun.scene.selectVillager('villager-7');
+    for (const snap of beforeRefresh) {
+      expect(testRun.getSprite(snap.id)!.frameName).toBe(snap.frame);
+      expect(testRun.getSprite(snap.id)!.flipX).toBe(snap.flipX);
+    }
+
+    // Reassign villager-7 mid-route and stop villager-4; villager-1 must match controlRun identically.
+    expect(testRun.scene.stopWorkingTask('villager-4').ok).toBe(true);
+    expect(testRun.scene.assignGatherWaterTask('villager-7').ok).toBe(true);
+
+    // Failed load must leave current motion intact.
+    const failedLoad = testRun.scene.loadSave({ schemaVersion: 999, bad: true });
+    expect(failedLoad.ok).toBe(false);
+
+    const v4FramesAfter = new Set<string>();
+    const v7FramesAfter = new Set<string>();
+    for (let i = 90; i < 340; i += 1) {
+      // Multi-tick update every 10th step to cover multi-tick crossings.
+      const dt = i % 10 === 0 ? SIMULATION_TICK_MS * 2 : SIMULATION_TICK_MS;
+      testRun.scene.update(i * SIMULATION_TICK_MS, dt);
+      controlRun.scene.update(i * SIMULATION_TICK_MS, dt);
+
+      const t1 = testRun.getSprite('villager-1')!;
+      const c1 = controlRun.getSprite('villager-1')!;
+      expect(t1.frameName, `tick ${i} v1 frame`).toBe(c1.frameName);
+      expect(t1.flipX, `tick ${i} v1 flip`).toBe(c1.flipX);
+      v4FramesAfter.add(testRun.getSprite('villager-4')!.frameName);
+      v7FramesAfter.add(testRun.getSprite('villager-7')!.frameName);
+
+      // Six other villagers remain strictly on their static textures.
+      for (const [id, key] of staticExpectations) {
+        expect(testRun.getSprite(id)?.texture.key, `tick ${i} ${id}`).toBe(key);
+      }
+    }
+    expect(v4FramesAfter.size).toBeGreaterThan(1);
+    expect(v7FramesAfter.size).toBeGreaterThan(1);
+
+    // Confirm repeating job on villager-1 still renders valid atlas frames and arrives cleanly.
+    for (let i = 340; i < 620; i += 1) {
+      testRun.scene.update(i * SIMULATION_TICK_MS, SIMULATION_TICK_MS);
+      const t1 = testRun.getSprite('villager-1')!;
+      expect(t1.texture.key).toBe('villager-1-walk-atlas');
+    }
+
+    // Nine -> three -> nine valid load transitions reset animators cleanly and remove/re-add sprites.
+    expect(testRun.scene.loadSave(threeSave).ok).toBe(true);
+    expect(testRun.getLatest().villagers).toHaveLength(3);
+    expect(testRun.getSprite('villager-4')).toBeUndefined();
+    expect(testRun.getSprite('villager-7')).toBeUndefined();
+    expect(testRun.getSprite('villager-1')?.texture.key).toBe('villager-1-walk-atlas');
+    testRun.scene.update(20, 20);
+
+    expect(testRun.scene.loadSave(nineSave).ok).toBe(true);
+    expect(testRun.getLatest().villagers).toHaveLength(9);
+    for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+      expect(testRun.getSprite(id)?.texture.key).toBe('villager-1-walk-atlas');
+    }
+
+    // Shutdown clears animator state cleanly; recreating scene restarts with 3 villagers.
+    testRun.scene.events.emit('shutdown');
+    const animatorMap = (testRun.scene as unknown as { villagerWalkAnimators: Map<string, unknown> }).villagerWalkAnimators;
+    expect(animatorMap.size).toBe(0);
+    testRun.scene.create();
+    expect(testRun.getLatest().villagers).toHaveLength(3);
+    expect(animatorMap.size).toBe(1);
+    expect(testRun.getSprite('villager-1')?.texture.key).toBe('villager-1-walk-atlas');
+    expect(testRun.getSprite('villager-4')).toBeUndefined();
+  });
+
+  it('applies missing atlas, frame recovery, missing static art fallback, and reduced motion to villagers 1, 4, and 7', () => {
+    const nineSave = buildNineVillagerSave();
+
+    // Missing atlas falls back all three to static 'villager-1' with original static flip rules.
+    const noAtlas = setupAtlasScene([]);
+    noAtlas.mockScene.loadedTextureKeys.delete('villager-1-walk-atlas');
+    expect(noAtlas.scene.loadSave(nineSave).ok).toBe(true);
+    noAtlas.scene.update(20, 20);
+    for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+      const snap = noAtlas.getLatest().villagers.find((v) => v.id === id)!;
+      const sprite = noAtlas.getSprite(id)!;
+      expect(sprite.texture.key).toBe('villager-1');
+      expect(sprite.displayWidth).toBe(54);
+      expect(sprite.originX).toBe(0.504);
+      expect(sprite.originY).toBe(0.895);
+      expect(sprite.flipX).toBe(snap.facing === 'west' || snap.facing === 'south');
+    }
+
+    // Missing single frame falls back and resumes when frame is added back.
+    const partial = setupAtlasScene(['front_idle']);
+    expect(partial.scene.loadSave(nineSave).ok).toBe(true);
+    partial.scene.update(20, 20);
+    partial.scene.assignGatherWaterTask('villager-1');
+    partial.scene.assignGatherStoneTask('villager-4');
+    partial.scene.update(40, 20);
+    const frameSet = partial.mockScene.loadedAtlasFrames.get('villager-1-walk-atlas')!;
+    for (const f of KNOWN_ATLAS_FRAMES) frameSet.add(f);
+    partial.scene.update(60, 20);
+    for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+      expect(partial.getSprite(id)?.texture.key).toBe('villager-1-walk-atlas');
+    }
+
+    // Missing static villager-1 texture before create() keeps drawn fallback (no sprite created) even if atlas is loaded.
+    const noStaticScene = new IsometricMapScene(createSampleMap(), () => {});
+    const noStaticMock = noStaticScene as unknown as {
+      loadedTextureKeys: Set<string>;
+      loadedAtlasFrames: Map<string, Set<string>>;
+      createdImages: MockImage[];
+    };
+    noStaticMock.loadedTextureKeys.add('villager-2');
+    noStaticMock.loadedTextureKeys.add('villager-3');
+    noStaticMock.loadedTextureKeys.add('villager-1-walk-atlas');
+    noStaticMock.loadedAtlasFrames.set('villager-1-walk-atlas', new Set(KNOWN_ATLAS_FRAMES));
+    noStaticScene.preload();
+    noStaticScene.create();
+    expect(noStaticScene.loadSave(nineSave).ok).toBe(true);
+    noStaticScene.update(20, 20);
+    for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+      expect(
+        noStaticMock.createdImages.find(
+          (img) => img.name === `villager-sprite-${id}` && !img.destroyed,
+        ),
+        id,
+      ).toBeUndefined();
+    }
+    expect(
+      noStaticMock.createdImages.find(
+        (img) => img.name === 'villager-sprite-villager-2' && !img.destroyed,
+      )?.texture.key,
+    ).toBe('villager-2');
+
+    // Reduced motion holds idle pose for all three walkers while simulation keeps advancing.
+    const listeners = new Set<(event: { matches: boolean }) => void>();
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, 'window', {
+      configurable: true,
+      writable: true,
+      value: {
+        matchMedia: () => ({
+          matches: true,
+          addEventListener: (_t: string, cb: (event: { matches: boolean }) => void) => {
+            listeners.add(cb);
+          },
+          removeEventListener: (_t: string, cb: (event: { matches: boolean }) => void) => {
+            listeners.delete(cb);
+          },
+        }),
+      },
+    });
+    try {
+      const reduced = setupAtlasScene();
+      expect(reduced.scene.loadSave(nineSave).ok).toBe(true);
+      reduced.scene.assignGatherWaterTask('villager-1');
+      reduced.scene.assignGatherStoneTask('villager-4');
+      for (let i = 0; i < 40; i += 1) {
+        reduced.scene.update(i * 20, 20);
+      }
+      for (const id of ['villager-1', 'villager-4', 'villager-7'] as const) {
+        expect(reduced.getSprite(id)?.frameName.endsWith('_idle'), id).toBe(true);
+      }
     } finally {
       Object.defineProperty(globalThis, 'window', {
         configurable: true,

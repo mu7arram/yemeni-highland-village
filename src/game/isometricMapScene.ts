@@ -129,9 +129,9 @@ import {
   type VillageAssetSpec,
 } from './villageAssets';
 import {
-  VILLAGER_1_ENTITY_ID,
   Villager1Animator,
   deriveVillager1MotionContext,
+  isWalkAtlasEligibleVillager,
 } from './villager1Animator';
 import { SIMULATION_TICK_MS } from '../sim/villagerMovement';
 import {
@@ -281,7 +281,7 @@ export class IsometricMapScene extends Phaser.Scene {
   private readonly propSprites: Array<Phaser.GameObjects.Image | Phaser.GameObjects.Rope> = [];
   private readonly treeVisuals: TreeVisual[] = [];
   private environmentalMotion: EnvironmentalMotionController | null = null;
-  private readonly villager1Animator = new Villager1Animator();
+  private readonly villagerWalkAnimators = new Map<string, Villager1Animator>();
   private foodPlotGraphics: Phaser.GameObjects.Graphics | null = null;
   private foodPlotSprite: Phaser.GameObjects.Image | null = null;
   private waitingWaterLabel: Phaser.GameObjects.Text | null = null;
@@ -352,7 +352,7 @@ export class IsometricMapScene extends Phaser.Scene {
     this.renderedBuildingKeys.clear();
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
-    this.villager1Animator.reset();
+    this.villagerWalkAnimators.clear();
     this.environmentalMotion?.destroy();
     this.environmentalMotion = new EnvironmentalMotionController(this, undefined, () => {
       if (this.sceneReady) {
@@ -1131,7 +1131,7 @@ export class IsometricMapScene extends Phaser.Scene {
       }
     }
     this.renderedVillagerKeys.clear();
-    this.villager1Animator.reset();
+    this.villagerWalkAnimators.clear();
     this.syncVillagerVisuals();
     this.syncWaitingWaterIndicator();
     this.renderedDayPhase = null;
@@ -1177,7 +1177,7 @@ export class IsometricMapScene extends Phaser.Scene {
     }
     this.propSprites.length = 0;
     this.treeVisuals.length = 0;
-    this.villager1Animator.reset();
+    this.villagerWalkAnimators.clear();
     this.environmentalMotion?.destroy();
     this.environmentalMotion = null;
     this.foodPlotGraphics = null;
@@ -1360,13 +1360,18 @@ export class IsometricMapScene extends Phaser.Scene {
     return typeof texture?.has === 'function' && texture.has(frameName);
   }
 
-  private applyVillager1Visual(
+  private applyVillagerWalkVisual(
     entry: VillageVillagerState,
     sprite: Phaser.GameObjects.Image,
     animDeltaMs: number,
   ): void {
+    let animator = this.villagerWalkAnimators.get(entry.id);
+    if (!animator) {
+      animator = new Villager1Animator();
+      this.villagerWalkAnimators.set(entry.id, animator);
+    }
     const context = deriveVillager1MotionContext(this.simulation, entry);
-    const out = this.villager1Animator.step({
+    const out = animator.step({
       worldPos: gridToWorld(entry.villager.position),
       facing: entry.villager.facing,
       isStationary: context.isStationary,
@@ -1421,6 +1426,11 @@ export class IsometricMapScene extends Phaser.Scene {
         this.renderedVillagerKeys.delete(id);
       }
     }
+    for (const id of this.villagerWalkAnimators.keys()) {
+      if (!activeIds.has(id) || !isWalkAtlasEligibleVillager(id)) {
+        this.villagerWalkAnimators.delete(id);
+      }
+    }
 
     for (const entry of this.simulation.villagers) {
       let graphics = this.villagerGraphics.get(entry.id);
@@ -1442,8 +1452,8 @@ export class IsometricMapScene extends Phaser.Scene {
       if (sprite) {
         sprite.setPosition(worldPos.x, worldPos.y);
         sprite.setDepth(depth);
-        if (entry.id === VILLAGER_1_ENTITY_ID) {
-          this.applyVillager1Visual(entry, sprite, animDeltaMs);
+        if (isWalkAtlasEligibleVillager(entry.id)) {
+          this.applyVillagerWalkVisual(entry, sprite, animDeltaMs);
         } else {
           sprite.setFlipX(shouldFlipVillagerSprite(entry.villager.facing));
         }
